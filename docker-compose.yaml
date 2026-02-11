@@ -1,0 +1,16 @@
+services:
+  web_app:
+    container_name: frida-back-end
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    networks:
+      - frida-network
+    env_file:
+      - .env.docker
+
+networks:
+  frida-network:
+    name: frida-network
