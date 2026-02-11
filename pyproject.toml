@@ -1,0 +1,9 @@
+[project]
+name = "frida-2026-back-end"
+version = "0.1.0"
+description = "FRIDA-Back-End"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi[standard]>=0.128.8",
+]
