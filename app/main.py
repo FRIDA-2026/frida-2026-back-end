@@ -1,7 +1,15 @@
 from fastapi import FastAPI
+from app.core.config import settings
+from app.api.v1.routes import router as v1_router
 
-app = FastAPI()
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    description="FRIDA API Swagger",
+    version="1.0.0",
+    debug=settings.DEBUG,
+    swagger_ui_parameters={
+        "persistAuthorization": True,
+    }
+)
 
-@app.get("/")
-async def root():
-    return {"message": "Frida Project Setup"}
+app.include_router(v1_router, prefix=settings.API_V1_STR)
