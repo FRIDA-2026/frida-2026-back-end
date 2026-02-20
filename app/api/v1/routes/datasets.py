@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
+from app.schemas.dataset.response import DatasetResponse
+from app.schemas.dataset.request import DatasetCreate
 
 router = APIRouter()
 
