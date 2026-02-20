@@ -1,0 +1,12 @@
+[project]
+name = "frida-2026-back-end"
+version = "0.1.0"
+description = "FRIDA-Back-End"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.18.4",
+    "asyncpg>=0.31.0",
+    "fastapi[standard]>=0.128.8",
+    "sqlalchemy>=2.0.46",
+]
