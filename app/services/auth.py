@@ -1,4 +1,3 @@
-from fastapi import HTTPException, status
 from app.repositories.user import UserRepository
 
 class AuthService:
