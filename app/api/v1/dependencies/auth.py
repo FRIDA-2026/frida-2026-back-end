@@ -1,5 +1,5 @@
 from typing import Annotated
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from jwt.exceptions import InvalidTokenError
@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.core.config import settings
 from app.schemas.token import TokenPayload
 from app.models.user import User
+from app.core.exceptions import AuthenticationException
 
 
 reusable_oauth2 = OAuth2PasswordBearer(
@@ -19,6 +20,7 @@ reusable_oauth2 = OAuth2PasswordBearer(
 SessionDep = Annotated[AsyncSession, Depends(get_db)]
 TokenDep = Annotated[str, Depends(reusable_oauth2)]
 
+# To complete
 async def get_current_user(session: SessionDep, token: TokenDep) -> str: # this "str" should be changed to "User" when fully implemented
     try:
         payload = jwt.decode(
@@ -27,14 +29,8 @@ async def get_current_user(session: SessionDep, token: TokenDep) -> str: # this 
         token_data = TokenPayload(**payload)
 
         if token_data.type != "access":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token type"
-            )
+            raise AuthenticationException("Invalid token type")
     except (InvalidTokenError, ValidationError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-        )
+        raise AuthenticationException("Could not validate credentials")
 
     return token_data.sub
