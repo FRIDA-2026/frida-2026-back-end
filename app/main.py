@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from app.core.config import settings
 from app.api.v1.routes import router as v1_router
+from app.core.exception_handlers import register_exception_handlers
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -11,5 +13,7 @@ app = FastAPI(
         "persistAuthorization": True,
     }
 )
+
+register_exception_handlers(app)
 
 app.include_router(v1_router, prefix=settings.API_V1_STR)
