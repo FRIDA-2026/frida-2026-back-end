@@ -1,9 +1,10 @@
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.sqltypes import Boolean, Integer, Float, DateTime, Date
-from fastapi import HTTPException
 from typing import Dict, Any, Generic, TypeVar, Type
 from datetime import datetime, date
+from app.api.dependencies.query_params import QueryOptions
+from fastapi import HTTPException
 
 T = TypeVar("T")
 
@@ -24,9 +25,9 @@ class BaseRepository(Generic[T]):
 
         try:
             if isinstance(value, str) and len(value) > 200:
-                raise HTTPException(status_code=400, detail="Filter value too long")
+                raise HTTPException("Filter value too long")
     
-            if value.lower() == "null":
+            if isinstance(value, str) and value.lower() == "null":
                 return None
 
             if isinstance(column_type, Boolean):
@@ -50,42 +51,65 @@ class BaseRepository(Generic[T]):
 
             return value
 
-        except Exception:
-            raise HTTPException(status_code=400,detail="Invalid filter value")
+        except (ValueError, TypeError):
+            raise HTTPException("Invalid filter value")
 
     #filter
     def apply_filters(self, query, filters: Dict[str, Any]):
 
-        if len(filters) > 5:
-            raise HTTPException(status_code=400,detail="Too many filters")
+        MAX_FILTERS = 5
+        MAX_VALUES_PER_FILTER = 10
+
+        if len(filters) > MAX_FILTERS:
+            raise HTTPException("Too many filters")
 
         for raw_field, value in filters.items():
 
             parts = raw_field.split("__")
+            if len(parts) > 2:
+                raise HTTPException("Invalid filter syntax")
+            
             field_name = parts[0]
             operator = parts[1] if len(parts) > 1 else "eq"
 
             if field_name not in self.filterable_fields:
-                raise HTTPException(status_code=400,detail="Invalid filter field")
+                raise HTTPException("Invalid filter field")
 
-            column = getattr(self.model, field_name)
+            try:
+                column = getattr(self.model, field_name)
+            except AttributeError:
+                raise HTTPException("Invalid filter field")
             
+            if isinstance(value, list):
 
-            typed_value = self.cast_value(column, value)
+                if len(value) > MAX_VALUES_PER_FILTER:
+                    raise HTTPException("Too many values for filter")
 
-            if operator == "eq":
-                if typed_value is None:
-                    query = query.where(column.is_(None))
-                else:
-                    query = query.where(column == typed_value)
-
-            elif operator == "like":
-                if not isinstance(typed_value, str):
-                    raise HTTPException(status_code=400,detail="LIKE operator only allowed for strings")
-                query = query.where(column.ilike(f"{typed_value}%"))
+                typed_values = [self.cast_value(column, v) for v in value]
 
             else:
-                raise HTTPException(status_code=400,detail="Operator not supported")
+                typed_values = self.cast_value(column, value)
+
+            if operator == "eq":
+
+                if isinstance(typed_values, list):
+                    query = query.where(column.in_(typed_values))
+                else:
+                    if typed_values is None:
+                        query = query.where(column.is_(None))
+                    else:
+                        query = query.where(column == typed_values)
+
+            elif operator == "like":
+
+                if isinstance(typed_values, list):
+                    raise HTTPException("LIKE does not support multiple values")
+
+                if not isinstance(typed_values, str):
+                    raise HTTPException("LIKE only allowed for strings")
+                query = query.where(column.ilike(f"{typed_values}%"))
+            else:
+                raise HTTPException("Operator not supported")
 
         return query
 
@@ -96,10 +120,12 @@ class BaseRepository(Generic[T]):
             return query
 
         if sort_by not in self.sortable_fields:
-            raise HTTPException(status_code=400,detail="Invalid Operator")
+            raise HTTPException("Invalid sortable field")
+        
+        order = order.lower()
 
         if order not in {"asc", "desc"}:
-            raise HTTPException(status_code=400,detail="Invalid sorting order")
+            raise HTTPException("Invalid sorting order")
 
         column = getattr(self.model, sort_by)
 
@@ -110,9 +136,7 @@ class BaseRepository(Generic[T]):
     #pagination
     async def paginate(self, query, limit: int, offset: int):
 
-        count_query = select(func.count()).select_from(
-            query.order_by(None).subquery()
-        )
+        count_query = query.with_only_columns(func.count()).order_by(None)
 
         total_result = await self.db.execute(count_query)
         total = total_result.scalar_one()
@@ -124,15 +148,14 @@ class BaseRepository(Generic[T]):
         return total, data_result.scalars().all()
 
     #main method
-    async def list(self, params, filters: Dict[str, Any]):
+    async def list(self, options: QueryOptions):
 
         query = select(self.model)
-
-        query = self.apply_filters(query, filters)
-        query = self.apply_sorting(query, params.sort_by, params.order)
+        query = self.apply_filters(query, options.filters)
+        query = self.apply_sorting(query, options.sort_by, options.order)
 
         return await self.paginate(
             query,
-            params.limit,
-            params.offset
+            options.limit,
+            options.offset
         )
