@@ -21,6 +21,10 @@ SessionDep = Annotated[AsyncSession, Depends(get_db)]
 TokenDep = Annotated[str, Depends(reusable_oauth2)]
 
 # To complete
+# Note: We should avoid future loopholes by implementing
+# as soon as possible the database lookup for the user in 
+# this function, instead of just returning the "sub" field from the token payload.
+# We should also verify if the user exists and is_active before returning it.
 async def get_current_user(session: SessionDep, token: TokenDep) -> str: # this "str" should be changed to "User" when fully implemented
     try:
         payload = jwt.decode(

@@ -6,6 +6,5 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 class TokenPayload(BaseModel):
-    sub: str | None = None
-    type: str | None = None
-    
+    sub: str  
+    type: str
