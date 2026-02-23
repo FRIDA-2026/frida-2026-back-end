@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from app.core.database import get_db
 
-router = APIRouter(prefix="/health", tags=["Health"])
+router = APIRouter()
 
 
 @router.get("/ping")
