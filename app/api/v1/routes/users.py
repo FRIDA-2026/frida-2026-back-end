@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends
 from app.schemas.user.response import UserResponse
 from app.schemas.user.request import UserCreate
-from app.api.dependencies.query_params import QueryOptions, get_query_options
+from app.api.v1.dependencies.query_params import QueryOptions, get_query_options
 from app.schemas.pagination import PaginatedResponse
 from app.services.user import UserService
-from app.api.dependencies.user_service import get_user_service
+from app.api.v1.dependencies.user_service import get_user_service
 
 router = APIRouter()
 
