@@ -28,7 +28,7 @@ TokenDep = Annotated[str, Depends(reusable_oauth2)]
 async def get_current_user(session: SessionDep, token: TokenDep) -> str: # this "str" should be changed to "User" when fully implemented
     try:
         payload = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+            token, settings.ACCESS_TOKEN_SECRET_KEY, algorithms=[settings.ALGORITHM]
         )
         token_data = TokenPayload(**payload)
 

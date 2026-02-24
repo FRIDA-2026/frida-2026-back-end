@@ -2,14 +2,13 @@ import jwt
 from datetime import datetime, timedelta, timezone
 from pwdlib import PasswordHash
 from app.core.config import settings
-from typing import Any
 
 # Argon2 configuration via pwdlib
 # note: the recommended algorithm might change if the package version is updated
 password_hash = PasswordHash.recommended()
 
 
-def create_access_token(subject: str | Any) -> str:
+def create_access_token(subject: str) -> str:
     """
     Generates a JWT token.
     """
@@ -18,7 +17,7 @@ def create_access_token(subject: str | Any) -> str:
     )
     to_encode = {"exp": expire, "sub": str(subject), "type": "access"}
     encoded_jwt = jwt.encode(
-        to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM
+        to_encode, settings.ACCESS_TOKEN_SECRET_KEY, algorithm=settings.ALGORITHM
     )
     return encoded_jwt
 
@@ -37,12 +36,12 @@ def get_password_hash(password: str) -> str:
     return password_hash.hash(password)
 
 
-def create_refresh_token(subject: str | Any) -> str:
+def create_refresh_token(subject: str) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.REFRESH_TOKEN_EXPIRE_MINUTES
     )
     to_encode = {"exp": expire, "sub": str(subject), "type": "refresh"}
     encoded_jwt = jwt.encode(
-        to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM
+        to_encode, settings.REFRESH_TOKEN_SECRET_KEY, algorithm=settings.ALGORITHM
     )
     return encoded_jwt

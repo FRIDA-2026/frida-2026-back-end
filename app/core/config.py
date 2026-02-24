@@ -5,7 +5,8 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "FRIDA-API"
 
-    SECRET_KEY: str = Field(..., min_length=1)
+    ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
+    REFRESH_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080 # 7 days
