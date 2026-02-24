@@ -1,4 +1,5 @@
 from pydantic import BaseModel
+from typing import Literal
 
 class Token(BaseModel):
     access_token: str
@@ -7,4 +8,4 @@ class Token(BaseModel):
 
 class TokenPayload(BaseModel):
     sub: str  
-    type: str
+    type: Literal["access", "refresh"]
