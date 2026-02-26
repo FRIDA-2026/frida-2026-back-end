@@ -36,3 +36,11 @@ class PermissionDeniedException(AppException):
 class AuthenticationException(AppException):
     status_code = 401
     default_code = "unauthorized"
+
+
+class EntityNotFoundException(NotFoundException):
+    default_code = "entity_not_found"
+
+    def __init__(self, entity_name: str):
+        message = f"{entity_name} not found"
+        super().__init__(message)

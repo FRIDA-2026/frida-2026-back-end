@@ -8,14 +8,18 @@ from app.core.config import settings
 password_hash = PasswordHash.recommended()
 
 
-def create_access_token(subject: str) -> str:
+def create_access_token(subject: str, role: str) -> str:
     """
     Generates a JWT token.
     """
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
     )
-    to_encode = {"exp": expire, "sub": str(subject), "type": "access"}
+    to_encode = {
+        "exp": expire, 
+        "sub": str(subject),
+        "role": role,
+        "type": "access"}
     encoded_jwt = jwt.encode(
         to_encode, settings.ACCESS_TOKEN_SECRET_KEY, algorithm=settings.ALGORITHM
     )
@@ -37,6 +41,11 @@ def get_password_hash(password: str) -> str:
 
 
 def create_refresh_token(subject: str) -> str:
+    """
+    Generates a Refresh JWT token.
+    Note: the refresh token does not include the "role" field,
+    as it is only used to obtain new access tokens.
+    """
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.REFRESH_TOKEN_EXPIRE_MINUTES
     )
