@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from typing import Literal
+from app.models.user import UserRole
 
 class Token(BaseModel):
     access_token: str
@@ -8,4 +9,5 @@ class Token(BaseModel):
 
 class TokenPayload(BaseModel):
     sub: str  
+    role: UserRole
     type: Literal["access", "refresh"]
