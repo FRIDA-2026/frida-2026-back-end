@@ -1,3 +1,4 @@
+from typing import Optional
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.sqltypes import Boolean, Integer, Float, DateTime, Date
@@ -159,3 +160,11 @@ class BaseRepository(Generic[T]):
             options.limit,
             options.offset
         )
+    
+    async def get_by_id(self, id: Any) -> Optional[T]:
+        """
+        Get a single record by its primary key.
+        """
+        query = select(self.model).where(self.model.id == id)
+        result = await self.db.execute(query)
+        return result.scalars().first()
