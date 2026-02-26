@@ -4,7 +4,7 @@ from sqlalchemy.sql.sqltypes import Boolean, Integer, Float, DateTime, Date
 from typing import Dict, Any, Generic, TypeVar, Type
 from datetime import datetime, date
 from app.core.exceptions import QueryValidationException
-from app.api.dependencies.query_params import QueryOptions
+from app.api.v1.dependencies.query_params import QueryOptions
 
 T = TypeVar("T")
 

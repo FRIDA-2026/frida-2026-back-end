@@ -1,5 +1,5 @@
 from app.repositories.user import UserRepository
-from app.api.dependencies.query_params import QueryOptions
+from app.api.v1.dependencies.query_params import QueryOptions
 from app.schemas.pagination import PaginatedResponse
 
 class UserService:

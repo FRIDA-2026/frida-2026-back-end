@@ -31,3 +31,8 @@ class ConflictException(AppException):
 class PermissionDeniedException(AppException):
     status_code = 403
     default_code = "forbidden"
+
+
+class AuthenticationException(AppException):
+    status_code = 401
+    default_code = "unauthorized"
