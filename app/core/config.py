@@ -1,4 +1,4 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 
 class Settings(BaseSettings):
@@ -27,8 +27,9 @@ class Settings(BaseSettings):
             f"@{self.DB_HOST}:{self.DB_PORT}/{self.DB}"
         )
 
-    class Config:
-        case_sensitive = True
-
+    model_config = SettingsConfigDict(
+        case_sensitive=True, 
+        env_file=".env"
+    )
 
 settings = Settings()
