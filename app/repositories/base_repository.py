@@ -19,6 +19,7 @@ class BaseRepository(Generic[T]):
         self.db = db
         self.model = model
 
+
     #cast
     def cast_value(self, column, value: str):
 
@@ -54,6 +55,7 @@ class BaseRepository(Generic[T]):
 
         except (ValueError, TypeError):
             raise QueryValidationException("Invalid filter value")
+
 
     #filter
     def apply_filters(self, query, filters: Dict[str, Any]):
@@ -113,6 +115,7 @@ class BaseRepository(Generic[T]):
                 raise QueryValidationException("Operator not supported")
 
         return query
+    
 
     #sorting
     def apply_sorting(self, query, sort_by: str | None, order: str):
@@ -148,6 +151,7 @@ class BaseRepository(Generic[T]):
 
         return total, data_result.scalars().all()
 
+
     #main method
     async def list(self, options: QueryOptions):
 
@@ -160,6 +164,41 @@ class BaseRepository(Generic[T]):
             options.limit,
             options.offset
         )
+    
+    async def create(self, obj_in: Dict[str, Any]) -> T:
+        """
+        Create a new record from a dictionary of field values.
+        """
+        if isinstance(obj_in, dict):
+            db_obj = self.model(**obj_in)
+        else:
+            db_obj = obj_in
+        
+        self.db.add(db_obj)
+        await self.db.flush() # flush to get the ID assigned by the db
+        return db_obj
+
+
+    async def update(self, db_obj: T, obj_in: Dict[str, Any]) -> T:
+        """
+        Update an existing record with new values from a dictionary.
+        """
+        for field in obj_in:
+            if hasattr(db_obj, field):
+                setattr(db_obj, field, obj_in[field])
+
+        self.db.add(db_obj)
+        await self.db.flush()
+        return db_obj
+    
+
+    async def delete(self, db_obj: T) -> None:
+        """
+        Delete a record from the database.
+        """
+        await self.db.delete(db_obj)
+        await self.db.flush()
+
     
     async def get_by_id(self, id: Any) -> Optional[T]:
         """
