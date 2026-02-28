@@ -36,7 +36,7 @@ async def get_current_user(token: TokenDep, user_repository: UserRepositoryDep) 
 
     # Validation to ensure user exists and is active
     if not user or not user.is_active:
-        raise AuthenticationException("User not found")
+        raise AuthenticationException("Could not validate credentials")
 
     return user
 

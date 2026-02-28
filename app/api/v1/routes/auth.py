@@ -3,7 +3,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from fastapi import Depends
 
 from app.schemas.auth.response import TokenResponse
-from app.schemas.auth.request import LoginRequest
+from app.schemas.auth.request import LoginRequest, RefreshTokenRequest
 from app.api.v1.dependencies.services import AuthServiceDep
 
 router = APIRouter()
@@ -34,4 +34,14 @@ async def login_swagger(
         password=form_data.password,
     )
 
-# todo: add refresh token endpoint
+
+# TODO: Implement refresh token endpoint
+@router.post("/refresh-token", response_model=TokenResponse, summary="Refresh access token using refresh token")
+async def refresh_token(
+    auth_service: AuthServiceDep,
+    refresh_data: RefreshTokenRequest
+):
+    """
+    Refresh the access token using a valid refresh token.
+    """
+    return await auth_service.refresh_access_token(refresh_token=refresh_data.refresh_token)
