@@ -1,12 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
+
 from app.schemas.user.response import UserProfileResponse
-from app.schemas.user.request import UserCreate
-from app.api.v1.dependencies.query_params import QueryOptions, get_query_options
+from app.schemas.user.request import UserCreate, UserUpdate
 from app.schemas.pagination import PaginatedResponse
-from app.services.user import UserService
-from app.api.v1.dependencies.user_service import get_user_service
 from app.api.v1.dependencies.services import UserServiceDep
 from app.api.v1.dependencies.auth import CurrentUser
+from app.api.v1.dependencies.query_params import QueryParamsDep
 
 router = APIRouter()
 
@@ -18,10 +17,21 @@ async def get_user_profile(
 ):
     return await user_service.get_user_profile_by_id(user_id)
 
+
 #TO DO
 @router.get("/", response_model=PaginatedResponse[UserProfileResponse], summary="# TODO - list users with filters and pagination")
 async def list_users(
-    query: QueryOptions = Depends(get_query_options),
-    service: UserService = Depends(get_user_service),
+    user_service: UserServiceDep,
+    query: QueryParamsDep,
 ):  
-    return await service.list_users(query)
+    return await user_service.list_users(query)
+
+
+@router.put("/{user_id}", response_model=UserProfileResponse, summary="Update user profile")
+async def update_user_profile(
+    user_id: int,
+    user_data: UserUpdate,
+    current_user: CurrentUser,
+    user_service: UserServiceDep
+):
+    return await user_service.update_user(user_id, user_data)
