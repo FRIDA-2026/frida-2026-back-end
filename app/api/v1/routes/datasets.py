@@ -1,12 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from app.schemas.dataset.response import DatasetResponse
 from app.schemas.dataset.request import DatasetCreate
-from app.api.v1.dependencies.dataset_service import get_dataset_service
-from app.services.dataset import DatasetService
+from app.api.v1.dependencies.services import DatasetServiceDep
 
 router = APIRouter()
 
 #TO DO
 @router.get("/{dataset_id}", summary="#TODO - Get Dataset")
-async def get_dataset(dataset_id: int, service: DatasetService = Depends(get_dataset_service)):
+async def get_dataset(dataset_id: int, service: DatasetServiceDep):
     return {"id": dataset_id}
