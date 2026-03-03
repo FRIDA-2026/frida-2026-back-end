@@ -35,7 +35,6 @@ async def login_swagger(
     )
 
 
-# TODO: Implement refresh token endpoint
 @router.post("/refresh-token", response_model=TokenResponse, summary="Refresh access token using refresh token")
 async def refresh_token(
     auth_service: AuthServiceDep,

@@ -9,7 +9,7 @@ class QueryOptions(BaseModel):
     offset: int = Field(0, ge=0, le=2000)
     sort_by: Optional[str] = None
     order: Literal["asc", "desc"] = "asc"
-    filters: Dict[str, Any] = Field(default_factory=dict, include_in_schema=False)
+    filters: Dict[str, Any] = Field(default_factory=dict, json_schema_extra={"include_in_schema": False})
 
 class PaginatedResponse(BaseModel, Generic[T]):
     total: int
