@@ -1,0 +1,64 @@
+import asyncio
+import pytest
+from typing import AsyncGenerator
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+
+from app.main import app
+from app.core.database import get_db
+from app.models.base import BaseModel
+from app.core.security import get_password_hash
+
+# SQLite database in memory for quick tests
+TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
+engine_test = create_async_engine(TEST_DATABASE_URL, connect_args={"check_same_thread": False})
+async_session_test = async_sessionmaker(engine_test, expire_on_commit=False)
+
+@pytest.fixture(scope="session")
+def event_loop():
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    yield loop
+    loop.close()
+
+@pytest.fixture(scope="function", autouse=True)
+async def setup_db():
+    async with engine_test.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.create_all)
+    yield
+    async with engine_test.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.drop_all)
+
+async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+    async with async_session_test() as session:
+        yield session
+
+app.dependency_overrides[get_db] = override_get_db
+
+@pytest.fixture
+async def client() -> AsyncGenerator[AsyncClient, None]:
+    async with AsyncClient(
+        transport=ASGITransport(app=app), 
+        base_url="http://test"
+    ) as ac:
+        yield ac
+
+@pytest.fixture
+async def test_user(setup_db):
+    async with async_session_test() as session:
+        from app.models.user import User
+        user = User(
+            email="test@example.com",
+            first_name="Test",
+            middle_name="User",
+            last_name="Silva",
+            hashed_password=get_password_hash("password123"),
+            security_question="What's your pet name?",
+            hashed_security_answer=get_password_hash("Rex"),
+            is_active=True,
+            role="CLIENT"
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+        return user
