@@ -1,6 +1,8 @@
 from sqlalchemy import String, Enum as SQLAlchemyEnum
 from sqlalchemy.orm import Mapped, mapped_column
+from typing import Optional
 import enum
+
 from .base import BaseModel
 
 class UserRole(str, enum.Enum):
@@ -12,7 +14,7 @@ class User(BaseModel):
 
     # Mandatory fields
     first_name: Mapped[str] = mapped_column(String(50), nullable=False)
-    middle_name: Mapped[str] = mapped_column(String(50), nullable=True)
+    middle_name: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     last_name: Mapped[str] = mapped_column(String(50), nullable=False)
 
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)

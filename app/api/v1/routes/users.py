@@ -17,7 +17,7 @@ async def get_user_profile(
     user_service: UserServiceDep
 ):
     """
-    Retrieve a user's profile by ther id.
+    Retrieve a user's profile by their id.
     """
     return await user_service.get_user_profile_by_id(user_id, current_user)
 
