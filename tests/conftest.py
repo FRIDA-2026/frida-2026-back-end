@@ -3,16 +3,22 @@ import pytest
 from typing import AsyncGenerator
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.main import app
 from app.core.database import get_db
 from app.models.base import BaseModel
+from app.models.user import UserRole, User
 from app.core.security import get_password_hash
 
 # SQLite database in memory for quick tests
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
-engine_test = create_async_engine(TEST_DATABASE_URL, connect_args={"check_same_thread": False})
+engine_test = create_async_engine(
+    TEST_DATABASE_URL, 
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool
+)
 async_session_test = async_sessionmaker(engine_test, expire_on_commit=False)
 
 @pytest.fixture(scope="session")
@@ -46,7 +52,6 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
 @pytest.fixture
 async def test_user(setup_db):
     async with async_session_test() as session:
-        from app.models.user import User
         user = User(
             email="test@example.com",
             first_name="Test",
@@ -56,7 +61,7 @@ async def test_user(setup_db):
             security_question="What's your pet name?",
             hashed_security_answer=get_password_hash("Rex"),
             is_active=True,
-            role="CLIENT"
+            role=UserRole.CLIENT,
         )
         session.add(user)
         await session.commit()

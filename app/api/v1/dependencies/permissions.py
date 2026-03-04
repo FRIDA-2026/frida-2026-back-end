@@ -1,7 +1,9 @@
 from fastapi import Depends
+from typing import Annotated
 
 from app.core.exceptions import AuthenticationException
 from app.models.user import UserRole
+from app.models.user import User
 from .auth import CurrentUser
 
 class RoleChecker:
@@ -17,4 +19,4 @@ class RoleChecker:
             )
         return user
     
-AdminRequired = Depends(RoleChecker([UserRole.ADMIN]))
+AdminRequired = Annotated[User, Depends(RoleChecker([UserRole.ADMIN]))]

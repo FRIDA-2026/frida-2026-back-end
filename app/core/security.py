@@ -70,7 +70,7 @@ def verify_token(token: str, secret_key: str, expected_type: str) -> TokenPayloa
             token, 
             secret_key, 
             algorithms=[settings.ALGORITHM],
-            options={"require": ["exp", "sub"]}
+            options={"require": ["exp", "sub", "type"]}
         )
         if payload.get("type") != expected_type:
             raise AuthenticationException("Invalid token type")

@@ -202,8 +202,6 @@ class BaseRepository(Generic[T]):
     
     async def get_by_id(self, id: Any) -> Optional[T]:
         """
-        Get a single record by its primary key.
+        Get a single record by its primary key using the identity map.
         """
-        query = select(self.model).where(self.model.id == id)
-        result = await self.db.execute(query)
-        return result.scalars().first()
+        return await self.db.get(self.model, id)

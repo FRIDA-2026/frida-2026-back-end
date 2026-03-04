@@ -40,6 +40,7 @@ Open .env.docker and fill in the variables
 ACCESS_TOKEN_SECRET_KEY=
 REFRESH_TOKEN_SECRET_KEY=
 DEBUG=False
+APP_ENV=docker
 
 DB=
 DB_USER=

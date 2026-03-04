@@ -31,7 +31,13 @@ async def test_refresh_token_flow(client: AsyncClient, test_user):
         "/api/v1/auth/login",
         json={"email": "test@example.com", "password": "password123"}
     )
-    refresh_token = login_res.json()["refresh_token"]
+
+    assert login_res.status_code == 200, f"Login failed: {login_res.text}"
+
+    login_data = login_res.json()
+    assert "refresh_token" in login_data, "Response missing refresh_token"
+
+    refresh_token = login_data["refresh_token"]
 
     # Use refresh token to obtain new access token
     response = await client.post(

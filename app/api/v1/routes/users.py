@@ -6,6 +6,7 @@ from app.schemas.pagination import PaginatedResponse
 from app.api.v1.dependencies.services import UserServiceDep
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
+from app.api.v1.dependencies.permissions import AdminRequired
 
 router = APIRouter()
 
@@ -15,7 +16,10 @@ async def get_user_profile(
     current_user: CurrentUser, 
     user_service: UserServiceDep
 ):
-    return await user_service.get_user_profile_by_id(user_id)
+    """
+    Retrieve a user's profile by ther id.
+    """
+    return await user_service.get_user_profile_by_id(user_id, current_user)
 
 
 #TO DO
@@ -23,7 +27,11 @@ async def get_user_profile(
 async def list_users(
     user_service: UserServiceDep,
     query: QueryParamsDep,
+    admin_user: AdminRequired
 ):  
+    """
+    List all users. Restricted to ADMIN users only.
+    """
     return await user_service.list_users(query)
 
 
@@ -34,4 +42,7 @@ async def update_user_profile(
     current_user: CurrentUser,
     user_service: UserServiceDep
 ):
-    return await user_service.update_user(user_id, user_data)
+    """
+    Update a user's profile.
+    """
+    return await user_service.update_user(user_id, user_data, current_user)

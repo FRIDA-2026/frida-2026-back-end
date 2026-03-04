@@ -1,4 +1,5 @@
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
+from typing import Optional
 
 
 class UserProfileResponse(BaseModel):
@@ -7,5 +8,5 @@ class UserProfileResponse(BaseModel):
     id: int
     email: EmailStr
     first_name: str = Field(..., min_length=1, max_length=50)
-    middle_name: str = Field(..., min_length=1, max_length=50)
+    middle_name: Optional[str] = Field(..., min_length=1, max_length=50)
     last_name: str = Field(..., min_length=1, max_length=50)
