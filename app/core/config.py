@@ -1,5 +1,10 @@
-from pydantic_settings import BaseSettings
+import os
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+
+
+env_suffix = os.getenv("APP_ENV", "")
+env_file_name = ".env.docker" if env_suffix == "docker" else ".env"
 
 class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
@@ -27,8 +32,10 @@ class Settings(BaseSettings):
             f"@{self.DB_HOST}:{self.DB_PORT}/{self.DB}"
         )
 
-    class Config:
-        case_sensitive = True
-
+    model_config = SettingsConfigDict(
+        case_sensitive=True, 
+        env_file=env_file_name,
+        extra="ignore"
+    )
 
 settings = Settings()

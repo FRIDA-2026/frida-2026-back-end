@@ -28,6 +28,8 @@ services:
       - "8000:8000"
     networks:
       - frida-network
+    environment:
+      - APP_ENV=docker
     env_file:
       - .env.docker
     depends_on:

@@ -1,5 +1,5 @@
 from typing import Annotated, Dict, Any
-from fastapi import Request, Query
+from fastapi import Request, Query, Depends
 from app.schemas.pagination import QueryOptions
 
 async def get_query_options(
@@ -24,3 +24,5 @@ async def get_query_options(
 
     options.filters = filters
     return options
+
+QueryParamsDep = Annotated[QueryOptions, Depends(get_query_options)]

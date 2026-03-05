@@ -1,25 +1,40 @@
 import jwt
 from datetime import datetime, timedelta, timezone
 from pwdlib import PasswordHash
+
 from app.core.config import settings
+from app.schemas.token import TokenPayload
+from app.core.exceptions import AuthenticationException
 
 # Argon2 configuration via pwdlib
 # note: the recommended algorithm might change if the package version is updated
 password_hash = PasswordHash.recommended()
 
 
-def create_access_token(subject: str) -> str:
+def _generate_jwt(payload: TokenPayload, expires_delta: timedelta, secret_key: str) -> str:
+    """
+    Generates a JWT token with the given payload and expiration time.
+    """
+    expire = datetime.now(timezone.utc) + expires_delta
+    to_encode = {
+        "exp": int(expire.timestamp()),
+        "sub": payload.sub,
+        "type": payload.type,
+        **({"role": payload.role} if payload.role else {}) # include role only if it's present
+    }
+    encoded_jwt = jwt.encode(to_encode, secret_key, algorithm=settings.ALGORITHM)
+    return encoded_jwt
+
+
+def create_access_token(subject: str, role: str) -> str:
     """
     Generates a JWT token.
     """
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
+    return _generate_jwt(
+        TokenPayload(sub=str(subject), role=role, type="access"),
+        timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+        settings.ACCESS_TOKEN_SECRET_KEY
     )
-    to_encode = {"exp": expire, "sub": str(subject), "type": "access"}
-    encoded_jwt = jwt.encode(
-        to_encode, settings.ACCESS_TOKEN_SECRET_KEY, algorithm=settings.ALGORITHM
-    )
-    return encoded_jwt
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -37,11 +52,35 @@ def get_password_hash(password: str) -> str:
 
 
 def create_refresh_token(subject: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=settings.REFRESH_TOKEN_EXPIRE_MINUTES
+    """
+    Generates a Refresh JWT token.
+    Note: the refresh token does not include the "role" field,
+    as it is only used to obtain new access tokens.
+    """
+    return _generate_jwt(
+        TokenPayload(sub=str(subject), type="refresh"),
+        timedelta(minutes=settings.REFRESH_TOKEN_EXPIRE_MINUTES),
+        settings.REFRESH_TOKEN_SECRET_KEY
     )
-    to_encode = {"exp": expire, "sub": str(subject), "type": "refresh"}
-    encoded_jwt = jwt.encode(
-        to_encode, settings.REFRESH_TOKEN_SECRET_KEY, algorithm=settings.ALGORITHM
-    )
-    return encoded_jwt
+
+
+def verify_token(token: str, secret_key: str, expected_type: str) -> TokenPayload:
+    try:
+        payload = jwt.decode(
+            token, 
+            secret_key, 
+            algorithms=[settings.ALGORITHM],
+            options={"require": ["exp", "sub", "type"]}
+        )
+        if payload.get("type") != expected_type:
+            raise AuthenticationException("Invalid token type")
+        
+        return TokenPayload(
+            sub=payload["sub"],
+            role=payload.get("role"),
+            type=payload["type"]
+        )
+    except jwt.ExpiredSignatureError:
+        raise AuthenticationException(f"{expected_type.capitalize()} token expired")
+    except jwt.PyJWTError:
+        raise AuthenticationException("Invalid token")

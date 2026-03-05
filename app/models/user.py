@@ -1,11 +1,31 @@
-from sqlalchemy import String
+from sqlalchemy import String, Enum as SQLAlchemyEnum
 from sqlalchemy.orm import Mapped, mapped_column
+from typing import Optional
+import enum
+
 from .base import BaseModel
+
+class UserRole(str, enum.Enum):
+    ADMIN = "ADMIN"
+    CLIENT = "CLIENT"
 
 class User(BaseModel):
     __tablename__ = "users"
 
+    # Mandatory fields
+    first_name: Mapped[str] = mapped_column(String(50), nullable=False)
+    middle_name: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    last_name: Mapped[str] = mapped_column(String(50), nullable=False)
+
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
-    username: Mapped[str] = mapped_column(String(50), nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # Password reset
+    security_question: Mapped[str] = mapped_column(String(255), nullable=False)
+    hashed_security_answer: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # Access control
+    role: Mapped[UserRole] = mapped_column(
+        SQLAlchemyEnum(UserRole), default=UserRole.CLIENT, nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(default=False, nullable=False)

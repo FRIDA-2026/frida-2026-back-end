@@ -1,8 +1,9 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
+    model_config = ConfigDict(from_attributes=True)
 
-    class Config:
-        from_attributes = True
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
