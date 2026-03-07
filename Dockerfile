@@ -19,5 +19,7 @@ COPY ./app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./
 
+COPY scripts ./scripts
+RUN chmod +x scripts/start.sh
 
-CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["scripts/start.sh"]
