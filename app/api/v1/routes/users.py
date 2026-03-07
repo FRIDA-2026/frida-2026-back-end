@@ -1,12 +1,13 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 
-from app.schemas.user.response import UserProfileResponse
+from app.schemas.user.response import UserProfileResponse, MessageResponse
 from app.schemas.user.request import UserCreate, UserUpdate
 from app.schemas.pagination import PaginatedResponse
 from app.api.v1.dependencies.services import UserServiceDep
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.permissions import AdminRequired
+from app.schemas.email import ActivateAccountRequest,ResendActivationRequest, GenericMessage
 
 router = APIRouter()
 
@@ -56,3 +57,35 @@ async def update_user_profile(
     Update a user's profile.
     """
     return await user_service.update_user(user_id, user_data, current_user)
+
+@router.post("/register", response_model=MessageResponse, summary="User Registration")
+async def register_user(
+    user_in: UserCreate,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep
+):
+    """
+    create an user and send email activation.
+    """
+    return await user_service.create_user(user_in, background_tasks)
+
+@router.post("/activate", summary="activate acoount")
+async def activate_account(
+    payload: ActivateAccountRequest,
+    user_service: UserServiceDep
+    ):
+    """
+    Confirm email and activate account.
+    """
+    return await user_service.activate_account(payload.token)
+
+@router.post("/resend-activation", response_model=GenericMessage, summary="resend activate email")
+async def resend_activation(
+    payload: ResendActivationRequest,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep
+):
+    """
+    resend email activate account.
+    """
+    return await user_service.resend_activation(payload.email, background_tasks)

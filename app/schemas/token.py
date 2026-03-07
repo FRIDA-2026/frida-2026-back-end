@@ -10,4 +10,4 @@ class Token(BaseModel):
 class TokenPayload(BaseModel):
     sub: str  
     role: Optional[UserRole] = None
-    type: Literal["access", "refresh"]
+    type: Literal["access", "refresh","email_verification"]

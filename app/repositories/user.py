@@ -19,3 +19,8 @@ class UserRepository(BaseRepository[User]):
         query = select(self.model).where(self.model.email == email)
         result = await self.db.execute(query)
         return result.scalars().first()
+    
+    async def activate(self, user: User) -> User:
+        user.is_active = True
+        await self.db.flush()
+        return user

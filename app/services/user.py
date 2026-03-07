@@ -3,10 +3,16 @@ from app.api.v1.dependencies.query_params import QueryOptions
 from app.schemas.pagination import PaginatedResponse
 from app.core.exceptions import (
     EntityNotFoundException,
-    PermissionDeniedException
+    PermissionDeniedException,
+    InvalidActivationToken
 )
-from app.schemas.user.request import UserUpdate
+from app.schemas.user.request import UserUpdate, UserCreate
 from app.models.user import User, UserRole
+from fastapi import BackgroundTasks
+from sqlalchemy.exc import IntegrityError
+from app.core.security import get_password_hash, create_verification_token, verify_activation_token_email
+from app.services.email import EmailService
+
 
 
 class UserService:
@@ -43,7 +49,6 @@ class UserService:
         """
         Update user profile information.
         """
-        print(current_user.role, type(current_user.role))
         if current_user.role != UserRole.ADMIN and current_user.id != user_id:
             raise PermissionDeniedException(
                 "You can only update your own profile."
@@ -60,3 +65,131 @@ class UserService:
         await self.repository.db.refresh(updated_user)
 
         return updated_user
+    
+    async def create_user(self, user_in: UserCreate, background_tasks: BackgroundTasks):
+        """
+        create user account and send email verification.
+        """
+        email = user_in.email.strip().lower()
+        first_name = user_in.first_name.strip()
+        middle_name = user_in.middle_name.strip() if user_in.middle_name else None
+        last_name = user_in.last_name.strip()
+        hashed_password = get_password_hash(user_in.password)
+        normalized_answer = user_in.security_answer.strip().lower()
+        hashed_answer = get_password_hash(normalized_answer)
+
+        user_data = user_in.model_dump( exclude={"password", "password_confirmation", "security_answer"})
+        user_data.update({
+            "email": email,
+            "first_name": first_name,
+            "middle_name": middle_name,
+            "last_name": last_name,
+            "hashed_password": hashed_password,
+            "hashed_security_answer": hashed_answer,
+            "role": UserRole.CLIENT,
+            "is_active": False,
+        })
+
+        try:
+            new_user = await self.repository.create(user_data)
+            await self.repository.db.commit()
+            await self.repository.db.refresh(new_user)
+
+        except IntegrityError:
+            await self.repository.db.rollback()
+            return {"message": "If the email is valid, instructions were sent."}
+
+        await self._send_activation_email(new_user, background_tasks)
+
+        return {"message": "If the email is valid, instructions were sent."}
+    
+    async def create_user_debug(self, user_in: UserCreate):
+        """
+        Create user without email activation (development only).
+        """
+        email = user_in.email.strip().lower()
+        first_name = user_in.first_name.strip()
+        middle_name = user_in.middle_name.strip() if user_in.middle_name else None
+        last_name = user_in.last_name.strip()
+        hashed_password = get_password_hash(user_in.password)
+        normalized_answer = user_in.security_answer.strip().lower()
+        hashed_answer = get_password_hash(normalized_answer)
+
+        user_data = user_in.model_dump(
+            exclude={"password", "password_confirmation", "security_answer"}
+        )
+
+        user_data.update({
+            "email": email,
+            "first_name": first_name,
+            "middle_name": middle_name,
+            "last_name": last_name,
+            "hashed_password": hashed_password,
+            "hashed_security_answer": hashed_answer,
+            "role": UserRole.CLIENT,
+            "is_active": True,
+        })
+
+        try:
+            new_user = await self.repository.create(user_data)
+            await self.repository.db.commit()
+            await self.repository.db.refresh(new_user)
+
+        except IntegrityError:
+            await self.repository.db.rollback()
+            return {"message": "An Error Ocurred."}
+        
+        return new_user
+    
+    async def resend_activation(self, email: str, background_tasks: BackgroundTasks)-> dict:
+        """
+        Resend activation email if account exists and is not active.
+        """
+        email = email.strip().lower()
+        user = await self.repository.get_by_email(email)
+
+        generic_response = {
+            "message": "If the account exists and is not active, a new activation email has been sent."
+        }
+
+        if not user or user.is_active:
+            return generic_response
+
+        await self._send_activation_email(user, background_tasks)
+
+        return generic_response
+
+    async def _send_activation_email( self, user: User, background_tasks: BackgroundTasks)-> None:
+        """
+        Generate activation token and enqueue email sending.
+        """
+        token = create_verification_token(user.email)
+
+        background_tasks.add_task(
+            EmailService.send_activation_email,
+            user.email,
+            token
+        )
+
+    async def activate_account(self, token: str):
+        """
+        activate the user account.
+        """
+        email = verify_activation_token_email(token)
+        if not email:
+            raise InvalidActivationToken("invalid token or expired")
+        email = email.strip().lower()
+
+        user = await self.repository.get_by_email(email)
+        if not user:
+            raise InvalidActivationToken("invalid token or expired")
+
+        if user.is_active:
+            return {"status": "success", "message": "Successfully account activated."}
+
+        await self.repository.activate(user)
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        return {"status": "success", "message": "Account successfully activated.."}
+    

@@ -84,3 +84,25 @@ def verify_token(token: str, secret_key: str, expected_type: str) -> TokenPayloa
         raise AuthenticationException(f"{expected_type.capitalize()} token expired")
     except jwt.PyJWTError:
         raise AuthenticationException("Invalid token")
+    
+def create_verification_token(email: str) -> str:
+    """
+    Generate a JWT token for email activation.
+    """
+    return _generate_jwt(
+        TokenPayload(
+            sub=email,
+            type="email_verification"
+        ),
+        timedelta(minutes=15),
+        settings.EMAIL_TOKEN_SECRET_KEY
+    )
+
+def verify_activation_token_email(token: str) -> str:
+    payload = verify_token(
+        token,
+        settings.EMAIL_TOKEN_SECRET_KEY,
+        "email_verification"
+    )
+
+    return payload.sub
