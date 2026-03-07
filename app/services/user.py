@@ -6,22 +6,22 @@ from app.core.exceptions import (
     PermissionDeniedException
 )
 from app.schemas.user.request import UserUpdate
-from app.models.user import User
+from app.models.user import User, UserRole
+
 
 class UserService:
     def __init__(self, repository: UserRepository):
         self.repository = repository
 
-    async def get_user_profile_by_id(self, user_id: int, current_user: User):
+    async def get_user_profile_by_id(self, user_id: int):
         """
-        Get user profile by ID.
+        Get user profile by ID (admin only).
         """
-        if current_user.id != user_id:
-            raise PermissionDeniedException("You can only access your own profile.")
 
         user = await self.repository.get_by_id(user_id)
         if not user:
             raise EntityNotFoundException(entity_name="User")
+        
         return user
     
     
@@ -43,8 +43,11 @@ class UserService:
         """
         Update user profile information.
         """
-        if current_user.id != user_id:
-            raise PermissionDeniedException("You can only update your own profile.")
+        print(current_user.role, type(current_user.role))
+        if current_user.role != UserRole.ADMIN and current_user.id != user_id:
+            raise PermissionDeniedException(
+                "You can only update your own profile."
+            )
 
         user = await self.repository.get_by_id(user_id)
         if not user:

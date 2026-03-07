@@ -10,16 +10,26 @@ from app.api.v1.dependencies.permissions import AdminRequired
 
 router = APIRouter()
 
-@router.get("/{user_id}", response_model=UserProfileResponse, summary="Get user profile by ID")
-async def get_user_profile(
-    user_id: int, 
-    current_user: CurrentUser, 
-    user_service: UserServiceDep
+@router.get("/me", response_model=UserProfileResponse, summary="Get current user profile")
+async def get_current_user_profile(
+    current_user: CurrentUser,
 ):
     """
-    Retrieve a user's profile by their id.
+    Retrieve the authenticated user's profile.
     """
-    return await user_service.get_user_profile_by_id(user_id, current_user)
+    return current_user
+
+@router.get("/{user_id}", response_model=UserProfileResponse, summary="Get user profile by ID (Admin only)")
+async def get_user_profile(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired,
+    
+):
+    """
+    Retrieve a user's profile by their id. (Admin only)"
+    """
+    return await user_service.get_user_profile_by_id(user_id)
 
 
 #TO DO
