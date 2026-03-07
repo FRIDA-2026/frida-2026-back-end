@@ -1,8 +1,8 @@
 from typing import Optional
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from .base_repository import BaseRepository
-from app.models.user import User
+from app.models.user import User, UserRole
 
 class UserRepository(BaseRepository[User]):
 
@@ -24,3 +24,9 @@ class UserRepository(BaseRepository[User]):
         user.is_active = True
         await self.db.flush()
         return user
+    
+    async def count_admins(self) -> int:
+        result = await self.db.execute(
+            select(func.count()).where(User.role == UserRole.ADMIN)
+        )
+        return result.scalar_one()

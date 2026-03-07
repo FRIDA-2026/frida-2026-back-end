@@ -193,3 +193,51 @@ class UserService:
 
         return {"status": "success", "message": "Account successfully activated.."}
     
+    async def promote_to_admin(self, user_id: int):
+        """
+        promote a user to admin. (ONLY ADMINS CAN MAKE THIS).
+        """
+
+        user = await self.repository.get_by_id(user_id)
+
+        if not user:
+            raise EntityNotFoundException("User not found")
+
+        if user.role == UserRole.ADMIN:
+            return {"message": "User is already admin"}
+
+        user.role = UserRole.ADMIN
+
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        return {"message": "User promoted to admin"}
+
+    async def demote_admin(self, user_id: int, current_admin_id: int):
+        """
+        demote a admin to client. (ONLY ADMINS CAN MAKE THIS).
+        """
+
+        user = await self.repository.get_by_id(user_id)
+
+        if not user:
+            raise EntityNotFoundException("User not found")
+
+        if user.role != UserRole.ADMIN:
+            return {"message": "User is not an admin"}
+
+        if user.id == current_admin_id:
+            raise ValueError("Admins cannot remove their own admin privileges")
+
+        admin_count = await self.repository.count_admins()
+
+        if admin_count <= 1:
+            raise ValueError("Cannot remove the last admin")
+
+        user.role = UserRole.CLIENT
+
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        return {"message": "Admin privileges removed"}
+    

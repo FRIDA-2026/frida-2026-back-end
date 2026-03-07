@@ -28,7 +28,7 @@ async def get_user_profile(
     
 ):
     """
-    Retrieve a user's profile by their id. (Admin only)"
+    Retrieve a user's profile by their id. Only admins can perform this action"
     """
     return await user_service.get_user_profile_by_id(user_id)
 
@@ -41,7 +41,7 @@ async def list_users(
     admin_user: AdminRequired
 ):  
     """
-    List all users. Restricted to ADMIN users only.
+    List all users. Only admins can perform this action.
     """
     return await user_service.list_users(query)
 
@@ -89,3 +89,25 @@ async def resend_activation(
     resend email activate account.
     """
     return await user_service.resend_activation(payload.email, background_tasks)
+
+@router.patch("/{user_id}/promote-admin", summary="Promote user to admin (Admin Only)")
+async def promote_user_to_admin(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Promote a user to ADMIN role. Only admins can perform this action.
+    """
+    return await user_service.promote_to_admin(user_id)
+
+@router.patch("/{user_id}/demote-admin", summary="Remove admin privileges (Admin Only)")
+async def demote_admin(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Remove admin privileges from a user. Only admins can perform this action.
+    """
+    return await user_service.demote_admin(user_id, admin_user.id)
