@@ -5,13 +5,13 @@ from app.api.v1.dependencies.permissions import AdminRequired
 
 router = APIRouter()
 
-@router.post("/create-user", summary="DEBUG - Create User Whithout email activation")
+@router.post("/create-user", summary="DEBUG - Create User Without email activation")
 async def create_user_debug(
     user_in: UserCreate,
     user_service: UserServiceDep,
     admin_user: AdminRequired
 ):
     """
-    DEBUG - Create User Whithout email activation
+    DEBUG - Create User Without email activation
     """
     return await user_service.create_user_debug(user_in)

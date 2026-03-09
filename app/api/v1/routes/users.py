@@ -69,7 +69,7 @@ async def register_user(
     """
     return await user_service.create_user(user_in, background_tasks)
 
-@router.post("/activate", summary="activate acoount")
+@router.post("/activate", summary="activate account")
 async def activate_account(
     payload: ActivateAccountRequest,
     user_service: UserServiceDep

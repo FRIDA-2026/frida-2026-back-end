@@ -26,7 +26,7 @@ class UserService:
 
         user = await self.repository.get_by_id(user_id)
         if not user:
-            raise EntityNotFoundException(entity_name="User")
+            raise EntityNotFoundException("User")
         
         return user
     
@@ -56,7 +56,7 @@ class UserService:
 
         user = await self.repository.get_by_id(user_id)
         if not user:
-            raise EntityNotFoundException(entity_name="User")
+            raise EntityNotFoundException("User")
         
         updated_data = user_data.model_dump(exclude_unset=True)
         updated_user = await self.repository.update(user, updated_data)
@@ -95,9 +95,12 @@ class UserService:
             await self.repository.db.commit()
             await self.repository.db.refresh(new_user)
 
-        except IntegrityError:
+        except IntegrityError as exc:
             await self.repository.db.rollback()
-            return {"message": "If the email is valid, instructions were sent."}
+
+            if "email" in str(exc.orig).lower():
+                return {"message": "If the email is valid, instructions were sent."}
+            raise
 
         await self._send_activation_email(new_user, background_tasks)
 
@@ -137,7 +140,7 @@ class UserService:
 
         except IntegrityError:
             await self.repository.db.rollback()
-            return {"message": "An Error Ocurred."}
+            return {"message": "An error ocurred."}
         
         return new_user
     
@@ -175,23 +178,20 @@ class UserService:
         """
         activate the user account.
         """
-        email = verify_activation_token_email(token)
-        if not email:
-            raise InvalidActivationToken("invalid token or expired")
-        email = email.strip().lower()
+        email = verify_activation_token_email(token).strip().lower()
 
         user = await self.repository.get_by_email(email)
         if not user:
-            raise InvalidActivationToken("invalid token or expired")
+            raise InvalidActivationToken("Invalid or expired activation token")
 
         if user.is_active:
-            return {"status": "success", "message": "Successfully account activated."}
+            return {"message": "Account already activated."}
 
         await self.repository.activate(user)
         await self.repository.db.commit()
         await self.repository.db.refresh(user)
 
-        return {"status": "success", "message": "Account successfully activated.."}
+        return {"status": "success", "message": "Account successfully activated."}
     
     async def promote_to_admin(self, user_id: int):
         """
@@ -201,7 +201,7 @@ class UserService:
         user = await self.repository.get_by_id(user_id)
 
         if not user:
-            raise EntityNotFoundException("User not found")
+            raise EntityNotFoundException("User")
 
         if user.role == UserRole.ADMIN:
             return {"message": "User is already admin"}
@@ -221,18 +221,18 @@ class UserService:
         user = await self.repository.get_by_id(user_id)
 
         if not user:
-            raise EntityNotFoundException("User not found")
+            raise EntityNotFoundException("User")
 
         if user.role != UserRole.ADMIN:
             return {"message": "User is not an admin"}
 
         if user.id == current_admin_id:
-            raise ValueError("Admins cannot remove their own admin privileges")
+            raise PermissionDeniedException("Admins cannot remove their own admin privileges")
 
         admin_count = await self.repository.count_admins()
 
         if admin_count <= 1:
-            raise ValueError("Cannot remove the last admin")
+            raise PermissionDeniedException("Cannot remove the last admin")
 
         user.role = UserRole.CLIENT
 
