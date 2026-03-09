@@ -63,6 +63,7 @@ REFRESH_TOKEN_SECRET_KEY=
 EMAIL_TOKEN_SECRET_KEY=
 DEBUG=False
 APP_ENV=docker
+RUN_SEED_DATA=False
 
 DB=
 DB_USER=
@@ -114,4 +115,14 @@ docker compose down
 To remove volumes as well:
 ```bash
 docker compose down -v
+```
+
+## Test Coverage
+
+The project uses pytest with pytest-cov to measure test coverage.
+
+Run tests with coverage:
+
+```bash
+pytest --cov=app --cov-report=term-missing --cov-report=html
 ```
