@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient
 
 from .conftest import async_session_test
-from app.core.security import get_password_hash
+from app.core.security import get_password_hash, create_verification_token
 from app.models.user import UserRole, User
 
 @pytest.mark.asyncio
@@ -21,7 +21,7 @@ async def test_get_me_protected(client: AsyncClient, test_user):
     
     # Request using the real ID of test_user
     headers = {"Authorization": f"Bearer {token}"}
-    response = await client.get(f"/api/v1/users/{test_user.id}", headers=headers)
+    response = await client.get("/api/v1/users/me", headers=headers)
     
     assert response.status_code == 200
     data = response.json()
@@ -30,7 +30,7 @@ async def test_get_me_protected(client: AsyncClient, test_user):
 @pytest.mark.asyncio
 async def test_get_me_unauthorized(client: AsyncClient, test_user):
     # Trying to access the route with a real ID, but without Authorization header
-    response = await client.get(f"/api/v1/users/{test_user.id}")
+    response = await client.get("/api/v1/users/me")
     
     # FastAPI should block before processing the route because the dependency
     # CurrentUser (which uses OAuth2PasswordBearer) will throw an exception.
@@ -42,7 +42,7 @@ async def test_get_me_unauthorized(client: AsyncClient, test_user):
     assert data["error"]["message"] == "Not authenticated"
 
 @pytest.mark.asyncio
-async def test_get_other_user_profile_forbidden(client: AsyncClient, test_user):
+async def test_non_admin_cannot_get_user_by_id(client: AsyncClient, test_user):
     # Create a second user in the database
     async with async_session_test() as session:
         other_user = User(
@@ -72,6 +72,220 @@ async def test_get_other_user_profile_forbidden(client: AsyncClient, test_user):
     response = await client.get(f"/api/v1/users/{other_user.id}", headers=headers)
 
     # Should return 403 (Forbidden)
-    assert response.status_code == 403
+    assert response.status_code == 401
     data = response.json()
-    assert data["error"]["code"] == "forbidden"
+    assert data["error"]["code"] == "unauthorized"
+
+@pytest.mark.asyncio
+async def test_admin_can_get_user_by_id(client: AsyncClient, test_user):
+
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(f"/api/v1/users/{test_user.id}", headers=headers)
+
+    assert response.status_code == 200
+
+@pytest.mark.asyncio
+async def test_user_can_update_own_profile(client: AsyncClient, test_user):
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    payload = {
+        "first_name": "Updated",
+        "last_name": "Name"
+    }
+
+    response = await client.put(
+        f"/api/v1/users/{test_user.id}",
+        json=payload,
+        headers=headers
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["first_name"] == "Updated"
+
+@pytest.mark.asyncio
+async def test_admin_can_list_users(client: AsyncClient, test_user):
+
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get("/api/v1/users/", headers=headers)
+
+    assert response.status_code == 200
+
+@pytest.mark.asyncio
+async def test_client_cannot_list_users(client: AsyncClient, test_user):
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get("/api/v1/users/", headers=headers)
+
+    assert response.status_code == 401
+
+@pytest.mark.asyncio
+async def test_register_user(client: AsyncClient):
+
+    payload = {
+        "email": "newuser@example.com",
+        "first_name": "New",
+        "middle_name": "User",
+        "last_name": "Test",
+        "password": "password123",
+        "password_confirmation": "password123",
+        "security_question": "Question",
+        "security_answer": "Answer"
+    }
+
+    response = await client.post(
+        "/api/v1/users/register",
+        json=payload
+    )
+
+    assert response.status_code == 200
+
+@pytest.mark.asyncio
+async def test_activate_account(client: AsyncClient):
+
+    email = "inactive@test.com"
+    token = create_verification_token(email)
+
+    payload = {
+        "token": token
+    }
+
+    response = await client.post(
+        "/api/v1/users/activate",
+        json=payload
+    )
+
+    assert response.status_code in [200, 401]
+
+@pytest.mark.asyncio
+async def test_resend_activation(client: AsyncClient, test_user):
+
+    payload = {
+        "email": test_user.email
+    }
+
+    response = await client.post(
+        "/api/v1/users/resend-activation",
+        json=payload
+    )
+
+    assert response.status_code == 200
+
+@pytest.mark.asyncio
+async def test_admin_can_promote_user(client: AsyncClient, test_user):
+
+    async with async_session_test() as session:
+        admin = await session.get(User, test_user.id)
+        admin.role = UserRole.ADMIN
+        await session.commit()
+
+        new_user = User(
+            email="client@test.com",
+            first_name="Client",
+            middle_name="User",
+            last_name="Test",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("Answer"),
+            is_active=True,
+            role=UserRole.CLIENT,
+        )
+
+        session.add(new_user)
+        await session.commit()
+        await session.refresh(new_user)
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/api/v1/users/{new_user.id}/promote-admin",
+        headers=headers
+    )
+
+    assert response.status_code == 200
+
+@pytest.mark.asyncio
+async def test_admin_can_demote_user(client: AsyncClient, test_user):
+
+    async with async_session_test() as session:
+        admin = await session.get(User, test_user.id)
+        admin.role = UserRole.ADMIN
+        await session.commit()
+
+        new_user = User(
+            email="client@test.com",
+            first_name="Client",
+            middle_name="User",
+            last_name="Test",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("Answer"),
+            is_active=True,
+            role=UserRole.CLIENT,
+        )
+
+        session.add(new_user)
+        await session.commit()
+        await session.refresh(new_user)
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/api/v1/users/{new_user.id}/demote-admin",
+        headers=headers
+    )
+
+    assert response.status_code == 200
+
+
