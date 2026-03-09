@@ -28,7 +28,7 @@ async def get_user_profile(
     
 ):
     """
-    Retrieve a user's profile by their id. Only admins can perform this action"
+    Retrieve a user's profile by their id. Only admins can perform this action.
     """
     return await user_service.get_user_profile_by_id(user_id)
 

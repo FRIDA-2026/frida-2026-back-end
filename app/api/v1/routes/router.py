@@ -9,5 +9,5 @@ router.include_router(health.router,prefix="/health", tags=["Health"])
 router.include_router(users.router,prefix="/users", tags=["Users"])
 router.include_router(auth.router,prefix="/auth", tags=["Auth"])
 router.include_router(datasets.router,prefix="/datasets", tags=["Datasets"])
-if settings.APP_ENV != "prod":
+if settings.DEBUG:
     router.include_router(debug_router, prefix="/debug", tags=["Debug"])
