@@ -4,19 +4,18 @@ echo "Environment: $APP_ENV"
 
 echo "Running migrations with retry..."
 
-until /app/.venv/bin/alembic upgrade head; do
+until /app/.venv/bin/alembic upgrade head ; do
   echo "Database not ready yet, retrying in 2s..."
   sleep 2
 done
 
 echo "Migrations completed"
 
-echo "Running migrations..."
-/app/.venv/bin/alembic upgrade head
+IF_SEED=$(echo "$RUN_SEED_DATA" | tr '[:upper:]' '[:lower:]')
 
-if [ "$APP_ENV" = "docker" ]; then
+if [ "$IF_SEED" = "true" ]; then
   echo "Running development seeds..."
-  /app/.venv/bin/python -m scripts.seed
+  /app/.venv/bin/python -m scripts.seed 
   
 fi
 
