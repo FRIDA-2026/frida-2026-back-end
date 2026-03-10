@@ -1,13 +1,14 @@
 from fastapi import APIRouter, BackgroundTasks
 
-from app.schemas.user.response import UserProfileResponse, MessageResponse
+from app.schemas.user.response import UserProfileResponse
 from app.schemas.user.request import UserCreate, UserUpdate
 from app.schemas.pagination import PaginatedResponse
 from app.api.v1.dependencies.services import UserServiceDep
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.permissions import AdminRequired
-from app.schemas.email import ActivateAccountRequest,ResendActivationRequest, GenericMessage
+from app.schemas.email import ActivateAccountRequest,ResendActivationRequest
+from app.schemas.common import GenericMessage
 
 router = APIRouter()
 
@@ -34,7 +35,7 @@ async def get_user_profile(
 
 
 #TO DO
-@router.get("/", response_model=PaginatedResponse[UserProfileResponse], summary="# TODO - list users with filters and pagination")
+@router.get("/", response_model=PaginatedResponse[UserProfileResponse], summary="list users with filters and pagination")
 async def list_users(
     user_service: UserServiceDep,
     query: QueryParamsDep,
@@ -58,7 +59,7 @@ async def update_user_profile(
     """
     return await user_service.update_user(user_id, user_data, current_user)
 
-@router.post("/register", response_model=MessageResponse, summary="User Registration")
+@router.post("/register", response_model=GenericMessage, summary="User Registration")
 async def register_user(
     user_in: UserCreate,
     background_tasks: BackgroundTasks,

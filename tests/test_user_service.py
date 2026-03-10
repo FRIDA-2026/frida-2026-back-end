@@ -3,7 +3,7 @@ from fastapi import BackgroundTasks
 
 from .conftest import async_session_test
 from app.core.security import get_password_hash, create_verification_token
-from app.core.exceptions import (EntityNotFoundException,PermissionDeniedException,InvalidActivationToken)
+from app.core.exceptions import (EntityNotFoundException,PermissionDeniedException,InvalidActivationToken, ConflictException)
 from app.models.user import User, UserRole
 from app.repositories.user import UserRepository
 from app.services.user import UserService
@@ -158,9 +158,10 @@ async def test_create_user_debug_duplicate_email():
     async with async_session_test() as session:
         service = make_service(session)
         await service.create_user_debug(make_user_create(email="debugdup@test.com"))
-        result = await service.create_user_debug(make_user_create(email="debugdup@test.com"))
 
-    assert result["message"] == "An error ocurred."
+        with pytest.raises(ConflictException):
+                await service.create_user_debug(make_user_create(email="debugdup@test.com"))
+
 
 @pytest.mark.asyncio
 async def test_resend_activation_user_not_found():

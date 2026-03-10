@@ -4,7 +4,8 @@ from app.schemas.pagination import PaginatedResponse
 from app.core.exceptions import (
     EntityNotFoundException,
     PermissionDeniedException,
-    InvalidActivationToken
+    InvalidActivationToken,
+    ConflictException
 )
 from app.schemas.user.request import UserUpdate, UserCreate
 from app.models.user import User, UserRole
@@ -140,7 +141,7 @@ class UserService:
 
         except IntegrityError:
             await self.repository.db.rollback()
-            return {"message": "An error ocurred."}
+            raise ConflictException("Email already registered")
         
         return new_user
     

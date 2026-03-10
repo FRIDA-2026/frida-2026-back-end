@@ -75,7 +75,7 @@ async def test_non_admin_cannot_get_user_by_id(client: AsyncClient, test_user):
     # Try to access the second user's profile (other_user.id)
     response = await client.get(f"/api/v1/users/{other_user.id}", headers=headers)
 
-    # Should return 403 (Forbidden)
+    # Should return 401
     assert response.status_code == 401
     data = response.json()
     assert data["error"]["code"] == "unauthorized"
@@ -185,20 +185,33 @@ async def test_register_user(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_activate_account(client: AsyncClient):
-
     email = "inactive@test.com"
+    
+    async with async_session_test() as session:
+        user = User(
+            email=email,
+            first_name="Inactive",
+            last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("answer"),
+            is_active=False,
+            role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+
     token = create_verification_token(email)
+    response = await client.post("/api/v1/users/activate", json={"token": token})
 
-    payload = {
-        "token": token
-    }
+    assert response.status_code == 200
 
-    response = await client.post(
-        "/api/v1/users/activate",
-        json=payload
-    )
+async def test_activate_account_invalid_token(client: AsyncClient):
+    token = create_verification_token("ghost@test.com") 
 
-    assert response.status_code in [200, 401]
+    response = await client.post("/api/v1/users/activate", json={"token": token})
+
+    assert response.status_code == 401
 
 @pytest.mark.asyncio
 async def test_resend_activation(client: AsyncClient, test_user):
