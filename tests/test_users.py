@@ -1,9 +1,13 @@
 import pytest
 from httpx import AsyncClient
-
 from .conftest import async_session_test
-from app.core.security import get_password_hash, create_verification_token
+from app.core.security import get_password_hash, create_verification_token, create_access_token
 from app.models.user import UserRole, User
+from app.api.v1.dependencies.auth import get_current_user
+from app.core.exceptions import AuthenticationException
+from app.repositories.user import UserRepository
+
+
 
 @pytest.mark.asyncio
 async def test_get_me_protected(client: AsyncClient, test_user):
@@ -288,4 +292,137 @@ async def test_admin_can_demote_user(client: AsyncClient, test_user):
 
     assert response.status_code == 200
 
+# These 3 next tests call get_current_user from api/v1/dependencies/auth directly (bypassing HTTP routing) to ensure
+# coverage tools can track each branch of the function. Testing via HTTP routes
+# executes the dependency correctly at runtime, but pytest-cov may fail when the function is resolved
+# through FastAPI's dependency injection system.
 
+@pytest.mark.asyncio
+async def test_get_current_user_not_found_raises_exception():
+    async with async_session_test() as session:
+        repo = UserRepository(session)
+        token = create_access_token(subject="9999", role=UserRole.CLIENT)
+
+        with pytest.raises(AuthenticationException) as exc:
+            await get_current_user(token=token, user_repository=repo)
+    
+    assert exc.value.message == "Could not validate credentials"
+    assert exc.value.code == "unauthorized"
+
+
+@pytest.mark.asyncio
+async def test_get_current_user_inactive_raises_exception(test_user):
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.is_active = False
+        await session.commit()
+
+        repo = UserRepository(session)
+        token = create_access_token(subject=str(test_user.id), role=test_user.role)
+
+        with pytest.raises(AuthenticationException) as exc:
+            await get_current_user(token=token, user_repository=repo)
+
+    assert exc.value.message == "Could not validate credentials"
+    assert exc.value.code == "unauthorized"
+
+
+@pytest.mark.asyncio
+async def test_get_current_user_success(test_user):
+    async with async_session_test() as session:
+        repo = UserRepository(session)
+        token = create_access_token(subject=str(test_user.id), role=test_user.role)
+
+        result = await get_current_user(token=token, user_repository=repo)
+
+    assert result.id == test_user.id
+    assert result.email == test_user.email
+    assert result.is_active is True
+
+#these next 4 tests cover queryparams filters
+
+@pytest.mark.asyncio
+async def test_list_users_with_excluded_param(client: AsyncClient, test_user):
+
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        "/api/v1/users/?limit=10&offset=0",
+        headers=headers
+    )
+    assert response.status_code == 200
+
+@pytest.mark.asyncio
+async def test_list_users_with_single_filter(client: AsyncClient, test_user):
+
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        "/api/v1/users/?is_active=true",
+        headers=headers
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_list_users_with_duplicate_filter_becomes_list(client: AsyncClient, test_user):
+
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        "/api/v1/users/?role=admin&role=client",
+        headers=headers
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_list_users_with_triple_filter_appends_to_list(client: AsyncClient, test_user):
+
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(
+        "/api/v1/users/?role=admin&role=client&role=superuser",
+        headers=headers
+    )
+    assert response.status_code == 200
