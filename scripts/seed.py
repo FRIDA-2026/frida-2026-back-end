@@ -4,6 +4,9 @@ from sqlalchemy import select
 from app.core.database import AsyncSessionLocal
 from app.models.user import User, UserRole
 from app.core.security import get_password_hash
+import logging
+
+logger = logging.getLogger(__name__)
 
 async def seed():
     try:
@@ -51,6 +54,12 @@ async def seed():
                 db.add(client)
 
             await db.commit()
+
+            logger.warning(
+                "WARNING: Default users seeded with weak passwords. "
+                "Do NOT use this in production environments."
+            )
+            
     except Exception as e:
         print(f"ERROR during seeding: {e}", file=sys.stderr)
         sys.exit(1) 
