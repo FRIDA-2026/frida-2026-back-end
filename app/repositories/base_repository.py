@@ -6,6 +6,7 @@ from typing import Dict, Any, Generic, TypeVar, Type
 from datetime import datetime, date
 from app.core.exceptions import QueryValidationException
 from app.api.v1.dependencies.query_params import QueryOptions
+from sqlalchemy import select as sa_select
 
 T = TypeVar("T")
 
@@ -140,7 +141,10 @@ class BaseRepository(Generic[T]):
     #pagination
     async def paginate(self, query, limit: int, offset: int):
 
-        count_query = query.with_only_columns(func.count()).order_by(None)
+        count_query = sa_select(func.count()).select_from(self.model)
+    
+        if query.whereclause is not None:
+            count_query = count_query.where(query.whereclause)
 
         total_result = await self.db.execute(count_query)
         total = total_result.scalar_one()
