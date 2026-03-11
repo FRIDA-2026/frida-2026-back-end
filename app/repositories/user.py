@@ -26,7 +26,15 @@ class UserRepository(BaseRepository[User]):
         return user
     
     async def count_admins(self) -> int:
+        """
+        Count admins with a row-level lock to prevent race conditions.
+        """
         result = await self.db.execute(
-            select(func.count()).where(User.role == UserRole.ADMIN)
+            select(User)
+            .where(User.role == UserRole.ADMIN)
+            .with_for_update()
         )
-        return result.scalar_one()
+        return len(result.scalars().all())
+    
+    async def update_role(self, user: User, role: UserRole) -> User:
+        return await self.update(user, {"role": role})
