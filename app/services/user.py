@@ -1,6 +1,7 @@
 from app.repositories.user import UserRepository
 from app.api.v1.dependencies.query_params import QueryOptions
 from app.schemas.pagination import PaginatedResponse
+from app.schemas.common import GenericMessage
 from app.core.exceptions import (
     EntityNotFoundException,
     PermissionDeniedException,
@@ -78,6 +79,7 @@ class UserService:
         hashed_password = get_password_hash(user_in.password)
         normalized_answer = user_in.security_answer.strip().lower()
         hashed_answer = get_password_hash(normalized_answer)
+        security_question = user_in.security_question.strip()
 
         user_data = user_in.model_dump( exclude={"password", "password_confirmation", "security_answer"})
         user_data.update({
@@ -87,6 +89,7 @@ class UserService:
             "last_name": last_name,
             "hashed_password": hashed_password,
             "hashed_security_answer": hashed_answer,
+            "security_question": security_question,
             "role": UserRole.CLIENT,
             "is_active": False,
         })
@@ -100,12 +103,13 @@ class UserService:
             await self.repository.db.rollback()
 
             if "email" in str(exc.orig).lower():
-                return {"message": "If the email is valid, instructions were sent."}
+                return GenericMessage(message="If the email is valid, instructions were sent.")
+            
             raise
 
         await self._send_activation_email(new_user, background_tasks)
 
-        return {"message": "If the email is valid, instructions were sent."}
+        return GenericMessage(message="If the email is valid, instructions were sent.")
     
     async def create_user_debug(self, user_in: UserCreate):
         """
@@ -145,23 +149,19 @@ class UserService:
         
         return new_user
     
-    async def resend_activation(self, email: str, background_tasks: BackgroundTasks)-> dict:
+    async def resend_activation(self, email: str, background_tasks: BackgroundTasks)-> GenericMessage:
         """
         Resend activation email if account exists and is not active.
         """
         email = email.strip().lower()
         user = await self.repository.get_by_email(email)
 
-        generic_response = {
-            "message": "If the account exists and is not active, a new activation email has been sent."
-        }
-
         if not user or user.is_active:
-            return generic_response
+            return GenericMessage(message="If the account exists and is not active, a new activation email has been sent.")
 
         await self._send_activation_email(user, background_tasks)
 
-        return generic_response
+        return GenericMessage(message="If the account exists and is not active, a new activation email has been sent.")
 
     async def _send_activation_email( self, user: User, background_tasks: BackgroundTasks)-> None:
         """
@@ -186,13 +186,13 @@ class UserService:
             raise InvalidActivationToken("Invalid or expired activation token")
 
         if user.is_active:
-            return {"message": "Account already activated."}
+            return GenericMessage(message="Account already activated.")
 
         await self.repository.activate(user)
         await self.repository.db.commit()
         await self.repository.db.refresh(user)
 
-        return {"status": "success", "message": "Account successfully activated."}
+        return GenericMessage(message="Account successfully activated.")
     
     async def promote_to_admin(self, user_id: int):
         """
@@ -205,14 +205,13 @@ class UserService:
             raise EntityNotFoundException("User")
 
         if user.role == UserRole.ADMIN:
-            return {"message": "User is already admin"}
-
-        user.role = UserRole.ADMIN
-
+            return GenericMessage(message="User is already admin")
+        
+        await self.repository.update_role(user, UserRole.ADMIN)
         await self.repository.db.commit()
         await self.repository.db.refresh(user)
 
-        return {"message": "User promoted to admin"}
+        return GenericMessage(message="User promoted to admin")
 
     async def demote_admin(self, user_id: int, current_admin_id: int):
         """
@@ -225,7 +224,7 @@ class UserService:
             raise EntityNotFoundException("User")
 
         if user.role != UserRole.ADMIN:
-            return {"message": "User is not an admin"}
+            return GenericMessage(message="User is not an admin")
 
         if user.id == current_admin_id:
             raise PermissionDeniedException("Admins cannot remove their own admin privileges")
@@ -235,10 +234,10 @@ class UserService:
         if admin_count <= 1:
             raise PermissionDeniedException("Cannot remove the last admin")
 
-        user.role = UserRole.CLIENT
-
+        await self.repository.update_role(user, UserRole.CLIENT)
         await self.repository.db.commit()
         await self.repository.db.refresh(user)
 
-        return {"message": "Admin privileges removed"}
+        return GenericMessage(message="Admin privileges removed")
+    
     

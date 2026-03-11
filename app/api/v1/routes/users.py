@@ -70,7 +70,7 @@ async def register_user(
     """
     return await user_service.create_user(user_in, background_tasks)
 
-@router.post("/activate", summary="activate account")
+@router.post("/activate", response_model=GenericMessage, summary="activate account")
 async def activate_account(
     payload: ActivateAccountRequest,
     user_service: UserServiceDep
@@ -91,7 +91,7 @@ async def resend_activation(
     """
     return await user_service.resend_activation(payload.email, background_tasks)
 
-@router.patch("/{user_id}/promote-admin", summary="Promote user to admin (Admin Only)")
+@router.patch("/{user_id}/promote-admin", response_model=GenericMessage, summary="Promote user to admin (Admin Only)")
 async def promote_user_to_admin(
     user_id: int,
     user_service: UserServiceDep,
@@ -102,7 +102,7 @@ async def promote_user_to_admin(
     """
     return await user_service.promote_to_admin(user_id)
 
-@router.patch("/{user_id}/demote-admin", summary="Remove admin privileges (Admin Only)")
+@router.patch("/{user_id}/demote-admin", response_model=GenericMessage, summary="Remove admin privileges (Admin Only)")
 async def demote_admin(
     user_id: int,
     user_service: UserServiceDep,
