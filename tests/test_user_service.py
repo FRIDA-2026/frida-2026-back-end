@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 def make_service(session):
     return UserService(UserRepository(session))
 
-def make_user_create(email="new@test.com", middle_name="Mid", password="password123", password_confirmation="password123"):
+def make_user_create(email="new@test.com", middle_name="Mid", password="Password@123", password_confirmation="Password@123"):
     return UserCreate(
         email=email,
         first_name="Test",
@@ -113,7 +113,7 @@ async def test_create_user_success():
         background_tasks = BackgroundTasks()
         result = await service.create_user(make_user_create(), background_tasks)
 
-    assert result["message"] == "If the email is valid, instructions were sent."
+    assert result.message == "If the email is valid, instructions were sent."
 
 
 @pytest.mark.asyncio
@@ -127,7 +127,7 @@ async def test_create_user_without_middle_name():
             background_tasks
         )
 
-    assert result["message"] == "If the email is valid, instructions were sent."
+    assert result.message== "If the email is valid, instructions were sent."
 
 
 @pytest.mark.asyncio
@@ -140,7 +140,7 @@ async def test_create_user_duplicate_email():
         await service.create_user(make_user_create(email="dup@test.com"), background_tasks)
         result = await service.create_user(make_user_create(email="dup@test.com"), background_tasks)
 
-    assert result["message"] == "If the email is valid, instructions were sent."
+    assert result.message == "If the email is valid, instructions were sent."
 
 @pytest.mark.asyncio
 async def test_create_user_debug_success():
@@ -171,7 +171,7 @@ async def test_resend_activation_user_not_found():
         background_tasks = BackgroundTasks()
         result = await service.resend_activation("notfound@test.com", background_tasks)
 
-    assert "message" in result
+    assert result.message
 
 
 @pytest.mark.asyncio
@@ -182,7 +182,8 @@ async def test_resend_activation_user_already_active(test_user):
         background_tasks = BackgroundTasks()
         result = await service.resend_activation(test_user.email, background_tasks)
 
-    assert "message" in result
+    assert result.message
+
 
 
 @pytest.mark.asyncio
@@ -207,7 +208,8 @@ async def test_resend_activation_sends_email():
         background_tasks = BackgroundTasks()
         result = await service.resend_activation("inactive@test.com", background_tasks)
 
-    assert "message" in result
+    assert result.message
+
 
 @pytest.mark.asyncio
 async def test_activate_account_user_not_found():
@@ -230,7 +232,7 @@ async def test_activate_account_already_active(test_user):
         service = make_service(session)
         result = await service.activate_account(token)
 
-    assert result["message"] == "Account already activated."
+    assert result.message == "Account already activated."
 
 
 @pytest.mark.asyncio
@@ -242,7 +244,7 @@ async def test_activate_account_success():
             first_name="To",
             middle_name=None,
             last_name="Activate",
-            hashed_password=get_password_hash("password123"),
+            hashed_password=get_password_hash("Password@123"),
             security_question="Q",
             hashed_security_answer=get_password_hash("a"),
             is_active=False,
@@ -257,7 +259,7 @@ async def test_activate_account_success():
         service = make_service(session)
         result = await service.activate_account(token)
 
-    assert result["status"] == "success"
+    assert result.message
 
 @pytest.mark.asyncio
 async def test_promote_to_admin_user_not_found():
@@ -281,7 +283,7 @@ async def test_promote_to_admin_already_admin(test_user):
         service = make_service(session)
         result = await service.promote_to_admin(test_user.id)
 
-    assert result["message"] == "User is already admin"
+    assert result.message == "User is already admin"
 
 
 @pytest.mark.asyncio
@@ -291,7 +293,7 @@ async def test_promote_to_admin_success(test_user):
         service = make_service(session)
         result = await service.promote_to_admin(test_user.id)
 
-    assert result["message"] == "User promoted to admin"
+    assert result.message == "User promoted to admin"
 
 @pytest.mark.asyncio
 async def test_demote_admin_user_not_found():
@@ -310,7 +312,7 @@ async def test_demote_admin_user_not_admin(test_user):
         service = make_service(session)
         result = await service.demote_admin(test_user.id, 999)
 
-    assert result["message"] == "User is not an admin"
+    assert result.message == "User is not an admin"
 
 
 @pytest.mark.asyncio
@@ -368,7 +370,7 @@ async def test_demote_admin_success(test_user):
         service = make_service(session)
         result = await service.demote_admin(second_admin.id, test_user.id)
 
-    assert result["message"] == "Admin privileges removed"
+    assert result.message == "Admin privileges removed"
 
 @pytest.mark.asyncio
 async def test_create_user_integrity_error_non_email():

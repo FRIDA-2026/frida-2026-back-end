@@ -170,8 +170,8 @@ async def test_register_user(client: AsyncClient):
         "first_name": "New",
         "middle_name": "User",
         "last_name": "Test",
-        "password": "password123",
-        "password_confirmation": "password123",
+        "password": "Password@123",
+        "password_confirmation": "Password@123",
         "security_question": "Question",
         "security_answer": "Answer"
     }
