@@ -61,7 +61,8 @@ async def test_authenticate_user_success_direct(test_user):
     assert result.access_token is not None
     assert result.refresh_token is not None
     assert result.token_type == "bearer"
-    assert result.expires_in > 0
+    assert result.access_token_expires_in > 0
+    assert result.refresh_token_expires_in > 0
 
 
 @pytest.mark.asyncio
