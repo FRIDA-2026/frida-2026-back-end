@@ -109,14 +109,13 @@ async def test_apply_filters_too_many_filters():
 
 @pytest.mark.asyncio
 async def test_apply_filters_invalid_syntax():
-    """Covers: raise QueryValidationException('Invalid filter syntax')"""
+    """Covers: operator not in SUPPORTED_OPERATORS"""
     async with async_session_test() as session:
         repo = make_repo(session)
         query = select(User)
         with pytest.raises(QueryValidationException) as exc:
-            repo.apply_filters(query, {"email__like__extra": "test"})
-    assert "invalid filter syntax" in exc.value.message.lower()
-
+            repo.apply_filters(query, {"email__invalid_op": "test"})
+    assert "operator not supported" in exc.value.message.lower()
 
 @pytest.mark.asyncio
 async def test_apply_filters_invalid_field():
@@ -189,12 +188,12 @@ async def test_apply_filters_like_non_string_raises():
 
 @pytest.mark.asyncio
 async def test_apply_filters_unsupported_operator():
-    """Covers: else , raise QueryValidationException('Operator not supported')"""
+    """Covers: operator not in SUPPORTED_OPERATORS"""
     async with async_session_test() as session:
         repo = make_repo(session)
         query = select(User)
         with pytest.raises(QueryValidationException) as exc:
-            repo.apply_filters(query, {"email__gt": "test@test.com"})
+            repo.apply_filters(query, {"email__unknown": "test@test.com"})
     assert "operator not supported" in exc.value.message.lower()
 
 
@@ -284,7 +283,6 @@ async def test_cast_value_float():
 
     assert result == 3.14
 
-
 @pytest.mark.asyncio
 async def test_cast_value_datetime():
     """Covers: isinstance(column_type, DateTime) , return datetime.fromisoformat(value)"""
@@ -299,7 +297,6 @@ async def test_cast_value_datetime():
         result = repo.cast_value(mock_column, "2024-01-01T00:00:00")
 
     assert result.year == 2024
-
 
 @pytest.mark.asyncio
 async def test_cast_value_date():
@@ -316,7 +313,6 @@ async def test_cast_value_date():
 
     assert result.year == 2024
 
-
 @pytest.mark.asyncio
 async def test_apply_filters_attribute_error():
     """Covers: except AttributeError , raise QueryValidationException('Invalid filter field')"""
@@ -332,3 +328,95 @@ async def test_apply_filters_attribute_error():
         repo.filterable_fields = original
 
     assert "invalid filter field" in exc.value.message.lower()
+
+@pytest.mark.asyncio
+async def test_apply_filters_ilike_operator():
+    """Covers: else branch → column.ilike('%value%')"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        result = repo.apply_filters(query, {"email__ilike": "test"})
+    assert result is not None
+
+@pytest.mark.asyncio
+async def test_apply_filters_comparison_operators():
+    """Covers: operator in ('gt', 'gte', 'lt', 'lte') happy path"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        repo.filterable_fields = ["id"]
+
+        query = select(User)
+        result = repo.apply_filters(query, {"id__gte": "1"})
+
+    assert result is not None
+
+@pytest.mark.asyncio
+async def test_apply_filters_comparison_with_list_raises():
+    """Covers: Comparison operators do not support multiple values"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        repo.filterable_fields = ["id"]
+
+        query = select(User)
+        with pytest.raises(QueryValidationException) as exc:
+            repo.apply_filters(query, {"id__gte": ["1", "2"]})
+
+    assert "multiple values" in exc.value.message.lower()
+
+@pytest.mark.asyncio
+async def test_apply_filters_comparison_with_null_raises():
+    """Covers: Comparison operators do not support null"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        repo.filterable_fields = ["id"]
+
+        query = select(User)
+        with pytest.raises(QueryValidationException) as exc:
+            repo.apply_filters(query, {"id__gte": "null"})
+
+    assert "null" in exc.value.message.lower()
+
+@pytest.mark.asyncio
+async def test_apply_filters_neq_with_value():
+    """Covers: operator == 'neq', column != typed_values"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        result = repo.apply_filters(query, {"email__neq": "test@test.com"})
+    assert result is not None
+
+@pytest.mark.asyncio
+async def test_apply_filters_neq_with_list():
+    """Covers: operator == 'neq', column.notin_(typed_values)"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        result = repo.apply_filters(query, {"email__neq": ["a@test.com", "b@test.com"]})
+    assert result is not None
+
+@pytest.mark.asyncio
+async def test_apply_filters_neq_with_null():
+    """Covers: operator == 'neq', column.isnot(None)"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        result = repo.apply_filters(query, {"email__neq": "null"})
+    assert result is not None
+
+@pytest.mark.asyncio
+async def test_cast_value_boolean_native_true():
+    """Covers: isinstance(value, bool) → return value"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        column = User.is_active
+        assert repo.cast_value(column, True) is True
+        assert repo.cast_value(column, False) is False
+
+@pytest.mark.asyncio
+async def test_cast_value_boolean_native_int():
+    """Covers: isinstance(value, int) → return bool(value)"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        column = User.is_active
+        assert repo.cast_value(column, 1) is True
+        assert repo.cast_value(column, 0) is False
