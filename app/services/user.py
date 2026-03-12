@@ -194,50 +194,22 @@ class UserService:
 
         return GenericMessage(message="Account successfully activated.")
     
-    async def promote_to_admin(self, user_id: int):
+    async def deactivate_user(self, user_id: int, current_admin_id: int):
         """
-        promote a user to admin. (ONLY ADMINS CAN MAKE THIS).
+        Deactivate a user account (admin only).
         """
-
         user = await self.repository.get_by_id(user_id)
-
         if not user:
             raise EntityNotFoundException("User")
-
-        if user.role == UserRole.ADMIN:
-            return GenericMessage(message="User is already admin")
-        
-        await self.repository.update_role(user, UserRole.ADMIN)
-        await self.repository.db.commit()
-        await self.repository.db.refresh(user)
-
-        return GenericMessage(message="User promoted to admin")
-
-    async def demote_admin(self, user_id: int, current_admin_id: int):
-        """
-        demote a admin to client. (ONLY ADMINS CAN MAKE THIS).
-        """
-
-        user = await self.repository.get_by_id(user_id)
-
-        if not user:
-            raise EntityNotFoundException("User")
-
-        if user.role != UserRole.ADMIN:
-            return GenericMessage(message="User is not an admin")
 
         if user.id == current_admin_id:
-            raise PermissionDeniedException("Admins cannot remove their own admin privileges")
+            raise PermissionDeniedException("Admins cannot deactivate their own account.")
 
-        admin_count = await self.repository.count_admins()
+        if not user.is_active:
+            return GenericMessage(message="User account is already inactive.")
 
-        if admin_count <= 1:
-            raise PermissionDeniedException("Cannot remove the last admin")
-
-        await self.repository.update_role(user, UserRole.CLIENT)
+        await self.repository.deactivate(user)
         await self.repository.db.commit()
         await self.repository.db.refresh(user)
 
-        return GenericMessage(message="Admin privileges removed")
-    
-    
+        return GenericMessage(message="User account deactivated successfully.")

@@ -91,24 +91,13 @@ async def resend_activation(
     """
     return await user_service.resend_activation(payload.email, background_tasks)
 
-@router.patch("/{user_id}/promote-admin", response_model=GenericMessage, summary="Promote user to admin (Admin Only)")
-async def promote_user_to_admin(
+@router.patch("/{user_id}/deactivate", response_model=GenericMessage, summary="Deactivate user account (Admin Only)")
+async def deactivate_user(
     user_id: int,
     user_service: UserServiceDep,
     admin_user: AdminRequired
 ):
     """
-    Promote a user to ADMIN role. Only admins can perform this action.
+    Deactivate a user account. Only admins can perform this action.
     """
-    return await user_service.promote_to_admin(user_id)
-
-@router.patch("/{user_id}/demote-admin", response_model=GenericMessage, summary="Remove admin privileges (Admin Only)")
-async def demote_admin(
-    user_id: int,
-    user_service: UserServiceDep,
-    admin_user: AdminRequired
-):
-    """
-    Remove admin privileges from a user. Only admins can perform this action.
-    """
-    return await user_service.demote_admin(user_id, admin_user.id)
+    return await user_service.deactivate_user(user_id, admin_user.id)

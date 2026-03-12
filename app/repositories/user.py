@@ -25,16 +25,7 @@ class UserRepository(BaseRepository[User]):
         await self.db.flush()
         return user
     
-    async def count_admins(self) -> int:
-        """
-        Count admins with a row-level lock to prevent race conditions.
-        """
-        result = await self.db.execute(
-            select(User)
-            .where(User.role == UserRole.ADMIN)
-            .with_for_update()
-        )
-        return len(result.scalars().all())
-    
-    async def update_role(self, user: User, role: UserRole) -> User:
-        return await self.update(user, {"role": role})
+    async def deactivate(self, user: User) -> User:
+        user.is_active = False
+        await self.db.flush()
+        return user
