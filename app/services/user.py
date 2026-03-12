@@ -68,86 +68,60 @@ class UserService:
 
         return updated_user
     
+    def _build_user_data(self, user_in: UserCreate, role: UserRole) -> dict:
+        """
+        Normalize and hash user input, returning a dict ready for persistence.
+        """
+        return {
+            **user_in.model_dump(exclude={"password", "password_confirmation", "security_answer"}),
+            "email": user_in.email.strip().lower(),
+            "first_name": user_in.first_name.strip(),
+            "middle_name": user_in.middle_name.strip() if user_in.middle_name else None,
+            "last_name": user_in.last_name.strip(),
+            "security_question": user_in.security_question.strip(),
+            "hashed_password": get_password_hash(user_in.password),
+            "hashed_security_answer": get_password_hash(user_in.security_answer.strip().lower()),
+            "role": role,
+            "is_active": False,
+        }
+    
     async def create_user(self, user_in: UserCreate, background_tasks: BackgroundTasks):
         """
-        create user account and send email verification.
+        Register a client account and send email verification.
         """
-        email = user_in.email.strip().lower()
-        first_name = user_in.first_name.strip()
-        middle_name = user_in.middle_name.strip() if user_in.middle_name else None
-        last_name = user_in.last_name.strip()
-        hashed_password = get_password_hash(user_in.password)
-        normalized_answer = user_in.security_answer.strip().lower()
-        hashed_answer = get_password_hash(normalized_answer)
-        security_question = user_in.security_question.strip()
-
-        user_data = user_in.model_dump( exclude={"password", "password_confirmation", "security_answer"})
-        user_data.update({
-            "email": email,
-            "first_name": first_name,
-            "middle_name": middle_name,
-            "last_name": last_name,
-            "hashed_password": hashed_password,
-            "hashed_security_answer": hashed_answer,
-            "security_question": security_question,
-            "role": UserRole.CLIENT,
-            "is_active": False,
-        })
+        user_data = self._build_user_data(user_in, role=UserRole.CLIENT)
 
         try:
             new_user = await self.repository.create(user_data)
             await self.repository.db.commit()
             await self.repository.db.refresh(new_user)
-
         except IntegrityError as exc:
             await self.repository.db.rollback()
-
             if "email" in str(exc.orig).lower():
                 return GenericMessage(message="If the email is valid, instructions were sent.")
-            
             raise
 
         await self._send_activation_email(new_user, background_tasks)
-
         return GenericMessage(message="If the email is valid, instructions were sent.")
     
-    async def create_user_debug(self, user_in: UserCreate):
+    async def create_admin(self, user_in: UserCreate, background_tasks: BackgroundTasks):
         """
-        Create user without email activation (development only).
+        Create an admin account and send email verification. (Admin only)
         """
-        email = user_in.email.strip().lower()
-        first_name = user_in.first_name.strip()
-        middle_name = user_in.middle_name.strip() if user_in.middle_name else None
-        last_name = user_in.last_name.strip()
-        hashed_password = get_password_hash(user_in.password)
-        normalized_answer = user_in.security_answer.strip().lower()
-        hashed_answer = get_password_hash(normalized_answer)
-
-        user_data = user_in.model_dump(
-            exclude={"password", "password_confirmation", "security_answer"}
-        )
-
-        user_data.update({
-            "email": email,
-            "first_name": first_name,
-            "middle_name": middle_name,
-            "last_name": last_name,
-            "hashed_password": hashed_password,
-            "hashed_security_answer": hashed_answer,
-            "role": UserRole.CLIENT,
-            "is_active": True,
-        })
+        user_data = self._build_user_data(user_in, role=UserRole.ADMIN)
 
         try:
             new_user = await self.repository.create(user_data)
             await self.repository.db.commit()
             await self.repository.db.refresh(new_user)
-
-        except IntegrityError:
+        except IntegrityError as exc:
             await self.repository.db.rollback()
-            raise ConflictException("Email already registered")
-        
-        return new_user
+            if "email" in str(exc.orig).lower():
+                return GenericMessage(message="Email already registered.")
+            raise
+
+        await self._send_activation_email(new_user, background_tasks)
+        return GenericMessage(message="Admin account created. Activation email sent.")
     
     async def resend_activation(self, email: str, background_tasks: BackgroundTasks)-> GenericMessage:
         """

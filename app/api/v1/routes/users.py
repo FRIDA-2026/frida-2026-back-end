@@ -101,3 +101,15 @@ async def deactivate_user(
     Deactivate a user account. Only admins can perform this action.
     """
     return await user_service.deactivate_user(user_id, admin_user.id)
+
+@router.post("/admin/register", response_model=GenericMessage, summary="User Admin Registration (Admin Only)")
+async def register_user(
+    user_in: UserCreate,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    create an user and send email activation.
+    """
+    return await user_service.create_admin(user_in, background_tasks)
