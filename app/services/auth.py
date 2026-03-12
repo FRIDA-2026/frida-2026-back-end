@@ -29,7 +29,8 @@ class AuthService:
             access_token=access_token,
             refresh_token=refresh_token,
             token_type="bearer",
-            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60 # convert minutes to seconds
+            access_token_expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, # convert minutes to seconds
+            refresh_token_expires_in=settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60
         )
     
     async def refresh_access_token(self, refresh_token: str) -> TokenResponse:
@@ -53,5 +54,6 @@ class AuthService:
             access_token=new_access_token,
             refresh_token=new_refresh_token,
             token_type="bearer",
-            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+            access_token_expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            refresh_token_expires_in=settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60
         )

@@ -14,6 +14,14 @@ class BaseRepository(Generic[T]):
 
     filterable_fields: list[str] = []
     sortable_fields: list[str] = []
+    
+    SUPPORTED_OPERATORS = {"eq","neq","like","ilike","gt","gte","lt","lte"}
+    COMPARISON_OPS: dict[str, str] = {
+        "gt":  "__gt__",
+        "gte": "__ge__",
+        "lt":  "__lt__",
+        "lte": "__le__",
+    }
 
     def __init__(self, db: AsyncSession, model: Type[T]):
         self.db = db
@@ -33,12 +41,17 @@ class BaseRepository(Generic[T]):
                 return None
 
             if isinstance(column_type, Boolean):
-                if value.lower() in {"true", "1"}:
-                    return True
-                if value.lower() in {"false", "0"}:
-                    return False
+                if isinstance(value, bool):
+                    return value
+                if isinstance(value, int):
+                    return bool(value)
+                if isinstance(value, str):
+                    if value.lower() in {"true", "1"}:
+                        return True
+                    if value.lower() in {"false", "0"}:
+                        return False
                 raise ValueError()
-
+            
             if isinstance(column_type, Integer):
                 return int(value)
 
@@ -57,8 +70,8 @@ class BaseRepository(Generic[T]):
             raise QueryValidationException("Invalid filter value")
 
 
-    #filter
-    def apply_filters(self, query, filters: Dict[str, Any]):
+    #filter 
+    def apply_filters(self, query, filters: Dict[str, str | list[str]]):
 
         MAX_FILTERS = 5
         MAX_VALUES_PER_FILTER = 10
@@ -68,12 +81,13 @@ class BaseRepository(Generic[T]):
 
         for raw_field, value in filters.items():
 
-            parts = raw_field.split("__")
-            if len(parts) > 2:
-                raise QueryValidationException("Invalid filter syntax")
+            parts = raw_field.split("__", 1)
             
             field_name = parts[0]
             operator = parts[1] if len(parts) > 1 else "eq"
+
+            if operator not in self.SUPPORTED_OPERATORS:
+                raise QueryValidationException("Operator not supported")
 
             if field_name not in self.filterable_fields:
                 raise QueryValidationException("Invalid filter field")
@@ -103,16 +117,36 @@ class BaseRepository(Generic[T]):
                     else:
                         query = query.where(column == typed_values)
 
-            elif operator == "like":
-
+            elif operator in ("like", "ilike"):
                 if isinstance(typed_values, list):
-                    raise QueryValidationException("LIKE does not support multiple values")
-
+                    raise QueryValidationException("LIKE/ILIKE does not support multiple values")
                 if not isinstance(typed_values, str):
-                    raise QueryValidationException("LIKE only allowed for strings")
-                query = query.where(column.ilike(f"{typed_values}%"))
-            else:
-                raise QueryValidationException("Operator not supported")
+                    raise QueryValidationException("LIKE/ILIKE only allowed for strings")
+
+                safe_value = typed_values.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                pattern = f"{safe_value}%" if operator == "like" else f"%{safe_value}%"
+                
+                if operator == "like":
+                    query = query.where(column.like(pattern, escape="\\"))
+                else:
+                    query = query.where(column.ilike(pattern, escape="\\"))
+
+            elif operator in ("gt", "gte", "lt", "lte"):
+                if isinstance(typed_values, list):
+                    raise QueryValidationException("Comparison operators do not support multiple values")
+                if typed_values is None:
+                    raise QueryValidationException("Comparison operators do not support null")
+                
+                query = query.where(getattr(column, self.COMPARISON_OPS[operator])(typed_values))
+
+            elif operator == "neq":
+                if isinstance(typed_values, list):
+                    query = query.where(column.notin_(typed_values))
+                else:
+                    if typed_values is None:
+                        query = query.where(column.isnot(None))
+                    else:
+                        query = query.where(column != typed_values)
 
         return query
     
@@ -140,7 +174,7 @@ class BaseRepository(Generic[T]):
     #pagination
     async def paginate(self, query, limit: int, offset: int):
 
-        count_query = query.with_only_columns(func.count()).order_by(None)
+        count_query = select(func.count()).select_from(query.order_by(None).subquery())
 
         total_result = await self.db.execute(count_query)
         total = total_result.scalar_one()

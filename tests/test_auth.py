@@ -46,3 +46,19 @@ async def test_refresh_token_flow(client: AsyncClient, test_user):
     )
     assert response.status_code == 200
     assert "access_token" in response.json()
+
+@pytest.mark.asyncio
+async def test_login_swagger_access_token(client: AsyncClient, test_user):
+    response = await client.post(
+        "/api/v1/auth/login/access-token",
+        data={
+            "username": "test@example.com",
+            "password": "password123"
+        }
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "access_token" in data
+    assert "refresh_token" in data
+

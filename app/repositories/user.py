@@ -1,8 +1,8 @@
 from typing import Optional
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from .base_repository import BaseRepository
-from app.models.user import User
+from app.models.user import User, UserRole
 
 class UserRepository(BaseRepository[User]):
 
@@ -19,3 +19,22 @@ class UserRepository(BaseRepository[User]):
         query = select(self.model).where(self.model.email == email)
         result = await self.db.execute(query)
         return result.scalars().first()
+    
+    async def activate(self, user: User) -> User:
+        user.is_active = True
+        await self.db.flush()
+        return user
+    
+    async def count_admins(self) -> int:
+        """
+        Count admins with a row-level lock to prevent race conditions.
+        """
+        result = await self.db.execute(
+            select(User)
+            .where(User.role == UserRole.ADMIN)
+            .with_for_update()
+        )
+        return len(result.scalars().all())
+    
+    async def update_role(self, user: User, role: UserRole) -> User:
+        return await self.update(user, {"role": role})

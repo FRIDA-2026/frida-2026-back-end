@@ -37,6 +37,11 @@ class AuthenticationException(AppException):
     status_code = 401
     default_code = "unauthorized"
 
+class EmailAlreadyRegistered(ConflictException):
+    default_code = "email_already_registered"
+
+class InvalidActivationToken(AuthenticationException):
+    default_code = "invalid_activation_token"
 
 class EntityNotFoundException(NotFoundException):
     default_code = "entity_not_found"

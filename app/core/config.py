@@ -9,13 +9,30 @@ env_file_name = ".env.docker" if env_suffix == "docker" else ".env"
 class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "FRIDA-API"
+    APP_ENV: str = "local"
 
     ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     REFRESH_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
+    EMAIL_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080 # 7 days
-    DEBUG: bool
+    DEBUG: bool = False
+    RUN_SEED_DATA: bool = False
+
+    # Email Settings
+    MAIL_USERNAME: str | None = None
+    MAIL_PASSWORD: str | None = None
+    MAIL_FROM: str | None = None
+    MAIL_PORT: int = 587
+    MAIL_SERVER: str | None = None
+    MAIL_FROM_NAME: str = "FRIDA"
+    MAIL_STARTTLS: bool = True
+    MAIL_SSL_TLS: bool = False
+    USE_CREDENTIALS: bool = True
+    VALIDATE_CERTS: bool = True
+
+    FRONTEND_URL: str = "http://localhost:3000"
 
     # Database
     DB: str

@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 
 from app.schemas.user.response import UserProfileResponse
 from app.schemas.user.request import UserCreate, UserUpdate
@@ -7,30 +7,42 @@ from app.api.v1.dependencies.services import UserServiceDep
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.permissions import AdminRequired
+from app.schemas.email import ActivateAccountRequest,ResendActivationRequest
+from app.schemas.common import GenericMessage
 
 router = APIRouter()
 
-@router.get("/{user_id}", response_model=UserProfileResponse, summary="Get user profile by ID")
-async def get_user_profile(
-    user_id: int, 
-    current_user: CurrentUser, 
-    user_service: UserServiceDep
+@router.get("/me", response_model=UserProfileResponse, summary="Get current user profile")
+async def get_current_user_profile(
+    current_user: CurrentUser,
 ):
     """
-    Retrieve a user's profile by their id.
+    Retrieve the authenticated user's profile.
     """
-    return await user_service.get_user_profile_by_id(user_id, current_user)
+    return current_user
+
+@router.get("/{user_id}", response_model=UserProfileResponse, summary="Get user profile by ID (Admin only)")
+async def get_user_profile(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired,
+    
+):
+    """
+    Retrieve a user's profile by their id. Only admins can perform this action.
+    """
+    return await user_service.get_user_profile_by_id(user_id)
 
 
 #TO DO
-@router.get("/", response_model=PaginatedResponse[UserProfileResponse], summary="# TODO - list users with filters and pagination")
+@router.get("/", response_model=PaginatedResponse[UserProfileResponse], summary="list users with filters and pagination")
 async def list_users(
     user_service: UserServiceDep,
     query: QueryParamsDep,
     admin_user: AdminRequired
 ):  
     """
-    List all users. Restricted to ADMIN users only.
+    List all users. Only admins can perform this action.
     """
     return await user_service.list_users(query)
 
@@ -46,3 +58,57 @@ async def update_user_profile(
     Update a user's profile.
     """
     return await user_service.update_user(user_id, user_data, current_user)
+
+@router.post("/register", response_model=GenericMessage, summary="User Registration")
+async def register_user(
+    user_in: UserCreate,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep
+):
+    """
+    create an user and send email activation.
+    """
+    return await user_service.create_user(user_in, background_tasks)
+
+@router.post("/activate", response_model=GenericMessage, summary="activate account")
+async def activate_account(
+    payload: ActivateAccountRequest,
+    user_service: UserServiceDep
+    ):
+    """
+    Confirm email and activate account.
+    """
+    return await user_service.activate_account(payload.token)
+
+@router.post("/resend-activation", response_model=GenericMessage, summary="resend activate email")
+async def resend_activation(
+    payload: ResendActivationRequest,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep
+):
+    """
+    resend email activate account.
+    """
+    return await user_service.resend_activation(payload.email, background_tasks)
+
+@router.patch("/{user_id}/promote-admin", response_model=GenericMessage, summary="Promote user to admin (Admin Only)")
+async def promote_user_to_admin(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Promote a user to ADMIN role. Only admins can perform this action.
+    """
+    return await user_service.promote_to_admin(user_id)
+
+@router.patch("/{user_id}/demote-admin", response_model=GenericMessage, summary="Remove admin privileges (Admin Only)")
+async def demote_admin(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Remove admin privileges from a user. Only admins can perform this action.
+    """
+    return await user_service.demote_admin(user_id, admin_user.id)
