@@ -482,7 +482,8 @@ async def test_admin_register_returns_success_message(client: AsyncClient, test_
         "password": "Password@123",
         "password_confirmation": "Password@123",
         "security_question": "Question?",
-        "security_answer": "Answer"
+        "security_answer": "Answer",
+        "role": "ADMIN"
     }
 
     response = await client.post(
@@ -492,7 +493,7 @@ async def test_admin_register_returns_success_message(client: AsyncClient, test_
     )
 
     assert response.status_code == 200
-    assert response.json()["message"] == "Admin account created. Activation email sent."
+    assert response.json()["message"] == "Account created. Activation email sent."
 
 # These 3 next tests call get_current_user from api/v1/dependencies/auth directly (bypassing HTTP routing) to ensure
 # coverage tools can track each branch of the function. Testing via HTTP routes

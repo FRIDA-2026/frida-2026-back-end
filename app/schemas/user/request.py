@@ -1,6 +1,7 @@
 from pydantic import BaseModel, EmailStr, Field, model_validator, field_validator
 from typing import Optional
 import re
+from app.models.user import UserRole
 
 class UserCreate(BaseModel):
     email: EmailStr
@@ -36,6 +37,9 @@ class UserCreate(BaseModel):
         if self.password != self.password_confirmation:
             raise ValueError("Passwords do not match")
         return self
+    
+class AdminUserCreate(UserCreate):
+    role: UserRole = UserRole.CLIENT
 
 
 class UserUpdate(BaseModel):

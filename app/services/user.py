@@ -8,7 +8,7 @@ from app.core.exceptions import (
     InvalidActivationToken,
     ConflictException
 )
-from app.schemas.user.request import UserUpdate, UserCreate
+from app.schemas.user.request import UserUpdate, UserCreate, AdminUserCreate
 from app.models.user import User, UserRole
 from fastapi import BackgroundTasks
 from sqlalchemy.exc import IntegrityError
@@ -104,11 +104,11 @@ class UserService:
         await self._send_activation_email(new_user, background_tasks)
         return GenericMessage(message="If the email is valid, instructions were sent.")
     
-    async def create_admin(self, user_in: UserCreate, background_tasks: BackgroundTasks):
+    async def create_admin(self, user_in: AdminUserCreate, background_tasks: BackgroundTasks):
         """
         Create an admin account and send email verification. (Admin only)
         """
-        user_data = self._build_user_data(user_in, role=UserRole.ADMIN)
+        user_data = self._build_user_data(user_in, role=user_in.role)
 
         try:
             new_user = await self.repository.create(user_data)
@@ -121,7 +121,7 @@ class UserService:
             raise
 
         await self._send_activation_email(new_user, background_tasks)
-        return GenericMessage(message="Admin account created. Activation email sent.")
+        return GenericMessage(message="Account created. Activation email sent.")
     
     async def resend_activation(self, email: str, background_tasks: BackgroundTasks)-> GenericMessage:
         """

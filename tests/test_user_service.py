@@ -33,6 +33,19 @@ def make_user_create(email="new@test.com", middle_name="Mid", password="Password
         security_answer="Answer"
     )
 
+def make_admin_user_create(email="new@test.com", role=UserRole.ADMIN):
+    from app.schemas.user.request import AdminUserCreate
+    return AdminUserCreate(
+        email=email,
+        first_name="Test",
+        last_name="User",
+        password="Password@123",
+        password_confirmation="Password@123",
+        security_question="Question",
+        security_answer="Answer",
+        role=role
+    )
+
 @pytest.mark.asyncio
 async def test_list_users_returns_paginated_response(test_user):
     """Covers: return PaginatedResponse(...)"""
@@ -482,10 +495,10 @@ async def test_create_admin_duplicate_email_direct():
     async with async_session_test() as session:
         service = make_service(session)
         background_tasks = BackgroundTasks()
-        await service.create_admin(make_user_create(email="dupadmin@test.com"), background_tasks)
+        await service.create_admin(make_admin_user_create(email="dupadmin@test.com"), background_tasks)
 
         with pytest.raises(ConflictException):
-            await service.create_admin(make_user_create(email="dupadmin@test.com"), background_tasks)
+            await service.create_admin(make_admin_user_create(email="dupadmin@test.com"), background_tasks)
 
 @pytest.mark.asyncio
 async def test_create_admin_integrity_error_non_email():
@@ -501,7 +514,7 @@ async def test_create_admin_integrity_error_non_email():
 
             with pytest.raises(IntegrityError):
                 await service.create_admin(
-                    make_user_create(email="adminraise@test.com"),
+                    make_admin_user_create(email="adminraise@test.com"),
                     background_tasks
                 )
 
