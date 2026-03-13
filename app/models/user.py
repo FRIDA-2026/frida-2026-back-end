@@ -1,6 +1,7 @@
-from sqlalchemy import String, Enum as SQLAlchemyEnum
+from sqlalchemy import String, Enum as SQLAlchemyEnum, DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 from typing import Optional
+from datetime import datetime
 import enum
 
 from .base import BaseModel
@@ -29,3 +30,6 @@ class User(BaseModel):
         SQLAlchemyEnum(UserRole), default=UserRole.CLIENT, nullable=False
     )
     is_active: Mapped[bool] = mapped_column(default=False, nullable=False)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(
+    DateTime(timezone=True), nullable=True, default=None
+    )
