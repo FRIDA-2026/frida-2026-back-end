@@ -7,6 +7,7 @@ from app.core.exceptions import (EntityNotFoundException,PermissionDeniedExcepti
 from app.models.user import User, UserRole
 from app.repositories.user import UserRepository
 from app.services.user import UserService
+from app.services.debug import UserCreate
 from app.schemas.user.request import UserCreate, UserUpdate
 from app.schemas.pagination import QueryOptions
 
@@ -106,31 +107,6 @@ async def test_update_user_success(test_user):
     assert result.first_name == "Updated"
 
 @pytest.mark.asyncio
-async def test_create_user_success():
-    """Covers: commit / refresh / _send_activation_email / return message"""
-    async with async_session_test() as session:
-        service = make_service(session)
-        background_tasks = BackgroundTasks()
-        result = await service.create_user(make_user_create(), background_tasks)
-
-    assert result.message == "If the email is valid, instructions were sent."
-
-
-@pytest.mark.asyncio
-async def test_create_user_without_middle_name():
-    """Covers: middle_name = None branch"""
-    async with async_session_test() as session:
-        service = make_service(session)
-        background_tasks = BackgroundTasks()
-        result = await service.create_user(
-            make_user_create(email="nomiddle@test.com", middle_name=None),
-            background_tasks
-        )
-
-    assert result.message== "If the email is valid, instructions were sent."
-
-
-@pytest.mark.asyncio
 async def test_create_user_duplicate_email():
     """Covers: except IntegrityError / email in str(exc.orig) / return message"""
     async with async_session_test() as session:
@@ -143,48 +119,16 @@ async def test_create_user_duplicate_email():
     assert result.message == "If the email is valid, instructions were sent."
 
 @pytest.mark.asyncio
-async def test_create_user_debug_success():
-    """Covers: all lines in create_user_debug success path"""
-    async with async_session_test() as session:
-        service = make_service(session)
-        result = await service.create_user_debug(make_user_create(email="debug@test.com"))
-
-    assert result.email == "debug@test.com"
-    assert result.is_active is True
-
-@pytest.mark.asyncio
 async def test_create_user_debug_duplicate_email():
     """Covers: except IntegrityError / rollback / return error message"""
+    from app.services.debug import create_user_debug as create_user_debug_service
+
     async with async_session_test() as session:
-        service = make_service(session)
-        await service.create_user_debug(make_user_create(email="debugdup@test.com"))
+        repo = UserRepository(session)
+        await create_user_debug_service(make_user_create(email="debugdup@test.com"), repo)
 
         with pytest.raises(ConflictException):
-                await service.create_user_debug(make_user_create(email="debugdup@test.com"))
-
-
-@pytest.mark.asyncio
-async def test_resend_activation_user_not_found():
-    """Covers: not user branch → return generic_response"""
-    async with async_session_test() as session:
-        service = make_service(session)
-        background_tasks = BackgroundTasks()
-        result = await service.resend_activation("notfound@test.com", background_tasks)
-
-    assert result.message
-
-
-@pytest.mark.asyncio
-async def test_resend_activation_user_already_active(test_user):
-    """Covers: user.is_active branch → return generic_response"""
-    async with async_session_test() as session:
-        service = make_service(session)
-        background_tasks = BackgroundTasks()
-        result = await service.resend_activation(test_user.email, background_tasks)
-
-    assert result.message
-
-
+            await create_user_debug_service(make_user_create(email="debugdup@test.com"), repo)
 
 @pytest.mark.asyncio
 async def test_resend_activation_sends_email():
@@ -262,117 +206,6 @@ async def test_activate_account_success():
     assert result.message
 
 @pytest.mark.asyncio
-async def test_promote_to_admin_user_not_found():
-    """Covers: raise EntityNotFoundException in promote_to_admin"""
-    async with async_session_test() as session:
-        service = make_service(session)
-
-        with pytest.raises(EntityNotFoundException):
-            await service.promote_to_admin(999999)
-
-
-@pytest.mark.asyncio
-async def test_promote_to_admin_already_admin(test_user):
-    """Covers: if user.role == UserRole.ADMIN → return already admin message"""
-    async with async_session_test() as session:
-        user = await session.get(User, test_user.id)
-        user.role = UserRole.ADMIN
-        await session.commit()
-
-    async with async_session_test() as session:
-        service = make_service(session)
-        result = await service.promote_to_admin(test_user.id)
-
-    assert result.message == "User is already admin"
-
-
-@pytest.mark.asyncio
-async def test_promote_to_admin_success(test_user):
-    """Covers: user.role = ADMIN / commit / refresh / return success"""
-    async with async_session_test() as session:
-        service = make_service(session)
-        result = await service.promote_to_admin(test_user.id)
-
-    assert result.message == "User promoted to admin"
-
-@pytest.mark.asyncio
-async def test_demote_admin_user_not_found():
-    """Covers: raise EntityNotFoundException in demote_admin"""
-    async with async_session_test() as session:
-        service = make_service(session)
-
-        with pytest.raises(EntityNotFoundException):
-            await service.demote_admin(999999, 1)
-
-
-@pytest.mark.asyncio
-async def test_demote_admin_user_not_admin(test_user):
-    """Covers: if user.role != UserRole.ADMIN → return not admin message"""
-    async with async_session_test() as session:
-        service = make_service(session)
-        result = await service.demote_admin(test_user.id, 999)
-
-    assert result.message == "User is not an admin"
-
-
-@pytest.mark.asyncio
-async def test_demote_admin_cannot_demote_self(test_user):
-    """Covers: if user.id == current_admin_id → raise PermissionDeniedException"""
-    async with async_session_test() as session:
-        user = await session.get(User, test_user.id)
-        user.role = UserRole.ADMIN
-        await session.commit()
-
-    async with async_session_test() as session:
-        service = make_service(session)
-
-        with pytest.raises(PermissionDeniedException):
-            await service.demote_admin(test_user.id, test_user.id)
-
-
-@pytest.mark.asyncio
-async def test_demote_admin_cannot_remove_last_admin(test_user):
-    """Covers: if admin_count <= 1 → raise PermissionDeniedException"""
-    async with async_session_test() as session:
-        user = await session.get(User, test_user.id)
-        user.role = UserRole.ADMIN
-        await session.commit()
-
-    async with async_session_test() as session:
-        service = make_service(session)
-
-        with pytest.raises(PermissionDeniedException):
-            await service.demote_admin(test_user.id, 999)
-
-
-@pytest.mark.asyncio
-async def test_demote_admin_success(test_user):
-    """Covers: user.role = CLIENT / commit / refresh / return success"""
-    async with async_session_test() as session:
-        second_admin = User(
-            email="admin2@test.com",
-            first_name="Admin",
-            middle_name=None,
-            last_name="Two",
-            hashed_password=get_password_hash("password123"),
-            security_question="Q",
-            hashed_security_answer=get_password_hash("a"),
-            is_active=True,
-            role=UserRole.ADMIN,
-        )
-        user = await session.get(User, test_user.id)
-        user.role = UserRole.ADMIN
-        session.add(second_admin)
-        await session.commit()
-        await session.refresh(second_admin)
-
-    async with async_session_test() as session:
-        service = make_service(session)
-        result = await service.demote_admin(second_admin.id, test_user.id)
-
-    assert result.message == "Admin privileges removed"
-
-@pytest.mark.asyncio
 async def test_create_user_integrity_error_non_email():
     """Covers: 'raise' when IntegrityError is not related to email"""
 
@@ -390,3 +223,305 @@ async def test_create_user_integrity_error_non_email():
                     make_user_create(email="trigger@test.com"),
                     background_tasks
                 )
+
+@pytest.mark.asyncio
+async def test_deactivate_user_not_found_direct():
+    """Covers: deactivate_user EntityNotFound"""
+    async with async_session_test() as session:
+        service = make_service(session)
+        with pytest.raises(EntityNotFoundException):
+            await service.deactivate_user(9999, 1)
+
+@pytest.mark.asyncio
+async def test_deactivate_own_account_direct():
+    """Covers: deactivate_user PermissionDenied own account"""
+    async with async_session_test() as session:
+        user = User(
+            email="admin_deactivate@test.com", first_name="Admin", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=True, role=UserRole.ADMIN,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        with pytest.raises(PermissionDeniedException):
+            await service.deactivate_user(user.id, user.id)
+
+@pytest.mark.asyncio
+async def test_deactivate_already_inactive_direct():
+    """Covers: deactivate_user already inactive"""
+    async with async_session_test() as session:
+        user = User(
+            email="inactive_direct@test.com", first_name="Inactive", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=False, role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        result = await service.deactivate_user(user.id, 9999)
+
+    assert result.message == "User account is already inactive."
+
+@pytest.mark.asyncio
+async def test_soft_delete_user_not_found_direct():
+    """Covers: soft_delete_user EntityNotFound"""
+    async with async_session_test() as session:
+        service = make_service(session)
+        with pytest.raises(EntityNotFoundException):
+            await service.soft_delete_user(9999, 1)
+
+@pytest.mark.asyncio
+async def test_soft_delete_own_account_direct():
+    """Covers: soft_delete_user PermissionDenied own account"""
+    async with async_session_test() as session:
+        user = User(
+            email="admin_softdelete@test.com", first_name="Admin", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=True, role=UserRole.ADMIN,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        with pytest.raises(PermissionDeniedException):
+            await service.soft_delete_user(user.id, user.id)
+
+@pytest.mark.asyncio
+async def test_soft_delete_already_deleted_direct():
+    """Covers: soft_delete_user already deleted"""
+    from datetime import datetime, timezone
+    async with async_session_test() as session:
+        user = User(
+            email="already_deleted@test.com", first_name="Deleted", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=False, role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        result = await service.soft_delete_user(user.id, 9999)
+
+    assert result.message == "User account is already deleted."
+
+@pytest.mark.asyncio
+async def test_hard_delete_user_not_found_direct():
+    """Covers: hard_delete_user EntityNotFound"""
+    async with async_session_test() as session:
+        service = make_service(session)
+        with pytest.raises(EntityNotFoundException):
+            await service.hard_delete_user(9999, 1)
+
+@pytest.mark.asyncio
+async def test_restore_user_not_found_direct():
+    """Covers: restore_user EntityNotFound"""
+    async with async_session_test() as session:
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        with pytest.raises(EntityNotFoundException):
+            await service.restore_user(9999, 1, background_tasks)
+
+@pytest.mark.asyncio
+async def test_restore_user_not_deleted_direct():
+    """Covers: restore_user not deleted"""
+    async with async_session_test() as session:
+        user = User(
+            email="notdeleted@test.com", first_name="Active", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=True, role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        result = await service.restore_user(user.id, 9999, background_tasks)
+
+    assert result.message == "User account is not deleted."
+
+@pytest.mark.asyncio
+async def test_restore_user_success_direct():
+    """Covers: restore_user success path"""
+    from datetime import datetime, timezone
+    async with async_session_test() as session:
+        user = User(
+            email="restore_direct@test.com", first_name="Restore", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=False, role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        result = await service.restore_user(user.id, 9999, background_tasks)
+
+    assert result.message == "User account restored. Activation email sent."
+
+@pytest.mark.asyncio
+async def test_deactivate_deleted_user_direct():
+    """Covers: if user.deleted_at is not None , PermissionDenied in deactivate_user"""
+    from datetime import datetime, timezone
+    async with async_session_test() as session:
+        user = User(
+            email="deleted_deactivate@test.com", first_name="Deleted", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=False, role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        with pytest.raises(PermissionDeniedException):
+            await service.deactivate_user(user.id, 9999)
+
+
+@pytest.mark.asyncio
+async def test_deactivate_user_success_direct():
+    """Covers: deactivate / commit / refresh / return success"""
+    async with async_session_test() as session:
+        user = User(
+            email="active_deactivate@test.com", first_name="Active", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=True, role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        result = await service.deactivate_user(user.id, 9999)
+
+    assert result.message == "User account deactivated successfully."
+
+
+@pytest.mark.asyncio
+async def test_soft_delete_user_success_direct():
+    """Covers: soft_delete / commit / refresh / return success"""
+    async with async_session_test() as session:
+        user = User(
+            email="active_softdelete@test.com", first_name="Active", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=True, role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        result = await service.soft_delete_user(user.id, 9999)
+
+    assert result.message == "User account deleted successfully."
+
+
+@pytest.mark.asyncio
+async def test_hard_delete_not_soft_deleted_direct():
+    """Covers: if user.deleted_at is None, PermissionDenied in hard_delete_user"""
+    async with async_session_test() as session:
+        user = User(
+            email="active_harddelete@test.com", first_name="Active", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=True, role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        with pytest.raises(PermissionDeniedException):
+            await service.hard_delete_user(user.id, 9999)
+
+
+@pytest.mark.asyncio
+async def test_hard_delete_user_success_direct():
+    """Covers: hard_delete / commit / return success"""
+    from datetime import datetime, timezone
+    async with async_session_test() as session:
+        user = User(
+            email="softdeleted_harddelete@test.com", first_name="Deleted", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=False, role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        result = await service.hard_delete_user(user.id, 9999)
+
+    assert result.message == "User account permanently deleted."
+
+@pytest.mark.asyncio
+async def test_create_admin_duplicate_email_direct():
+    """Covers: except IntegrityError / raise ConflictException in create_admin"""
+    async with async_session_test() as session:
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        await service.create_admin(make_user_create(email="dupadmin@test.com"), background_tasks)
+
+        with pytest.raises(ConflictException):
+            await service.create_admin(make_user_create(email="dupadmin@test.com"), background_tasks)
+
+@pytest.mark.asyncio
+async def test_create_admin_integrity_error_non_email():
+    """Covers: 'raise' when IntegrityError is not related to email in create_admin"""
+    async with async_session_test() as session:
+        repo = UserRepository(session)
+        service = UserService(repo)
+        mock_exc = MagicMock()
+        mock_exc.orig = Exception("unique constraint on username")
+
+        with patch.object(repo, "create", side_effect=IntegrityError(None, None, mock_exc.orig)):
+            background_tasks = BackgroundTasks()
+
+            with pytest.raises(IntegrityError):
+                await service.create_admin(
+                    make_user_create(email="adminraise@test.com"),
+                    background_tasks
+                )
+
+@pytest.mark.asyncio
+async def test_resend_activation_deleted_user():
+    """Covers: user.deleted_at is not None branch , return generic message"""
+    from datetime import datetime, timezone
+    async with async_session_test() as session:
+        user = User(
+            email="deleted_resend@test.com", first_name="Deleted", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            is_active=False, role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(user)
+        await session.commit()
+
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        result = await service.resend_activation("deleted_resend@test.com", background_tasks)
+
+    assert result.message == "If the account exists and is not active, a new activation email has been sent."

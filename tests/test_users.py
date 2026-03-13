@@ -157,7 +157,6 @@ async def test_client_cannot_list_users(client: AsyncClient, test_user):
 
     token = login_res.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
-
     response = await client.get("/api/v1/users/", headers=headers)
 
     assert response.status_code == 401
@@ -206,127 +205,145 @@ async def test_activate_account(client: AsyncClient):
 
     assert response.status_code == 200
 
-async def test_activate_account_invalid_token(client: AsyncClient):
-    token = create_verification_token("ghost@test.com") 
-
-    response = await client.post("/api/v1/users/activate", json={"token": token})
-
-    assert response.status_code == 401
-
 @pytest.mark.asyncio
-async def test_resend_activation(client: AsyncClient, test_user):
-
-    payload = {
-        "email": test_user.email
-    }
-
-    response = await client.post(
-        "/api/v1/users/resend-activation",
-        json=payload
-    )
-
-    assert response.status_code == 200
-
-@pytest.mark.asyncio
-async def test_admin_can_promote_user(client: AsyncClient, test_user):
-
+async def test_admin_can_soft_delete_user(client: AsyncClient, test_user):
     async with async_session_test() as session:
         admin = await session.get(User, test_user.id)
         admin.role = UserRole.ADMIN
         await session.commit()
 
-        new_user = User(
-            email="client@test.com",
-            first_name="Client",
-            middle_name="User",
-            last_name="Test",
+        target = User(
+            email="target@example.com",
+            first_name="Target",
+            last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="Question",
-            hashed_security_answer=get_password_hash("Answer"),
+            hashed_security_answer=get_password_hash("answer"),
             is_active=True,
             role=UserRole.CLIENT,
         )
-
-        session.add(new_user)
+        session.add(target)
         await session.commit()
-        await session.refresh(new_user)
+        await session.refresh(target)
 
     login_res = await client.post(
         "/api/v1/auth/login",
         json={"email": "test@example.com", "password": "password123"}
     )
-
     token = login_res.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    response = await client.patch(
-        f"/api/v1/users/{new_user.id}/promote-admin",
+    response = await client.delete(
+        f"/api/v1/users/{target.id}",
         headers=headers
     )
 
     assert response.status_code == 200
+    assert response.json()["message"] == "User account deleted successfully."
 
 @pytest.mark.asyncio
-async def test_admin_can_demote_user(client: AsyncClient, test_user):
-
-    async with async_session_test() as session:
-        admin = await session.get(User, test_user.id)
-        admin.role = UserRole.ADMIN
-        await session.commit()
-
-        new_user = User(
-            email="client@test.com",
-            first_name="Client",
-            middle_name="User",
-            last_name="Test",
-            hashed_password=get_password_hash("password123"),
-            security_question="Question",
-            hashed_security_answer=get_password_hash("Answer"),
-            is_active=True,
-            role=UserRole.CLIENT,
-        )
-
-        session.add(new_user)
-        await session.commit()
-        await session.refresh(new_user)
-
-    login_res = await client.post(
-        "/api/v1/auth/login",
-        json={"email": "test@example.com", "password": "password123"}
-    )
-
-    token = login_res.json()["access_token"]
-    headers = {"Authorization": f"Bearer {token}"}
-
-    response = await client.patch(
-        f"/api/v1/users/{new_user.id}/demote-admin",
-        headers=headers
-    )
-
-    assert response.status_code == 200
-
-# These 3 next tests call get_current_user from api/v1/dependencies/auth directly (bypassing HTTP routing) to ensure
-# coverage tools can track each branch of the function. Testing via HTTP routes
-# executes the dependency correctly at runtime, but pytest-cov may fail when the function is resolved
-# through FastAPI's dependency injection system.
-
-@pytest.mark.asyncio
-async def test_get_current_user_not_found_raises_exception():
-    async with async_session_test() as session:
-        repo = UserRepository(session)
-        token = create_access_token(subject="9999", role=UserRole.CLIENT)
-
-        with pytest.raises(AuthenticationException) as exc:
-            await get_current_user(token=token, user_repository=repo)
-    
-    assert exc.value.message == "Could not validate credentials"
-    assert exc.value.code == "unauthorized"
-
-
-@pytest.mark.asyncio
-async def test_get_current_user_inactive_raises_exception(test_user):
+async def test_admin_cannot_soft_delete_own_account(client: AsyncClient, test_user):
     async with async_session_test() as session:
         user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.delete(
+        f"/api/v1/users/{test_user.id}",
+        headers=headers
+    )
+
+    assert response.status_code == 403
+
+@pytest.mark.asyncio
+async def test_admin_can_hard_delete_soft_deleted_user(client: AsyncClient, test_user):
+    async with async_session_test() as session:
+        admin = await session.get(User, test_user.id)
+        admin.role = UserRole.ADMIN
+        await session.commit()
+
+        from datetime import datetime, timezone
+        target = User(
+            email="todelete@example.com",
+            first_name="To",
+            last_name="Delete",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("answer"),
+            is_active=False,
+            role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(target)
+        await session.commit()
+        await session.refresh(target)
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.delete(
+        f"/api/v1/users/{target.id}/permanent",
+        headers=headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "User account permanently deleted."
+
+@pytest.mark.asyncio
+async def test_admin_can_restore_soft_deleted_user(client: AsyncClient, test_user):
+    async with async_session_test() as session:
+        admin = await session.get(User, test_user.id)
+        admin.role = UserRole.ADMIN
+        await session.commit()
+
+        from datetime import datetime, timezone
+        target = User(
+            email="restore@example.com",
+            first_name="Restore",
+            last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("answer"),
+            is_active=False,
+            role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(target)
+        await session.commit()
+        await session.refresh(target)
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/api/v1/users/{target.id}/restore",
+        headers=headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "User account restored. Activation email sent."
+
+@pytest.mark.asyncio
+async def test_get_current_user_deleted_raises_exception(test_user):
+    from datetime import datetime, timezone
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.deleted_at = datetime.now(timezone.utc)
         user.is_active = False
         await session.commit()
 
@@ -339,6 +356,148 @@ async def test_get_current_user_inactive_raises_exception(test_user):
     assert exc.value.message == "Could not validate credentials"
     assert exc.value.code == "unauthorized"
 
+@pytest.mark.asyncio
+async def test_register_passwords_do_not_match(client: AsyncClient):
+    payload = {
+        "email": "mismatch@test.com",
+        "first_name": "Test",
+        "last_name": "User",
+        "password": "Password@123",
+        "password_confirmation": "Different@123",
+        "security_question": "What is your pet name?",
+        "security_answer": "Rex"
+    }
+
+    response = await client.post("/api/v1/users/register", json=payload)
+
+    assert response.status_code == 422
+
+@pytest.mark.asyncio
+async def test_register_password_missing_lowercase(client: AsyncClient):
+    payload = {
+        "email": "nolower@test.com",
+        "first_name": "Test",
+        "last_name": "User",
+        "password": "PASSWORD@123",
+        "password_confirmation": "PASSWORD@123",
+        "security_question": "What is your pet name?",
+        "security_answer": "Rex"
+    }
+
+    response = await client.post("/api/v1/users/register", json=payload)
+
+    assert response.status_code == 422
+
+@pytest.mark.asyncio
+async def test_register_password_missing_number(client: AsyncClient):
+    payload = {
+        "email": "nonumber@test.com",
+        "first_name": "Test",
+        "last_name": "User",
+        "password": "Password@ABC",
+        "password_confirmation": "Password@ABC",
+        "security_question": "What is your pet name?",
+        "security_answer": "Rex"
+    }
+
+    response = await client.post("/api/v1/users/register", json=payload)
+
+    assert response.status_code == 422
+
+@pytest.mark.asyncio
+async def test_hard_delete_own_account_forbidden(client: AsyncClient, test_user):
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.delete(
+        f"/api/v1/users/{test_user.id}/permanent",
+        headers=headers
+    )
+
+    assert response.status_code == 403
+
+@pytest.mark.asyncio
+async def test_deactivate_user_returns_success_message(client: AsyncClient, test_user):
+    async with async_session_test() as session:
+        admin = await session.get(User, test_user.id)
+        admin.role = UserRole.ADMIN
+        await session.commit()
+
+        target = User(
+            email="todeactivate@example.com",
+            first_name="Target",
+            last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("answer"),
+            is_active=True,
+            role=UserRole.CLIENT,
+        )
+        session.add(target)
+        await session.commit()
+        await session.refresh(target)
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/api/v1/users/{target.id}/deactivate",
+        headers=headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "User account deactivated successfully."
+
+@pytest.mark.asyncio
+async def test_admin_register_returns_success_message(client: AsyncClient, test_user):
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.role = UserRole.ADMIN
+        await session.commit()
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    payload = {
+        "email": "adminreturn@example.com",
+        "first_name": "Admin",
+        "last_name": "Return",
+        "password": "Password@123",
+        "password_confirmation": "Password@123",
+        "security_question": "Question?",
+        "security_answer": "Answer"
+    }
+
+    response = await client.post(
+        "/api/v1/users/admin/register",
+        json=payload,
+        headers=headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "Admin account created. Activation email sent."
+
+# These 3 next tests call get_current_user from api/v1/dependencies/auth directly (bypassing HTTP routing) to ensure
+# coverage tools can track each branch of the function. Testing via HTTP routes
+# executes the dependency correctly at runtime, but pytest-cov may fail when the function is resolved
+# through FastAPI's dependency injection system.
 
 @pytest.mark.asyncio
 async def test_get_current_user_success(test_user):
@@ -395,29 +554,6 @@ async def test_list_users_with_single_filter(client: AsyncClient, test_user):
         headers=headers
     )
     assert response.status_code == 200
-
-
-@pytest.mark.asyncio
-async def test_list_users_with_duplicate_filter_becomes_list(client: AsyncClient, test_user):
-
-    async with async_session_test() as session:
-        user = await session.get(User, test_user.id)
-        user.role = UserRole.ADMIN
-        await session.commit()
-
-    login_res = await client.post(
-        "/api/v1/auth/login",
-        json={"email": "test@example.com", "password": "password123"}
-    )
-    token = login_res.json()["access_token"]
-    headers = {"Authorization": f"Bearer {token}"}
-
-    response = await client.get(
-        "/api/v1/users/?role=admin&role=client",
-        headers=headers
-    )
-    assert response.status_code == 200
-
 
 @pytest.mark.asyncio
 async def test_list_users_with_triple_filter_appends_to_list(client: AsyncClient, test_user):

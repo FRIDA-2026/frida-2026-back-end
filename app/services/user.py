@@ -117,7 +117,7 @@ class UserService:
         except IntegrityError as exc:
             await self.repository.db.rollback()
             if "email" in str(exc.orig).lower():
-                return GenericMessage(message="Email already registered.")
+                raise ConflictException("Email already registered.")
             raise
 
         await self._send_activation_email(new_user, background_tasks)

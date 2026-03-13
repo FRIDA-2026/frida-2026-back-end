@@ -1,5 +1,8 @@
 import pytest
 from httpx import AsyncClient
+from .conftest import async_session_test
+from app.core.security import get_password_hash, create_verification_token
+from app.models.user import UserRole, User
 
 @pytest.mark.asyncio
 async def test_login_success(client: AsyncClient, test_user):
@@ -61,4 +64,71 @@ async def test_login_swagger_access_token(client: AsyncClient, test_user):
     data = response.json()
     assert "access_token" in data
     assert "refresh_token" in data
+
+@pytest.mark.asyncio
+async def test_deleted_user_cannot_login(client: AsyncClient, test_user):
+    from datetime import datetime, timezone
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.deleted_at = datetime.now(timezone.utc)
+        user.is_active = False
+        await session.commit()
+
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    assert response.status_code == 401
+
+@pytest.mark.asyncio
+async def test_deleted_user_cannot_activate_account(client: AsyncClient):
+    from datetime import datetime, timezone
+    email = "deleted_activation@test.com"
+
+    async with async_session_test() as session:
+        user = User(
+            email=email,
+            first_name="Deleted",
+            last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("answer"),
+            is_active=False,
+            role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(user)
+        await session.commit()
+
+    token = create_verification_token(email)
+    response = await client.post("/api/v1/users/activate", json={"token": token})
+
+    assert response.status_code == 401
+
+@pytest.mark.asyncio
+async def test_deleted_user_cannot_resend_activation(client: AsyncClient):
+    from datetime import datetime, timezone
+    email = "deleted_resend@test.com"
+
+    async with async_session_test() as session:
+        user = User(
+            email=email,
+            first_name="Deleted",
+            last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("answer"),
+            is_active=False,
+            role=UserRole.CLIENT,
+            deleted_at=datetime.now(timezone.utc),
+        )
+        session.add(user)
+        await session.commit()
+
+    response = await client.post(
+        "/api/v1/users/resend-activation",
+        json={"email": email}
+    )
+    assert response.status_code == 200
+    assert "activation email" in response.json()["message"]
 

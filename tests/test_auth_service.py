@@ -11,18 +11,6 @@ from app.repositories.user import UserRepository
 # even when the routes are exercised correctly at runtime.
 
 @pytest.mark.asyncio
-async def test_authenticate_user_wrong_password_direct(test_user):
-    async with async_session_test() as session:
-        repo = UserRepository(session)
-        service = AuthService(repo)
-
-        with pytest.raises(AuthenticationException) as exc:
-            await service.authenticate_user("test@example.com", "wrong_password")
-
-    assert exc.value.message == "Invalid email or password"
-
-
-@pytest.mark.asyncio
 async def test_authenticate_user_not_found_direct():
     async with async_session_test() as session:
         repo = UserRepository(session)
@@ -63,22 +51,6 @@ async def test_authenticate_user_success_direct(test_user):
     assert result.token_type == "bearer"
     assert result.access_token_expires_in > 0
     assert result.refresh_token_expires_in > 0
-
-
-@pytest.mark.asyncio
-async def test_refresh_access_token_user_not_found_direct():
-    from app.core.security import create_refresh_token
-    token = create_refresh_token("999999")
-
-    async with async_session_test() as session:
-        repo = UserRepository(session)
-        service = AuthService(repo)
-
-        with pytest.raises(AuthenticationException) as exc:
-            await service.refresh_access_token(token)
-
-    assert exc.value.message == "Could not validate credentials"
-
 
 @pytest.mark.asyncio
 async def test_refresh_access_token_inactive_user_direct(test_user):

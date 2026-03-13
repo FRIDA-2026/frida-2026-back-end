@@ -25,7 +25,7 @@ async def get_current_user(token: TokenDep, user_repository: UserRepositoryDep) 
 
     user = await user_repository.get_by_id(int(token_data.sub))
 
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.deleted_at is not None:
         raise AuthenticationException("Could not validate credentials")
     
     return user

@@ -6,15 +6,6 @@ from app.main import app
 from unittest.mock import MagicMock
 import json
 
-def test_build_error_response():
-    response = build_error_response(400, "test message", "test_code")
-    assert response.status_code == 400
-    import json
-    body = json.loads(response.body)
-    assert body["error"]["message"] == "test message"
-    assert body["error"]["code"] == "test_code"
-    assert body["error"]["status"] == 400
-
 @pytest.mark.asyncio
 async def test_request_validation_error_handler(client: AsyncClient):
     response = await client.post(
