@@ -103,7 +103,7 @@ async def deactivate_user(
     return await user_service.deactivate_user(user_id, admin_user.id)
 
 @router.post("/admin/register", response_model=GenericMessage, summary="User Admin Registration (Admin Only)")
-async def register_user(
+async def register_user_admin(
     user_in: UserCreate,
     background_tasks: BackgroundTasks,
     user_service: UserServiceDep,
@@ -113,3 +113,37 @@ async def register_user(
     create an user and send email activation.
     """
     return await user_service.create_admin(user_in, background_tasks)
+
+@router.delete("/{user_id}", response_model=GenericMessage, summary="Soft delete user account (Admin Only)")
+async def soft_delete_user(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Soft delete a user account. Only admins can perform this action.
+    """
+    return await user_service.soft_delete_user(user_id, admin_user.id)
+
+@router.delete("/{user_id}/permanent", response_model=GenericMessage, summary="Permanently delete user account (Admin Only)")
+async def hard_delete_user(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Permanently delete a user account, requires account to be soft deleted first. Only admins can perform this action.
+    """
+    return await user_service.hard_delete_user(user_id, admin_user.id)
+
+@router.patch("/{user_id}/restore", response_model=GenericMessage, summary="Restore soft deleted user account (Admin Only)")
+async def restore_user(
+    user_id: int,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Restore a soft deleted user account, account will require email reactivation. Only admins can perform this action.
+    """
+    return await user_service.restore_user(user_id, admin_user.id, background_tasks)

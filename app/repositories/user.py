@@ -1,8 +1,9 @@
 from typing import Optional
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .base_repository import BaseRepository
-from app.models.user import User, UserRole
+from app.models.user import User
+from datetime import datetime, timezone
 
 class UserRepository(BaseRepository[User]):
 
@@ -26,6 +27,22 @@ class UserRepository(BaseRepository[User]):
         return user
     
     async def deactivate(self, user: User) -> User:
+        user.is_active = False
+        await self.db.flush()
+        return user
+    
+    async def soft_delete(self, user: User) -> User:
+        user.deleted_at = datetime.now(timezone.utc)
+        user.is_active = False
+        await self.db.flush()
+        return user
+    
+    async def hard_delete(self, user: User) -> None:
+        await self.db.delete(user)
+        await self.db.flush()
+
+    async def restore(self, user: User) -> User:
+        user.deleted_at = None
         user.is_active = False
         await self.db.flush()
         return user

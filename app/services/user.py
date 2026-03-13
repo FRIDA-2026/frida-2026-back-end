@@ -130,7 +130,7 @@ class UserService:
         email = email.strip().lower()
         user = await self.repository.get_by_email(email)
 
-        if not user or user.is_active:
+        if not user or user.is_active or user.deleted_at is not None:
             return GenericMessage(message="If the account exists and is not active, a new activation email has been sent.")
 
         await self._send_activation_email(user, background_tasks)
@@ -154,9 +154,9 @@ class UserService:
         activate the user account.
         """
         email = verify_activation_token_email(token).strip().lower()
-
         user = await self.repository.get_by_email(email)
-        if not user:
+
+        if not user or user.deleted_at is not None:
             raise InvalidActivationToken("Invalid or expired activation token")
 
         if user.is_active:
@@ -178,6 +178,9 @@ class UserService:
 
         if user.id == current_admin_id:
             raise PermissionDeniedException("Admins cannot deactivate their own account.")
+        
+        if user.deleted_at is not None:
+            raise PermissionDeniedException("Cannot deactivate a deleted account.")
 
         if not user.is_active:
             return GenericMessage(message="User account is already inactive.")
@@ -187,3 +190,62 @@ class UserService:
         await self.repository.db.refresh(user)
 
         return GenericMessage(message="User account deactivated successfully.")
+    
+    async def soft_delete_user(self, user_id: int, current_admin_id: int):
+        """
+        Soft delete a user account (admin only).
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if user.id == current_admin_id:
+            raise PermissionDeniedException("Admins cannot delete their own account.")
+
+        if user.deleted_at is not None:
+            return GenericMessage(message="User account is already deleted.")
+
+        await self.repository.soft_delete(user)
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        return GenericMessage(message="User account deleted successfully.")
+    
+    async def hard_delete_user(self, user_id: int, current_admin_id: int):
+        """
+        Permanently delete a user account (admin only).
+        Requires the account to be soft deleted first.
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if user.id == current_admin_id:
+            raise PermissionDeniedException("Admins cannot permanently delete their own account.")
+
+        if user.deleted_at is None:
+            raise PermissionDeniedException("User account must be soft deleted before permanent deletion.")
+
+        await self.repository.hard_delete(user)
+        await self.repository.db.commit()
+
+        return GenericMessage(message="User account permanently deleted.")
+    
+    async def restore_user(self, user_id: int, current_admin_id: int, background_tasks: BackgroundTasks):
+        """
+        Restore a soft deleted user account (admin only). Account will be inactive and require email reactivation.
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if user.deleted_at is None:
+            return GenericMessage(message="User account is not deleted.")
+
+        await self.repository.restore(user)
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        await self._send_activation_email(user, background_tasks)
+
+        return GenericMessage(message="User account restored. Activation email sent.")
