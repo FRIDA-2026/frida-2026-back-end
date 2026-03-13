@@ -1,6 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks
 
-from app.schemas.user.response import UserProfileResponse, AdminUserResponse
+from app.schemas.user.response import UserGetResponse, AdminUserResponse
 from app.schemas.user.request import UserCreate, UserUpdate
 from app.schemas.pagination import PaginatedResponse
 from app.api.v1.dependencies.services import UserServiceDep
@@ -12,7 +12,7 @@ from app.schemas.common import GenericMessage
 
 router = APIRouter()
 
-@router.get("/me", response_model=UserProfileResponse, summary="Get current user profile")
+@router.get("/me", response_model=UserGetResponse, summary="Get current user profile")
 async def get_current_user_profile(
     current_user: CurrentUser,
 ):
@@ -47,7 +47,7 @@ async def list_users(
     return await user_service.list_users(query)
 
 
-@router.put("/{user_id}", response_model=UserProfileResponse, summary="Update user profile")
+@router.put("/{user_id}", response_model=UserGetResponse, summary="Update user profile")
 async def update_user_profile(
     user_id: int,
     user_data: UserUpdate,
