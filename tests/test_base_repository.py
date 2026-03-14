@@ -1,6 +1,6 @@
 import pytest
 from sqlalchemy import select
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, UserStatus
 from app.repositories.user import UserRepository
 from app.core.security import get_password_hash
 from app.core.exceptions import QueryValidationException
@@ -21,12 +21,18 @@ def make_user(**kwargs):
         hashed_password=get_password_hash("password123"),
         security_question="Q",
         hashed_security_answer=get_password_hash("a"),
-        is_active=True,
+        status=UserStatus.ACTIVE,
         role=UserRole.CLIENT,
     )
     defaults.update(kwargs)
     return User(**defaults)
 
+def make_bool_column():
+    from unittest.mock import MagicMock
+    from sqlalchemy.sql.sqltypes import Boolean
+    mock_column = MagicMock()
+    mock_column.type = Boolean()
+    return mock_column
 
 #cast values
 
@@ -45,7 +51,7 @@ async def test_cast_value_boolean_false():
     """Covers: value.lower() in {'false', '0'} → return False"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        column = User.is_active
+        column = make_bool_column()
         assert repo.cast_value(column, "false") is False
         assert repo.cast_value(column, "0") is False
 
@@ -55,9 +61,8 @@ async def test_cast_value_boolean_invalid():
     """Covers: raise ValueError() for invalid boolean"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        column = User.is_active
         with pytest.raises(QueryValidationException) as exc:
-            repo.cast_value(column, "maybe")
+            repo.cast_value(make_bool_column(), "maybe")
     assert "invalid" in exc.value.message.lower()
 
 #apply filters
@@ -332,7 +337,7 @@ async def test_cast_value_boolean_native_true():
     """Covers: isinstance(value, bool) → return value"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        column = User.is_active
+        column = make_bool_column()
         assert repo.cast_value(column, True) is True
         assert repo.cast_value(column, False) is False
 
@@ -341,7 +346,7 @@ async def test_cast_value_boolean_native_int():
     """Covers: isinstance(value, int) → return bool(value)"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        column = User.is_active
+        column = make_bool_column()
         assert repo.cast_value(column, 1) is True
         assert repo.cast_value(column, 0) is False
 
@@ -374,3 +379,22 @@ async def test_apply_sorting_asc():
         query = select(User)
         result = repo.apply_sorting(query, "email", "asc")
     assert result is not None
+
+@pytest.mark.asyncio
+async def test_cast_value_boolean_true_string():
+    """Covers: value.lower() in {'true', '1'} → return True"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        column = make_bool_column()
+        assert repo.cast_value(column, "true") is True
+        assert repo.cast_value(column, "1") is True
+
+@pytest.mark.asyncio
+async def test_cast_value_enum_invalid():
+    """Covers: except (ValueError, KeyError) in Enum cast"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        with pytest.raises(QueryValidationException) as exc:
+            repo.apply_filters(query, {"role": "superuser"})
+    assert "invalid filter value" in exc.value.message.lower()

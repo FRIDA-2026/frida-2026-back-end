@@ -1,6 +1,6 @@
 import pytest
 from .conftest import async_session_test
-from app.models.user import User
+from app.models.user import User, UserStatus
 from app.core.exceptions import AuthenticationException
 from app.services.auth import AuthService
 from app.repositories.user import UserRepository
@@ -26,7 +26,7 @@ async def test_authenticate_user_not_found_direct():
 async def test_authenticate_user_inactive_direct(test_user):
     async with async_session_test() as session:
         user = await session.get(User, test_user.id)
-        user.is_active = False
+        user.status = UserStatus.DISABLED
         await session.commit()
 
     async with async_session_test() as session:
@@ -59,7 +59,7 @@ async def test_refresh_access_token_inactive_user_direct(test_user):
 
     async with async_session_test() as session:
         user = await session.get(User, test_user.id)
-        user.is_active = False
+        user.status = UserStatus.DISABLED
         await session.commit()
 
     async with async_session_test() as session:

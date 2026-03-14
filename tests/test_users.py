@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient
 from .conftest import async_session_test
 from app.core.security import get_password_hash, create_verification_token, create_access_token
-from app.models.user import UserRole, User
+from app.models.user import UserRole, User, UserStatus
 from app.api.v1.dependencies.auth import get_current_user
 from app.core.exceptions import AuthenticationException
 from app.repositories.user import UserRepository
@@ -57,7 +57,7 @@ async def test_non_admin_cannot_get_user_by_id(client: AsyncClient, test_user):
             hashed_password=get_password_hash("password123"),
             security_question="Question",
             hashed_security_answer=get_password_hash("Answer"),
-            is_active=True,
+            status=UserStatus.ACTIVE,
             role=UserRole.CLIENT,
         )
         session.add(other_user)
@@ -194,7 +194,7 @@ async def test_activate_account(client: AsyncClient):
             hashed_password=get_password_hash("password123"),
             security_question="Question",
             hashed_security_answer=get_password_hash("answer"),
-            is_active=False,
+            status=UserStatus.PENDING,
             role=UserRole.CLIENT,
         )
         session.add(user)
@@ -219,7 +219,7 @@ async def test_admin_can_soft_delete_user(client: AsyncClient, test_user):
             hashed_password=get_password_hash("password123"),
             security_question="Question",
             hashed_security_answer=get_password_hash("answer"),
-            is_active=True,
+            status=UserStatus.ACTIVE,
             role=UserRole.CLIENT,
         )
         session.add(target)
@@ -277,7 +277,7 @@ async def test_admin_can_hard_delete_soft_deleted_user(client: AsyncClient, test
             hashed_password=get_password_hash("password123"),
             security_question="Question",
             hashed_security_answer=get_password_hash("answer"),
-            is_active=False,
+            status=UserStatus.DELETED,
             role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
@@ -315,7 +315,7 @@ async def test_admin_can_restore_soft_deleted_user(client: AsyncClient, test_use
             hashed_password=get_password_hash("password123"),
             security_question="Question",
             hashed_security_answer=get_password_hash("answer"),
-            is_active=False,
+            status=UserStatus.DELETED,
             role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
@@ -344,7 +344,7 @@ async def test_get_current_user_deleted_raises_exception(test_user):
     async with async_session_test() as session:
         user = await session.get(User, test_user.id)
         user.deleted_at = datetime.now(timezone.utc)
-        user.is_active = False
+        user.status = UserStatus.DELETED
         await session.commit()
 
         repo = UserRepository(session)
@@ -439,7 +439,7 @@ async def test_deactivate_user_returns_success_message(client: AsyncClient, test
             hashed_password=get_password_hash("password123"),
             security_question="Question",
             hashed_security_answer=get_password_hash("answer"),
-            is_active=True,
+            status=UserStatus.ACTIVE,
             role=UserRole.CLIENT,
         )
         session.add(target)
@@ -510,7 +510,7 @@ async def test_get_current_user_success(test_user):
 
     assert result.id == test_user.id
     assert result.email == test_user.email
-    assert result.is_active is True
+    assert result.status == UserStatus.ACTIVE
 
 #these next 4 tests cover queryparams filters
 
@@ -551,14 +551,13 @@ async def test_list_users_with_single_filter(client: AsyncClient, test_user):
     headers = {"Authorization": f"Bearer {token}"}
 
     response = await client.get(
-        "/api/v1/users/?is_active=true",
+        "/api/v1/users/?status=ACTIVE",
         headers=headers
     )
     assert response.status_code == 200
 
 @pytest.mark.asyncio
 async def test_list_users_with_triple_filter_appends_to_list(client: AsyncClient, test_user):
-
     async with async_session_test() as session:
         user = await session.get(User, test_user.id)
         user.role = UserRole.ADMIN
@@ -572,7 +571,7 @@ async def test_list_users_with_triple_filter_appends_to_list(client: AsyncClient
     headers = {"Authorization": f"Bearer {token}"}
 
     response = await client.get(
-        "/api/v1/users/?role=admin&role=client&role=superuser",
+        "/api/v1/users/?status=ACTIVE&status=PENDING&status=DISABLED",
         headers=headers
     )
     assert response.status_code == 200

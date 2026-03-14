@@ -4,7 +4,7 @@ from fastapi import BackgroundTasks
 from .conftest import async_session_test
 from app.core.security import get_password_hash, create_verification_token
 from app.core.exceptions import (EntityNotFoundException,PermissionDeniedException,InvalidActivationToken, ConflictException)
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, UserStatus
 from app.repositories.user import UserRepository
 from app.services.user import UserService
 from app.services.debug import UserCreate
@@ -80,7 +80,7 @@ async def test_update_user_permission_denied(test_user):
             hashed_password=get_password_hash("password123"),
             security_question="Q",
             hashed_security_answer=get_password_hash("a"),
-            is_active=True,
+            status=UserStatus.ACTIVE,
             role=UserRole.CLIENT,
         )
         session.add(other_user)
@@ -155,7 +155,7 @@ async def test_resend_activation_sends_email():
             hashed_password=get_password_hash("password123"),
             security_question="Q",
             hashed_security_answer=get_password_hash("a"),
-            is_active=False,
+            status=UserStatus.PENDING,
             role=UserRole.CLIENT,
         )
         session.add(inactive_user)
@@ -182,7 +182,7 @@ async def test_activate_account_user_not_found():
 
 @pytest.mark.asyncio
 async def test_activate_account_already_active(test_user):
-    """Covers: if user.is_active → return already activated message"""
+    """Covers: if if user.status == UserStatus.ACTIVE → return already activated message"""
     token = create_verification_token(test_user.email)
 
     async with async_session_test() as session:
@@ -204,7 +204,7 @@ async def test_activate_account_success():
             hashed_password=get_password_hash("Password@123"),
             security_question="Q",
             hashed_security_answer=get_password_hash("a"),
-            is_active=False,
+            status=UserStatus.PENDING,
             role=UserRole.CLIENT,
         )
         session.add(user)
@@ -253,7 +253,7 @@ async def test_deactivate_own_account_direct():
             email="admin_deactivate@test.com", first_name="Admin", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=True, role=UserRole.ADMIN,
+            status=UserStatus.ACTIVE, role=UserRole.ADMIN,
         )
         session.add(user)
         await session.commit()
@@ -271,7 +271,7 @@ async def test_deactivate_already_inactive_direct():
             email="inactive_direct@test.com", first_name="Inactive", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=False, role=UserRole.CLIENT,
+            status=UserStatus.PENDING, role=UserRole.CLIENT,
         )
         session.add(user)
         await session.commit()
@@ -298,7 +298,7 @@ async def test_soft_delete_own_account_direct():
             email="admin_softdelete@test.com", first_name="Admin", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=True, role=UserRole.ADMIN,
+            status=UserStatus.ACTIVE, role=UserRole.ADMIN,
         )
         session.add(user)
         await session.commit()
@@ -317,7 +317,7 @@ async def test_soft_delete_already_deleted_direct():
             email="already_deleted@test.com", first_name="Deleted", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=False, role=UserRole.CLIENT,
+            status=UserStatus.DELETED, role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
         session.add(user)
@@ -354,7 +354,7 @@ async def test_restore_user_not_deleted_direct():
             email="notdeleted@test.com", first_name="Active", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=True, role=UserRole.CLIENT,
+            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
         )
         session.add(user)
         await session.commit()
@@ -375,7 +375,7 @@ async def test_restore_user_success_direct():
             email="restore_direct@test.com", first_name="Restore", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=False, role=UserRole.CLIENT,
+            status=UserStatus.DELETED, role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
         session.add(user)
@@ -397,7 +397,7 @@ async def test_deactivate_deleted_user_direct():
             email="deleted_deactivate@test.com", first_name="Deleted", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=False, role=UserRole.CLIENT,
+            status=UserStatus.DELETED, role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
         session.add(user)
@@ -417,7 +417,7 @@ async def test_deactivate_user_success_direct():
             email="active_deactivate@test.com", first_name="Active", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=True, role=UserRole.CLIENT,
+            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
         )
         session.add(user)
         await session.commit()
@@ -437,7 +437,7 @@ async def test_soft_delete_user_success_direct():
             email="active_softdelete@test.com", first_name="Active", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=True, role=UserRole.CLIENT,
+            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
         )
         session.add(user)
         await session.commit()
@@ -457,7 +457,7 @@ async def test_hard_delete_not_soft_deleted_direct():
             email="active_harddelete@test.com", first_name="Active", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=True, role=UserRole.CLIENT,
+            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
         )
         session.add(user)
         await session.commit()
@@ -477,7 +477,7 @@ async def test_hard_delete_user_success_direct():
             email="softdeleted_harddelete@test.com", first_name="Deleted", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=False, role=UserRole.CLIENT,
+            status=UserStatus.DELETED, role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
         session.add(user)
@@ -520,14 +520,14 @@ async def test_create_admin_integrity_error_non_email():
 
 @pytest.mark.asyncio
 async def test_resend_activation_deleted_user():
-    """Covers: user.deleted_at is not None branch , return generic message"""
+    """Covers:  user.status != UserStatus.PENDING , return generic message"""
     from datetime import datetime, timezone
     async with async_session_test() as session:
         user = User(
             email="deleted_resend@test.com", first_name="Deleted", last_name="User",
             hashed_password=get_password_hash("password123"),
             security_question="q", hashed_security_answer="x",
-            is_active=False, role=UserRole.CLIENT,
+            status=UserStatus.DELETED, role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
         session.add(user)
@@ -538,3 +538,27 @@ async def test_resend_activation_deleted_user():
         result = await service.resend_activation("deleted_resend@test.com", background_tasks)
 
     assert result.message == "If the account exists and is not active, a new activation email has been sent."
+
+@pytest.mark.asyncio
+async def test_activate_account_disabled_user():
+    """Covers: if user.status != UserStatus.PENDING → raise InvalidActivationToken for DISABLED"""
+    async with async_session_test() as session:
+        user = User(
+            email="disabled@test.com",
+            first_name="Disabled",
+            last_name="User",
+            hashed_password=get_password_hash("Password@123"),
+            security_question="Q",
+            hashed_security_answer=get_password_hash("a"),
+            status=UserStatus.DISABLED,
+            role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+
+    token = create_verification_token("disabled@test.com")
+
+    async with async_session_test() as session:
+        service = make_service(session)
+        with pytest.raises(InvalidActivationToken):
+            await service.activate_account(token)

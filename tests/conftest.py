@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 from app.main import app
 from app.core.database import get_db
 from app.models.base import BaseModel
-from app.models.user import UserRole, User
+from app.models.user import UserRole, User, UserStatus
 from app.core.security import get_password_hash
 
 # SQLite database in memory for quick tests
@@ -60,7 +60,7 @@ async def test_user(setup_db):
             hashed_password=get_password_hash("password123"),
             security_question="What's your pet name?",
             hashed_security_answer=get_password_hash("Rex"),
-            is_active=True,
+            status=UserStatus.ACTIVE,
             role=UserRole.CLIENT,
         )
         session.add(user)

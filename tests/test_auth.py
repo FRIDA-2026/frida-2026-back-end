@@ -2,7 +2,7 @@ import pytest
 from httpx import AsyncClient
 from .conftest import async_session_test
 from app.core.security import get_password_hash, create_verification_token
-from app.models.user import UserRole, User
+from app.models.user import UserRole, User, UserStatus
 
 @pytest.mark.asyncio
 async def test_login_success(client: AsyncClient, test_user):
@@ -71,7 +71,7 @@ async def test_deleted_user_cannot_login(client: AsyncClient, test_user):
     async with async_session_test() as session:
         user = await session.get(User, test_user.id)
         user.deleted_at = datetime.now(timezone.utc)
-        user.is_active = False
+        user.status = UserStatus.DELETED
         await session.commit()
 
     response = await client.post(
@@ -93,7 +93,7 @@ async def test_deleted_user_cannot_activate_account(client: AsyncClient):
             hashed_password=get_password_hash("password123"),
             security_question="Question",
             hashed_security_answer=get_password_hash("answer"),
-            is_active=False,
+            status=UserStatus.DELETED,
             role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
@@ -118,7 +118,7 @@ async def test_deleted_user_cannot_resend_activation(client: AsyncClient):
             hashed_password=get_password_hash("password123"),
             security_question="Question",
             hashed_security_answer=get_password_hash("answer"),
-            is_active=False,
+            status=UserStatus.DELETED,
             role=UserRole.CLIENT,
             deleted_at=datetime.now(timezone.utc),
         )
