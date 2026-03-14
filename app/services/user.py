@@ -252,3 +252,25 @@ class UserService:
         await self._send_activation_email(user, background_tasks)
 
         return GenericMessage(message="User account restored. Activation email sent.")
+    
+    async def reactivate_user(self, user_id: int, current_admin_id: int, background_tasks: BackgroundTasks):
+        """
+        Reactivate a disabled user account (admin only). Account will require email reactivation.
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if user.id == current_admin_id:
+            raise PermissionDeniedException("Admins cannot reactivate their own account.")
+
+        if user.status != UserStatus.DISABLED:
+            return GenericMessage(message="User account is not disabled.")
+
+        await self.repository.reactivate(user)
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        await self._send_activation_email(user, background_tasks)
+
+        return GenericMessage(message="User account reactivated. Activation email sent.")

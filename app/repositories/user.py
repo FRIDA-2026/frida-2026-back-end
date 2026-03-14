@@ -46,3 +46,8 @@ class UserRepository(BaseRepository[User]):
         user.status = UserStatus.PENDING
         await self.db.flush()
         return user
+    
+    async def reactivate(self, user: User) -> User:
+        user.status = UserStatus.PENDING
+        await self.db.flush()
+        return user

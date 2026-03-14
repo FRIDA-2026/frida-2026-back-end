@@ -147,3 +147,15 @@ async def restore_user(
     Restore a soft deleted user account, account will require email reactivation. Only admins can perform this action.
     """
     return await user_service.restore_user(user_id, admin_user.id, background_tasks)
+
+@router.patch("/{user_id}/reactivate", response_model=GenericMessage, summary="Reactivate disabled user account (Admin Only)")
+async def reactivate_user(
+    user_id: int,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Reactivate a disabled user account. Account will require email reactivation. Only admins can perform this action.
+    """
+    return await user_service.reactivate_user(user_id, admin_user.id, background_tasks)
