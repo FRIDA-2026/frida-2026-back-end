@@ -2,12 +2,12 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .base_repository import BaseRepository
-from app.models.user import User
+from app.models.user import User, UserStatus
 from datetime import datetime, timezone
 
 class UserRepository(BaseRepository[User]):
 
-    filterable_fields = ["email", "first_name", "last_name", "is_active", "role"]
+    filterable_fields = ["email", "first_name", "last_name", "status", "role"]
     sortable_fields = ["id", "email", "first_name", "last_name", "role"]
 
     def __init__(self, db: AsyncSession):
@@ -22,18 +22,18 @@ class UserRepository(BaseRepository[User]):
         return result.scalars().first()
     
     async def activate(self, user: User) -> User:
-        user.is_active = True
+        user.status = UserStatus.ACTIVE
         await self.db.flush()
         return user
     
     async def deactivate(self, user: User) -> User:
-        user.is_active = False
+        user.status = UserStatus.DISABLED
         await self.db.flush()
         return user
     
     async def soft_delete(self, user: User) -> User:
         user.deleted_at = datetime.now(timezone.utc)
-        user.is_active = False
+        user.status = UserStatus.DELETED
         await self.db.flush()
         return user
     
@@ -43,6 +43,6 @@ class UserRepository(BaseRepository[User]):
 
     async def restore(self, user: User) -> User:
         user.deleted_at = None
-        user.is_active = False
+        user.status = UserStatus.PENDING
         await self.db.flush()
         return user

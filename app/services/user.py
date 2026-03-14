@@ -9,7 +9,7 @@ from app.core.exceptions import (
     ConflictException
 )
 from app.schemas.user.request import UserUpdate, UserCreate, AdminUserCreate
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, UserStatus
 from fastapi import BackgroundTasks
 from sqlalchemy.exc import IntegrityError
 from app.core.security import get_password_hash, create_verification_token, verify_activation_token_email
@@ -82,7 +82,7 @@ class UserService:
             "hashed_password": get_password_hash(user_in.password),
             "hashed_security_answer": get_password_hash(user_in.security_answer.strip().lower()),
             "role": role,
-            "is_active": False,
+            "status": UserStatus.PENDING,
         }
     
     async def create_user(self, user_in: UserCreate, background_tasks: BackgroundTasks):
@@ -130,7 +130,7 @@ class UserService:
         email = email.strip().lower()
         user = await self.repository.get_by_email(email)
 
-        if not user or user.is_active or user.deleted_at is not None:
+        if not user or user.status != UserStatus.PENDING:
             return GenericMessage(message="If the account exists and is not active, a new activation email has been sent.")
 
         await self._send_activation_email(user, background_tasks)
@@ -156,11 +156,14 @@ class UserService:
         email = verify_activation_token_email(token).strip().lower()
         user = await self.repository.get_by_email(email)
 
-        if not user or user.deleted_at is not None:
+        if not user or user.status == UserStatus.DELETED:
             raise InvalidActivationToken("Invalid or expired activation token")
 
-        if user.is_active:
+        if user.status == UserStatus.ACTIVE:
             return GenericMessage(message="Account already activated.")
+        
+        if user.status != UserStatus.PENDING:
+            raise InvalidActivationToken("Invalid or expired activation token")
 
         await self.repository.activate(user)
         await self.repository.db.commit()
@@ -179,10 +182,10 @@ class UserService:
         if user.id == current_admin_id:
             raise PermissionDeniedException("Admins cannot deactivate their own account.")
         
-        if user.deleted_at is not None:
+        if user.status == UserStatus.DELETED:
             raise PermissionDeniedException("Cannot deactivate a deleted account.")
 
-        if not user.is_active:
+        if user.status != UserStatus.ACTIVE:
             return GenericMessage(message="User account is already inactive.")
 
         await self.repository.deactivate(user)
@@ -202,7 +205,7 @@ class UserService:
         if user.id == current_admin_id:
             raise PermissionDeniedException("Admins cannot delete their own account.")
 
-        if user.deleted_at is not None:
+        if user.status == UserStatus.DELETED:
             return GenericMessage(message="User account is already deleted.")
 
         await self.repository.soft_delete(user)
@@ -223,7 +226,7 @@ class UserService:
         if user.id == current_admin_id:
             raise PermissionDeniedException("Admins cannot permanently delete their own account.")
 
-        if user.deleted_at is None:
+        if user.status != UserStatus.DELETED:
             raise PermissionDeniedException("User account must be soft deleted before permanent deletion.")
 
         await self.repository.hard_delete(user)
@@ -239,7 +242,7 @@ class UserService:
         if not user:
             raise EntityNotFoundException("User")
 
-        if user.deleted_at is None:
+        if user.status != UserStatus.DELETED:
             return GenericMessage(message="User account is not deleted.")
 
         await self.repository.restore(user)

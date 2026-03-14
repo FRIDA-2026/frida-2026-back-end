@@ -2,7 +2,7 @@ import asyncio
 import sys
 from sqlalchemy import select
 from app.core.database import AsyncSessionLocal
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, UserStatus
 from app.core.security import get_password_hash
 import logging
 
@@ -28,7 +28,7 @@ async def seed():
                     security_question="Default question",
                     hashed_security_answer=get_password_hash("admin"),
                     role=UserRole.ADMIN,
-                    is_active=True,
+                    status= UserStatus.ACTIVE,
                 )
                 db.add(admin)
 
@@ -48,7 +48,7 @@ async def seed():
                     security_question="Default question",
                     hashed_security_answer=get_password_hash("client"),
                     role=UserRole.CLIENT,
-                    is_active=True,
+                    status= UserStatus.ACTIVE,
                 )
 
                 db.add(client)

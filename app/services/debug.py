@@ -1,7 +1,7 @@
 from sqlalchemy.exc import IntegrityError
 from app.repositories.user import UserRepository
 from app.schemas.user.request import UserCreate
-from app.models.user import UserRole
+from app.models.user import UserRole, UserStatus
 from app.core.security import get_password_hash
 from app.core.exceptions import ConflictException
 
@@ -20,7 +20,7 @@ async def create_user_debug(user_in: UserCreate, repository: UserRepository):
         "hashed_password": get_password_hash(user_in.password),
         "hashed_security_answer": get_password_hash(user_in.security_answer.strip().lower()),
         "role": UserRole.CLIENT,
-        "is_active": True,
+        "status": UserStatus.ACTIVE,
     }
 
     try:
