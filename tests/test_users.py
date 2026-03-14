@@ -575,3 +575,56 @@ async def test_list_users_with_triple_filter_appends_to_list(client: AsyncClient
         headers=headers
     )
     assert response.status_code == 200
+
+@pytest.mark.asyncio
+async def test_admin_can_reactivate_disabled_user(client: AsyncClient, test_user):
+    async with async_session_test() as session:
+        admin = await session.get(User, test_user.id)
+        admin.role = UserRole.ADMIN
+        await session.commit()
+
+        target = User(
+            email="disabled_target@example.com",
+            first_name="Disabled",
+            last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="Question",
+            hashed_security_answer=get_password_hash("answer"),
+            status=UserStatus.DISABLED,
+            role=UserRole.CLIENT,
+        )
+        session.add(target)
+        await session.commit()
+        await session.refresh(target)
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/api/v1/users/{target.id}/reactivate",
+        headers=headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "User account reactivated. Activation email sent."
+
+
+@pytest.mark.asyncio
+async def test_client_cannot_reactivate_user(client: AsyncClient, test_user):
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.patch(
+        f"/api/v1/users/{test_user.id}/reactivate",
+        headers=headers
+    )
+
+    assert response.status_code == 401

@@ -562,3 +562,71 @@ async def test_activate_account_disabled_user():
         service = make_service(session)
         with pytest.raises(InvalidActivationToken):
             await service.activate_account(token)
+
+@pytest.mark.asyncio
+async def test_reactivate_user_not_found_direct():
+    """Covers: reactivate_user EntityNotFound"""
+    async with async_session_test() as session:
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        with pytest.raises(EntityNotFoundException):
+            await service.reactivate_user(9999, 1, background_tasks)
+
+@pytest.mark.asyncio
+async def test_reactivate_own_account_direct():
+    """Covers: reactivate_user PermissionDenied own account"""
+    async with async_session_test() as session:
+        user = User(
+            email="admin_reactivate@test.com", first_name="Admin", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            status=UserStatus.DISABLED, role=UserRole.ADMIN,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        with pytest.raises(PermissionDeniedException):
+            await service.reactivate_user(user.id, user.id, background_tasks)
+
+@pytest.mark.asyncio
+async def test_reactivate_user_not_disabled_direct():
+    """Covers: user.status != UserStatus.DISABLED → return message"""
+    async with async_session_test() as session:
+        user = User(
+            email="active_reactivate@test.com", first_name="Active", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        result = await service.reactivate_user(user.id, 9999, background_tasks)
+
+    assert result.message == "User account is not disabled."
+
+@pytest.mark.asyncio
+async def test_reactivate_user_success_direct():
+    """Covers: reactivate / commit / refresh / send email / return success"""
+    async with async_session_test() as session:
+        user = User(
+            email="disabled_reactivate@test.com", first_name="Disabled", last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="q", hashed_security_answer="x",
+            status=UserStatus.DISABLED, role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        service = make_service(session)
+        background_tasks = BackgroundTasks()
+        result = await service.reactivate_user(user.id, 9999, background_tasks)
+
+    assert result.message == "User account reactivated. Activation email sent."
