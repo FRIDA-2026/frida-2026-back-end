@@ -1,6 +1,7 @@
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+from pathlib import Path
 
 
 env_suffix = os.getenv("APP_ENV", "")
@@ -19,6 +20,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080 # 7 days
     DEBUG: bool = False
     RUN_SEED_DATA: bool = False
+    UPLOAD_DIR: Path = Path("static/uploads/datasets")
 
     # Email Settings
     MAIL_USERNAME: str | None = None

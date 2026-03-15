@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+
 from app.core.config import settings
 from app.api.v1.routes import router as v1_router
 from app.core.exception_handlers import register_exception_handlers

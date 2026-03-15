@@ -49,3 +49,6 @@ class EntityNotFoundException(NotFoundException):
     def __init__(self, entity_name: str):
         message = f"{entity_name} not found"
         super().__init__(message)
+
+class DatasetValidationException(ValidationException):
+    default_code = "dataset_validation_error"
