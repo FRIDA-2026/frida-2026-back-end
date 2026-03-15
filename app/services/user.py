@@ -14,8 +14,9 @@ from fastapi import BackgroundTasks
 from sqlalchemy.exc import IntegrityError
 from app.core.security import get_password_hash, create_verification_token, verify_activation_token_email
 from app.services.email import EmailService
+import logging
 
-
+logger = logging.getLogger(__name__)
 
 class UserService:
     def __init__(self, repository: UserRepository):
@@ -212,8 +213,8 @@ class UserService:
         await self.repository.db.commit()
         await self.repository.db.refresh(user)
 
-        return GenericMessage(message="User account deleted successfully.")
-    
+        return GenericMessage(message="User account soft deleted successfully.")
+
     async def hard_delete_user(self, user_id: int, current_admin_id: int):
         """
         Permanently delete a user account (admin only).
@@ -228,6 +229,11 @@ class UserService:
 
         if user.status != UserStatus.DELETED:
             raise PermissionDeniedException("User account must be soft deleted before permanent deletion.")
+
+        logger.warning(
+            "WARNING hard_delete_user: user_id=%s email=%s deleted_by=%s",
+            user.id, user.email, current_admin_id
+            )
 
         await self.repository.hard_delete(user)
         await self.repository.db.commit()
@@ -263,6 +269,9 @@ class UserService:
 
         if user.id == current_admin_id:
             raise PermissionDeniedException("Admins cannot reactivate their own account.")
+        
+        if user.status == UserStatus.DELETED:
+            raise PermissionDeniedException("Deleted users cannot be reactivated.")
 
         if user.status != UserStatus.DISABLED:
             return GenericMessage(message="User account is not disabled.")
