@@ -1,11 +1,29 @@
 from fastapi import APIRouter
-from app.schemas.dataset.response import DatasetResponse
-from app.schemas.dataset.request import DatasetCreate
+
 from app.api.v1.dependencies.services import DatasetServiceDep
+from app.api.v1.dependencies.form_data import DatasetCreateDep
+from app.api.v1.dependencies.auth import CurrentUser
+from app.schemas.dataset.response import (
+    DatasetGetResponse
+)
 
 router = APIRouter()
 
 #TO DO
-@router.get("/{dataset_id}", summary="#TODO - Get Dataset")
-async def get_dataset(dataset_id: int, service: DatasetServiceDep):
-    return {"id": dataset_id}
+@router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="#TODO - Get Dataset")
+async def get_dataset(
+    current_user: CurrentUser,
+    dataset_id: int, 
+    dataset_service: DatasetServiceDep):
+    return await dataset_service.get_dataset(dataset_id)
+
+
+@router.post("/", response_model=DatasetGetResponse, summary="Create a new dataset")
+async def create_dataset(
+    current_user: CurrentUser,
+    dataset_in: DatasetCreateDep, 
+    dataset_service: DatasetServiceDep):
+    """
+    Creates a new dataset with optional image and at least one owner.
+    """
+    return await dataset_service.create_dataset(dataset_in)
