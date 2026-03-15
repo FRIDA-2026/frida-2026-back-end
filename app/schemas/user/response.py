@@ -4,7 +4,7 @@ from datetime import datetime
 from app.models.user import UserRole, UserStatus
 
 
-class UserProfileResponse(BaseModel):
+class UserGetResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
