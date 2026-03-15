@@ -1,6 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks
 
-from app.schemas.user.response import UserProfileResponse
+from app.schemas.user.response import UserProfileResponse, AdminUserResponse
 from app.schemas.user.request import UserCreate, UserUpdate, AdminUserCreate
 from app.schemas.pagination import PaginatedResponse
 from app.api.v1.dependencies.services import UserServiceDep
@@ -21,7 +21,7 @@ async def get_current_user_profile(
     """
     return current_user
 
-@router.get("/{user_id}", response_model=UserProfileResponse, summary="Get user profile by ID (Admin only)")
+@router.get("/{user_id}", response_model=AdminUserResponse, summary="Get user profile by ID (Admin only)")
 async def get_user_profile(
     user_id: int,
     user_service: UserServiceDep,
@@ -34,8 +34,8 @@ async def get_user_profile(
     return await user_service.get_user_profile_by_id(user_id)
 
 
-#TO DO
-@router.get("/", response_model=PaginatedResponse[UserProfileResponse], summary="list users with filters and pagination")
+
+@router.get("/", response_model=PaginatedResponse[AdminUserResponse], summary="list users with filters and pagination")
 async def list_users(
     user_service: UserServiceDep,
     query: QueryParamsDep,

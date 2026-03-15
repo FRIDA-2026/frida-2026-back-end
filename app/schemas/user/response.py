@@ -9,9 +9,19 @@ class UserProfileResponse(BaseModel):
 
     id: int
     email: EmailStr
-    first_name: str = Field(..., min_length=1, max_length=50)
-    middle_name: Optional[str] = Field(None, min_length=1, max_length=50)
-    last_name: str = Field(..., min_length=1, max_length=50)
+    first_name: str
+    middle_name: Optional[str] = None
+    last_name: str
+    role: UserRole
+
+class AdminUserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: EmailStr
+    first_name: str
+    middle_name: Optional[str] = None
+    last_name: str
     role: UserRole
     status: UserStatus
     deleted_at: Optional[datetime] = None
