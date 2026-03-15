@@ -66,7 +66,7 @@ class BaseRepository(Generic[T]):
             
             if isinstance(column_type, SQLAlchemyEnum):
                 try:
-                    return column_type.enum_class(value)
+                    return column_type.enum_class(value.upper())
                 except (ValueError, KeyError):
                     raise QueryValidationException("Invalid filter value")
 
