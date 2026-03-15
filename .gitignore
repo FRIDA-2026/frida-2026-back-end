@@ -40,3 +40,6 @@ htmlcov/
 .idea/
 *.tmp
 *.swp
+
+# Static files
+static/
