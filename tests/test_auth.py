@@ -132,3 +132,27 @@ async def test_deleted_user_cannot_resend_activation(client: AsyncClient):
     assert response.status_code == 200
     assert "activation email" in response.json()["message"]
 
+@pytest.mark.asyncio
+async def test_login_nonexistent_email(client: AsyncClient):
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "ghost@example.com", "password": "password123"}
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Invalid email or password"
+
+@pytest.mark.asyncio
+async def test_refresh_token_inactive_user(client: AsyncClient, test_user):
+    from app.core.security import create_refresh_token
+
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.status = UserStatus.DISABLED
+        await session.commit()
+
+    token = create_refresh_token(str(test_user.id))
+    response = await client.post(
+        "/api/v1/auth/refresh-token",
+        json={"refresh_token": token}
+    )
+    assert response.status_code == 401

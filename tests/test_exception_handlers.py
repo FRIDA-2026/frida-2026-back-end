@@ -1,7 +1,6 @@
 import pytest
 from httpx import AsyncClient
 from app.core.exceptions import EntityNotFoundException
-from app.core.exception_handlers import build_error_response
 from app.main import app
 from unittest.mock import MagicMock
 import json

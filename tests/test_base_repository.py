@@ -6,8 +6,10 @@ from app.core.security import get_password_hash
 from app.core.exceptions import QueryValidationException
 from .conftest import async_session_test
 
-# UserRepository is used as a concrete implementation of BaseRepository
-# to test all generic methods without creating a separate test model.
+# Unit tests for BaseRepository using UserRepository as a concrete implementation.
+# These tests target validation and parsing logic (cast_value, apply_filters, apply_sorting)
+# that sits below the HTTP layer and cannot be reliably exercised through route tests alone,
+# since invalid inputs are typically rejected before reaching the repository.
 
 def make_repo(session):
     return UserRepository(session)
