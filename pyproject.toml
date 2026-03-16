@@ -27,3 +27,8 @@ dev = [
 pythonpath = ["."]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+python_files = "test_*.py"
+
+[tool.coverage.run]
+concurrency = ["greenlet", "thread"]
+source = ["app"]
