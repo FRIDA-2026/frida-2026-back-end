@@ -107,7 +107,7 @@ class UserService:
     
     async def create_admin(self, user_in: AdminUserCreate, background_tasks: BackgroundTasks):
         """
-        Create an admin account and send email verification. (Admin only)
+        Create an admin or client account and send email verification. (Admin only)
         """
         user_data = self._build_user_data(user_in, role=user_in.role)
 

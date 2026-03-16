@@ -23,6 +23,9 @@ async def get_auth_headers(client: AsyncClient, email: str = "test@example.com",
         "/api/v1/auth/login",
         json={"email": email, "password": password}
     )
+    assert login_res.status_code == 200, (
+         f"Login failed with status {login_res.status_code}: {login_res.text}"
+     )
     token = login_res.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
 

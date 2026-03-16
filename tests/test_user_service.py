@@ -7,7 +7,7 @@ from app.core.exceptions import (PermissionDeniedException, ConflictException)
 from app.models.user import User, UserRole, UserStatus
 from app.repositories.user import UserRepository
 from app.services.user import UserService
-from app.services.debug import UserCreate
+from app.schemas.user.request import UserCreate
 
 from unittest.mock import patch, MagicMock
 from sqlalchemy.exc import IntegrityError
