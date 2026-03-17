@@ -5,11 +5,17 @@ import uuid
 from app.repositories.dataset import DatasetRepository
 from app.models.dataset import Dataset, Owner
 from app.models.user import User, UserRole
-from app.core.exceptions import DatasetValidationException
+from app.core.exceptions import (
+    DatasetValidationException,
+    EntityNotFoundException
+)
 from app.core.config import settings
 from app.schemas.pagination import QueryOptions
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.dataset.response import DatasetGetResponse
+from app.schemas.common import GenericMessage
+from app.core.security import verify_password
+from app.core.orcid import validate_orcid_exists
 
 
 logger = logging.getLogger(__name__)
@@ -23,13 +29,21 @@ class DatasetService:
         if not dataset_in.owners:
             raise DatasetValidationException("At least one owner is required.")
         
+        for owner_data in dataset_in.owners:
+            if owner_data.orcid_id:
+                is_valid = await validate_orcid_exists(owner_data.orcid_id)
+                if not is_valid:
+                    raise DatasetValidationException(
+                        f"ORCID identifier '{owner_data.orcid_id}' not found or invalid"
+                    )
+        
         upload_path = settings.UPLOAD_DIR
         image_url = None
         file_name = None
         
         if dataset_in.image_content and dataset_in.image_extension:
             if dataset_in.image_extension not in [".jpg", ".jpeg", ".png"]:
-                raise DatasetValidationException("Invalid image format")
+                raise DatasetValidationException("Invalid image format. Use JPG, JPEG or PNG.")
 
             file_name = f"{uuid.uuid4()}{dataset_in.image_extension}"
 
@@ -42,31 +56,47 @@ class DatasetService:
             except Exception as e:
                 logger.error(f"Failed to write file: {e}")
                 raise DatasetValidationException("Could not save image.")
+            
+        dataset_dict = dataset_in.model_dump(exclude={
+            "owners", "image_content", "image_extension", "uploaded_by_user_id"
+        })
 
         db_dataset = Dataset(
-            **dataset_in.model_dump(exclude={"owners", "image_content", "image_extension", "uploaded_by_user_id"}),
+            **dataset_dict,
             image_url=image_url,
             uploaded_by_user_id=user_id,
+            is_deleted=False,
         )
 
         # Add owners to the dataset
-        for owner_data in dataset_in.owners:
-            new_owner = Owner(**owner_data.model_dump())
-            db_dataset.owners.append(new_owner)
+        for owner_schema in dataset_in.owners:
+            owner_obj = None
 
+            # If ORCID ID is provided, try to find existing owner
+            if owner_schema.orcid_id:
+                owner_obj = await self.repository.get_owner_by_orcid(owner_schema.orcid_id)
+
+            if not owner_obj:
+                owner_obj = Owner(**owner_schema.model_dump())
+            else:
+                owner_obj.first_name = owner_schema.first_name
+                owner_obj.last_name = owner_schema.last_name
+            
+            db_dataset.owners.append(owner_obj)
+            
         db_dataset.owners_number = len(db_dataset.owners)
 
         try:
             await self.repository.save(db_dataset)
             await self.repository.db.commit()
-            # await self.repository.db.refresh(db_dataset)
-            return db_dataset
+            return await self.repository.get_by_id(db_dataset.id)
         except Exception as e:
             await self.repository.db.rollback()
             if file_name:
                 file_path = upload_path / file_name
                 if file_path.exists():
                     os.remove(file_path)
+                    
             logger.error(f"Database error: {e}")
             raise DatasetValidationException("Could not create dataset.")
         
