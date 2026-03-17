@@ -1,8 +1,8 @@
 """create datasets table
 
-Revision ID: 76e585df2d7a
+Revision ID: 8ea8f380f43c
 Revises: b190f3c32da9
-Create Date: 2026-03-17 09:54:45.131895
+Create Date: 2026-03-17 16:22:11.935769
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '76e585df2d7a'
+revision: str = '8ea8f380f43c'
 down_revision: Union[str, Sequence[str], None] = 'b190f3c32da9'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -31,6 +31,7 @@ def upgrade() -> None:
     sa.Column('owners_number', sa.Integer(), nullable=False),
     sa.Column('image_url', sa.String(length=512), nullable=True),
     sa.Column('uploaded_by_user_id', sa.Integer(), nullable=False),
+    sa.Column('is_deleted', sa.Boolean(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.CheckConstraint('keywords_number >= 3', name='check_keywords_number'),
