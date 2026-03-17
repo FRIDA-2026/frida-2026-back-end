@@ -1,13 +1,14 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from .base_repository import BaseRepository
 from app.models.dataset import Dataset
+from app.schemas.pagination import QueryOptions
 
 class DatasetRepository(BaseRepository[Dataset]):
 
-    filterable_fields = ["title", "keywords_number", "owners_number"]
+    filterable_fields = ["title", "keywords_number", "owners_number", "uploaded_by_user_id"]
     sortable_fields = ["title", "created_at"]
 
     def __init__(self, db: AsyncSession):
@@ -32,3 +33,20 @@ class DatasetRepository(BaseRepository[Dataset]):
         )
         result = await self.db.execute(query)
         return result.scalars().first()
+    
+    async def list(self, options: QueryOptions):
+        """
+        List datasets with pagination, filtering and sorting.
+        """
+        query = select(self.model).options(joinedload(Dataset.owners))
+        query = self.apply_filters(query, options.filters)
+        query = self.apply_sorting(query, options.sort_by, options.order)
+
+        count_query = select(func.count()).select_from(query.order_by(None).subquery())
+        total_result = await self.db.execute(count_query)
+        total = total_result.scalar_one()
+
+        data_result = await self.db.execute(query.limit(options.limit).offset(options.offset))
+        items = data_result.scalars().unique().all()
+        
+        return total, items
