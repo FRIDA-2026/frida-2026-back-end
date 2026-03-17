@@ -5,7 +5,7 @@ from typing import List, Optional
 class OwnerCreate(BaseModel):
     first_name: str = Field(..., min_length=1, max_length=50)
     last_name: str = Field(..., min_length=1, max_length=50)
-    orcid_id: Optional[str] = Field(None, min_length=20, max_length=20)
+    orcid_id: Optional[str] = Field(None, min_length=19, max_length=19)
 
 
 class DatasetCreate(BaseModel):
@@ -16,6 +16,7 @@ class DatasetCreate(BaseModel):
     image_content: Optional[bytes] = None
     image_extension: Optional[str] = None
     owners: List[OwnerCreate] = []
+    uploaded_by_user_id: int
 
     @field_validator("keywords")
     @classmethod

@@ -22,3 +22,4 @@ class DatasetGetResponse(BaseModel):
     owners: List[OwnerResponse]
     owners_number: int
     image_url: Optional[str] = None
+    uploaded_by_user_id: int
