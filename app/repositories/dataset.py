@@ -1,9 +1,10 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 from sqlalchemy import select, func
+from typing import Optional, Tuple, List
 
 from .base_repository import BaseRepository
-from app.models.dataset import Dataset
+from app.models.dataset import Dataset, Owner
 from app.schemas.pagination import QueryOptions
 
 class DatasetRepository(BaseRepository[Dataset]):
@@ -22,7 +23,7 @@ class DatasetRepository(BaseRepository[Dataset]):
         await self.db.flush()
         return db_obj
     
-    async def get_by_id(self, id):
+    async def get_by_id(self, id) -> Optional[Dataset]:
         """
         Override the base get_by_id to include Eager loading of related owners.
         """
@@ -34,7 +35,7 @@ class DatasetRepository(BaseRepository[Dataset]):
         result = await self.db.execute(query)
         return result.scalars().first()
     
-    async def list(self, options: QueryOptions):
+    async def list(self, options: QueryOptions) -> Tuple[int, List[Dataset]]:
         """
         List datasets with pagination, filtering and sorting.
         """
@@ -50,3 +51,8 @@ class DatasetRepository(BaseRepository[Dataset]):
         items = data_result.scalars().unique().all()
         
         return total, items
+
+    async def get_owner_by_orcid(self, orcid_id: str) -> Optional[Owner]:
+        query = select(Owner).where(Owner.orcid_id == orcid_id)
+        result = await self.db.execute(query)
+        return result.scalars().first()
