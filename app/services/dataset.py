@@ -4,8 +4,12 @@ import uuid
 
 from app.repositories.dataset import DatasetRepository
 from app.models.dataset import Dataset, Owner
+from app.models.user import User, UserRole
 from app.core.exceptions import DatasetValidationException
 from app.core.config import settings
+from app.schemas.pagination import QueryOptions
+from app.schemas.pagination import PaginatedResponse
+from app.schemas.dataset.response import DatasetGetResponse
 
 
 logger = logging.getLogger(__name__)
@@ -15,7 +19,7 @@ class DatasetService:
     def __init__(self, repository: DatasetRepository):
         self.repository = repository
 
-    async def create_dataset(self, dataset_in) -> Dataset:
+    async def create_dataset(self, user_id: int, dataset_in) -> Dataset:
         if not dataset_in.owners:
             raise DatasetValidationException("At least one owner is required.")
         
@@ -40,8 +44,9 @@ class DatasetService:
                 raise DatasetValidationException("Could not save image.")
 
         db_dataset = Dataset(
-            **dataset_in.model_dump(exclude={"owners", "image_content", "image_extension"}),
-            image_url=image_url
+            **dataset_in.model_dump(exclude={"owners", "image_content", "image_extension", "uploaded_by_user_id"}),
+            image_url=image_url,
+            uploaded_by_user_id=user_id,
         )
 
         # Add owners to the dataset
@@ -71,3 +76,17 @@ class DatasetService:
             raise DatasetValidationException("Dataset not found.")
         
         return dataset
+    
+    async def list_datasets(self, options: QueryOptions, current_user: User) -> PaginatedResponse[DatasetGetResponse]:
+        # Visibility restriction: Non-admin users can only see their own datasets
+        if current_user.role != UserRole.ADMIN:
+            options.filters["uploaded_by_user_id"] = str(current_user.id)
+
+        total, items = await self.repository.list(options)
+
+        return PaginatedResponse(
+            total=total,
+            limit=options.limit,
+            offset=options.offset,
+            items=items
+        )
