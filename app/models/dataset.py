@@ -12,12 +12,15 @@ from sqlalchemy.orm import (
     validates,
     relationship
 )
-from typing import Optional, List
+from typing import Optional, List, TYPE_CHECKING
 import sqlalchemy.types as types
 
 from app.models.base import BaseModel
 from app.core.database import Base
 from app.core.exceptions import DatasetValidationException
+
+if TYPE_CHECKING:
+    from .user import User
 
 
 dataset_owners = Table(
@@ -60,7 +63,8 @@ class Dataset(BaseModel):
     keywords: Mapped[List[str]] = mapped_column(CommaSeparatedList,nullable=False)
     keywords_number: Mapped[int] = mapped_column(nullable=False)
     owners_number: Mapped[int] = mapped_column(nullable=False)
-    image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True) 
+    image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    uploaded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
 
     # Relationships
     owners: Mapped[List["Owner"]] = relationship(
@@ -68,6 +72,8 @@ class Dataset(BaseModel):
         secondary=dataset_owners,
         back_populates="datasets"
     )
+
+    uploader: Mapped["User"] = relationship("User", back_populates="datasets")
 
     @validates("keywords")
     def validate_keywords(self, key, value):

@@ -1,8 +1,8 @@
-"""create dataset and owner tables
+"""create datasets table
 
-Revision ID: 6d8d15c7218a
+Revision ID: 76e585df2d7a
 Revises: b190f3c32da9
-Create Date: 2026-03-13 19:09:46.502133
+Create Date: 2026-03-17 09:54:45.131895
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '6d8d15c7218a'
+revision: str = '76e585df2d7a'
 down_revision: Union[str, Sequence[str], None] = 'b190f3c32da9'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -30,9 +30,11 @@ def upgrade() -> None:
     sa.Column('keywords_number', sa.Integer(), nullable=False),
     sa.Column('owners_number', sa.Integer(), nullable=False),
     sa.Column('image_url', sa.String(length=512), nullable=True),
+    sa.Column('uploaded_by_user_id', sa.Integer(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.CheckConstraint('keywords_number >= 3', name='check_keywords_number'),
+    sa.ForeignKeyConstraint(['uploaded_by_user_id'], ['users.id'], ),
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_datasets_id'), 'datasets', ['id'], unique=False)

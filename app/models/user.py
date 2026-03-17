@@ -1,10 +1,14 @@
 from sqlalchemy import String, Enum as SQLAlchemyEnum, DateTime
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import Optional
 from datetime import datetime
+from typing import List, TYPE_CHECKING
 import enum
 
 from .base import BaseModel
+
+if TYPE_CHECKING:
+    from .dataset import Dataset
 
 class UserRole(str, enum.Enum):
     ADMIN = "ADMIN"
@@ -41,3 +45,6 @@ class User(BaseModel):
     deleted_at: Mapped[Optional[datetime]] = mapped_column(
     DateTime(timezone=True), nullable=True, default=None
     )
+
+    # relationships
+    datasets: Mapped[List["Dataset"]] = relationship("Dataset", back_populates="uploader")
