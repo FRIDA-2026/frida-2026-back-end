@@ -39,7 +39,7 @@ class DatasetRepository(BaseRepository[Dataset]):
         """
         List datasets with pagination, filtering and sorting.
         """
-        query = select(self.model).options(joinedload(Dataset.owners))
+        query = select(self.model).where(not self.model.is_deleted).options(joinedload(Dataset.owners))
         query = self.apply_filters(query, options.filters)
         query = self.apply_sorting(query, options.sort_by, options.order)
 
