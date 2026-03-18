@@ -52,3 +52,7 @@ class EntityNotFoundException(NotFoundException):
 
 class DatasetValidationException(ValidationException):
     default_code = "dataset_validation_error"
+
+class InternalServerException(AppException):
+    status_code = 500
+    default_code = "internal_server_error"
