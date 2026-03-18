@@ -8,6 +8,8 @@ from app.schemas.dataset.response import (
     DatasetGetResponse
 )
 from app.schemas.pagination import PaginatedResponse
+from app.schemas.common import GenericMessage
+from app.schemas.dataset.request import DatasetDeleteRequest
 
 router = APIRouter()
 
@@ -37,3 +39,18 @@ async def create_dataset(
     Creates a new dataset with optional image and at least one owner.
     """
     return await dataset_service.create_dataset(current_user.id, dataset_in)
+
+
+@router.post("/{dataset_id}/delete", response_model=GenericMessage, summary="Delete a dataset")
+async def delete_dataset(
+    current_user: CurrentUser,
+    dataset_id: int,
+    confirmation: DatasetDeleteRequest,
+    dataset_service: DatasetServiceDep
+):
+    return await dataset_service.delete_dataset(
+        user_id=current_user.id,
+        dataset_id=dataset_id,
+        password=confirmation.password,
+        current_user_hashed_password=current_user.hashed_password
+    )
