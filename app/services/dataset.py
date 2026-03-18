@@ -7,7 +7,9 @@ from app.models.dataset import Dataset, Owner
 from app.models.user import User, UserRole
 from app.core.exceptions import (
     DatasetValidationException,
-    EntityNotFoundException
+    EntityNotFoundException,
+    InternalServerException,
+    AuthenticationException
 )
 from app.core.config import settings
 from app.schemas.pagination import QueryOptions
@@ -97,8 +99,8 @@ class DatasetService:
                 if file_path.exists():
                     os.remove(file_path)
                     
-            logger.error(f"Database error: {e}")
-            raise DatasetValidationException("Could not create dataset.")
+            logger.error(f"Critical Database Error during creation: {e}")
+            raise InternalServerException("Could not create dataset. Please try again later.")
         
     async def get_dataset(self, dataset_id: int) -> Dataset:
         dataset = await self.repository.get_by_id(dataset_id)
@@ -120,3 +122,48 @@ class DatasetService:
             offset=options.offset,
             items=items
         )
+    
+    async def delete_dataset(
+        self,
+        user_id: int,
+        dataset_id: int,
+        password: str,
+        current_user_hashed_password: str
+    ) -> GenericMessage:
+        
+        dataset = await self.repository.get_by_id(dataset_id)
+        if not dataset or dataset.is_deleted:
+            raise EntityNotFoundException("Dataset")
+        
+        if dataset.uploaded_by_user_id != user_id:
+            raise DatasetValidationException("Could not delete dataset.")
+        
+        if not verify_password(password, current_user_hashed_password):
+            raise AuthenticationException("Incorrect password. Deletion aborted.")
+        
+        image_to_delete = None
+        if dataset.image_url:
+            image_to_delete = settings.UPLOAD_DIR / dataset.image_url.split("/")[-1]
+        
+        # Soft delete
+        try:
+            dataset.is_deleted = True
+            dataset.image_url = None # Remove image reference from thedatabase
+            
+            await self.repository.save(dataset)
+            await self.repository.db.commit()
+
+            # Only delete the file after the database transaction is successful to maintain consistency.
+            # If the database operation fails, the exception block will be executed and the file will remain intact.
+            if image_to_delete and image_to_delete.exists():
+                try:
+                    os.remove(image_to_delete)
+                except Exception as e:
+                    logger.warning(f"Database updated but failed to remove file {image_to_delete}: {e}")
+
+            return GenericMessage(message="Dataset has been disabled successfully.")
+
+        except Exception as e:
+            await self.repository.db.rollback()
+            logger.error(f"Failed to delete dataset {dataset_id}: {str(e)}")
+            raise InternalServerException("An internal error occurred while deleting the dataset.")
