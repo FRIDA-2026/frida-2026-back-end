@@ -23,3 +23,4 @@ class DatasetGetResponse(BaseModel):
     owners_number: int
     image_url: Optional[str] = None
     uploaded_by_user_id: int
+    is_deleted: bool
