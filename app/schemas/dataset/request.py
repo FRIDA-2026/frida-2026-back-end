@@ -24,3 +24,7 @@ class DatasetCreate(BaseModel):
         if not v or len(v) < 3:
             raise ValueError("At least 3 keywords are required.")
         return v
+    
+
+class DatasetDeleteRequest(BaseModel):
+    password: str = Field(..., min_length=8, max_length=128)
