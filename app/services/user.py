@@ -8,7 +8,7 @@ from app.core.exceptions import (
     InvalidActivationToken,
     ConflictException
 )
-from app.schemas.user.request import UserUpdate, UserCreate, AdminUserCreate
+from app.schemas.user.request import UserUpdate, UserCreate
 from app.models.user import User, UserRole, UserStatus
 from fastapi import BackgroundTasks
 from sqlalchemy.exc import IntegrityError

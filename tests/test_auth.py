@@ -241,3 +241,21 @@ async def test_refresh_token_deleted_user(client: AsyncClient, test_user):
     )
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "unauthorized"
+
+@pytest.mark.asyncio
+async def test_login_pending_user_returns_descriptive_message(client: AsyncClient):
+    """Covers: PENDING user receives descriptive message to check email"""
+    async with async_session_test() as session:
+        user = User(
+            email="pending_msg@test.com",first_name="Pending",last_name="User",hashed_password=get_password_hash("password123"),
+            security_question="Question",hashed_security_answer=get_password_hash("answer"),status=UserStatus.PENDING,role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "pending_msg@test.com", "password": "password123"}
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["message"] == "Account not activated. Please check your email."

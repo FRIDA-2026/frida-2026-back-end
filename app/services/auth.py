@@ -20,6 +20,9 @@ class AuthService:
         if not user or not verify_password(password, user.hashed_password):
             raise AuthenticationException("Invalid email or password")
         
+        if user.status == UserStatus.PENDING:
+            raise AuthenticationException("Account not activated. Please check your email.")
+        
         if user.status != UserStatus.ACTIVE:
             raise AuthenticationException("Invalid email or password") # don't reveal that the user exists but is inactive
         

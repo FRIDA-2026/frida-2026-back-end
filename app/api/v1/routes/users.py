@@ -1,7 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks
 
 from app.schemas.user.response import UserProfileResponse, AdminUserResponse
-from app.schemas.user.request import UserCreate, UserUpdate, AdminUserCreate
+from app.schemas.user.request import UserCreate, UserUpdate
 from app.schemas.pagination import PaginatedResponse
 from app.api.v1.dependencies.services import UserServiceDep
 from app.api.v1.dependencies.auth import CurrentUser
@@ -104,7 +104,7 @@ async def deactivate_user(
 
 @router.post("/admin/register", response_model=GenericMessage, summary="User Admin Registration (Admin Only)")
 async def register_user_admin(
-    user_in: AdminUserCreate,
+    user_in: UserCreate,
     background_tasks: BackgroundTasks,
     user_service: UserServiceDep,
     admin_user: AdminRequired
