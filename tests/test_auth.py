@@ -3,6 +3,8 @@ from httpx import AsyncClient
 from .conftest import async_session_test
 from app.core.security import get_password_hash, create_verification_token
 from app.models.user import UserRole, User, UserStatus
+from datetime import datetime, timezone
+from app.core.security import create_refresh_token
 
 @pytest.mark.asyncio
 async def test_login_success(client: AsyncClient, test_user):
@@ -156,3 +158,86 @@ async def test_refresh_token_inactive_user(client: AsyncClient, test_user):
         json={"refresh_token": token}
     )
     assert response.status_code == 401
+
+@pytest.mark.asyncio
+async def test_login_pending_user(client: AsyncClient):
+    """Covers: PENDING user cannot login → 401"""
+    async with async_session_test() as session:
+        user = User(
+            email="pending_login@test.com",first_name="Pending",last_name="User",hashed_password=get_password_hash("password123"),
+            security_question="Question",hashed_security_answer=get_password_hash("answer"),status=UserStatus.PENDING,role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+ 
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "pending_login@test.com", "password": "password123"}
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+ 
+ 
+@pytest.mark.asyncio
+async def test_login_disabled_user(client: AsyncClient):
+    """Covers: DISABLED user cannot login, 401"""
+    async with async_session_test() as session:
+        user = User(
+            email="disabled_login@test.com", first_name="Disabled", last_name="User", hashed_password=get_password_hash("password123"),
+            security_question="Question", hashed_security_answer=get_password_hash("answer"), status=UserStatus.DISABLED, role=UserRole.CLIENT,
+        )
+        session.add(user)
+        await session.commit()
+ 
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "disabled_login@test.com", "password": "password123"}
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+ 
+@pytest.mark.asyncio
+async def test_refresh_token_with_access_token(client: AsyncClient, test_user):
+    """Covers: using access token instead of refresh token, 401"""
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "test@example.com", "password": "password123"}
+    )
+    access_token = login_res.json()["access_token"]
+ 
+    response = await client.post(
+        "/api/v1/auth/refresh-token",
+        json={"refresh_token": access_token}
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+ 
+ 
+@pytest.mark.asyncio
+async def test_refresh_token_invalid_token(client: AsyncClient):
+    """Covers: completely invalid refresh token string , 401"""
+    response = await client.post(
+        "/api/v1/auth/refresh-token",
+        json={"refresh_token": "this.is.invalid"}
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+ 
+ 
+@pytest.mark.asyncio
+async def test_refresh_token_deleted_user(client: AsyncClient, test_user):
+    """Covers: deleted user attempts to use refresh token , 401"""
+ 
+    async with async_session_test() as session:
+        user = await session.get(User, test_user.id)
+        user.deleted_at = datetime.now(timezone.utc)
+        user.status = UserStatus.DELETED
+        await session.commit()
+ 
+    token = create_refresh_token(str(test_user.id))
+    response = await client.post(
+        "/api/v1/auth/refresh-token",
+        json={"refresh_token": token}
+    )
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"

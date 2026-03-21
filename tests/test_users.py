@@ -483,3 +483,64 @@ async def test_resend_activation_pending_user(client: AsyncClient):
     )
     assert response.status_code == 200
     assert response.json()["message"] == "If the account exists and is not active, a new activation email has been sent."
+
+@pytest.mark.asyncio
+async def test_user_cannot_update_role_or_status(client: AsyncClient, test_user):
+    """Covers: extra='forbid' in UserUpdate rejects role/status fields with 422"""
+    headers = await get_auth_headers(client)
+    response = await client.put(
+        f"/api/v1/users/{test_user.id}",
+        json={"first_name": "Hacker", "role": "ADMIN", "status": "ACTIVE"},
+        headers=headers,
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "request_validation_error"
+
+@pytest.mark.asyncio
+async def test_client_cannot_register_admin(client: AsyncClient, test_user):
+    """Covers: /admin/register is admin-only, client receives 401"""
+    headers = await get_auth_headers(client)
+    response = await client.post(
+        "/api/v1/users/admin/register",
+        json={ "email": "sneakyadmin@test.com", "first_name": "Sneaky", "last_name": "User", "password": "Password@123",
+            "password_confirmation": "Password@123","security_question": "Q","security_answer": "A",},
+        headers=headers,
+    )
+    assert response.status_code == 401
+
+@pytest.mark.asyncio
+async def test_unauthenticated_cannot_register_admin(client: AsyncClient):
+    """Covers: /admin/register without token returns 401"""
+    response = await client.post(
+        "/api/v1/users/admin/register",
+        json={ 
+            "email": "notoken@test.com","first_name": "No","last_name": "Token", "password": "Password@123",
+            "password_confirmation": "Password@123","security_question": "Q","security_answer": "A",
+        },
+    )
+    assert response.status_code == 401
+
+@pytest.mark.asyncio
+async def test_register_with_sql_injection_in_name(client: AsyncClient):
+    """Covers: SQL injection attempt in first_name is rejected with 422 (min_length fails)"""
+    response = await client.post(
+        "/api/v1/users/register",
+        json={
+            "email": "injection@test.com", "first_name": "a", "last_name": "'; DROP TABLE users; --", "password": "Password@123",
+            "password_confirmation": "Password@123", "security_question": "Q", "security_answer": "A",
+        },
+    )
+    assert response.status_code == 422
+
+@pytest.mark.asyncio
+async def test_register_with_extremely_long_fields(client: AsyncClient):
+    """Covers: first_name exceeding max_length=50 is rejected with 422"""
+    response = await client.post(
+        "/api/v1/users/register",
+        json={
+            "email": "longfield@test.com","first_name": "A" * 51,"last_name": "User","password": "Password@123",
+            "password_confirmation": "Password@123","security_question": "Q","security_answer": "A",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "request_validation_error"
