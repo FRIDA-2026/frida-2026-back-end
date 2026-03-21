@@ -105,11 +105,11 @@ class UserService:
         await self._send_activation_email(new_user, background_tasks)
         return GenericMessage(message="If the email is valid, instructions were sent.")
     
-    async def create_admin(self, user_in: AdminUserCreate, background_tasks: BackgroundTasks):
+    async def create_admin(self, user_in: UserCreate, background_tasks: BackgroundTasks):
         """
         Create an admin or client account and send email verification. (Admin only)
         """
-        user_data = self._build_user_data(user_in, role=user_in.role)
+        user_data = self._build_user_data(user_in, role=UserRole.ADMIN)
 
         try:
             new_user = await self.repository.create(user_data)
