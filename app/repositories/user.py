@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 class UserRepository(BaseRepository[User]):
 
     filterable_fields = ["email", "first_name", "last_name", "status", "role"]
-    sortable_fields = ["id", "email", "first_name", "last_name", "role"]
+    sortable_fields = ["id", "email", "first_name", "last_name", "role", "status"]
 
     def __init__(self, db: AsyncSession):
         super().__init__(db, User)

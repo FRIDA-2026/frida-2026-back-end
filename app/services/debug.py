@@ -27,8 +27,10 @@ async def create_user_debug(user_in: UserCreate, repository: UserRepository):
         new_user = await repository.create(user_data)
         await repository.db.commit()
         await repository.db.refresh(new_user)
-    except IntegrityError:
+    except IntegrityError as exc:
         await repository.db.rollback()
-        raise ConflictException("Email already registered")
+        if "email" in str(exc.orig).lower():
+            raise ConflictException("Email already registered") from exc
+        raise
 
     return new_user

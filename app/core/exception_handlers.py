@@ -8,19 +8,23 @@ from app.core.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 
+def build_error_response(
+    status_code: int,
+    message: str,
+    code: str,
+    details: list | None = None
+):
+    content = {
+        "error": {
+            "status": status_code,
+            "code": code,
+            "message": message,
+        }
+    }
+    if details:
+        content["error"]["details"] = details
 
-def build_error_response(status_code: int, message: str, code: str):
-    return JSONResponse(
-        status_code=status_code,
-        content={
-            "error": {
-                "status": status_code,
-                "code": code,
-                "message": message,
-            }
-        },
-    )
-
+    return JSONResponse(status_code=status_code, content=content)
 
 def register_exception_handlers(app):
 
@@ -31,6 +35,7 @@ def register_exception_handlers(app):
             message=exc.message,
             code=exc.code,
         )
+    
     @app.exception_handler(RequestValidationError)
     async def request_validation_handler(request: Request, exc: RequestValidationError):
         details = [
@@ -45,24 +50,14 @@ def register_exception_handlers(app):
             code="request_validation_error",
             details=details
         )
-
-    def build_error_response(
-        status_code: int,
-        message: str,
-        code: str,
-        details: list | None = None
-    ):
-        content = {
-            "error": {
-                "status": status_code,
-                "code": code,
-                "message": message,
-            }
-        }
-        if details:
-            content["error"]["details"] = details
-
-        return JSONResponse(status_code=status_code, content=content)
+    
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        return build_error_response(
+            status_code=exc.status_code,
+            message=str(exc.detail),
+            code="http_error",
+        )
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
