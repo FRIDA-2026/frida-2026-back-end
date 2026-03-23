@@ -1,6 +1,7 @@
 import logging
 import os
 import uuid
+import asyncio
 
 from app.repositories.dataset import DatasetRepository
 from app.models.dataset import Dataset, Owner
@@ -15,6 +16,7 @@ from app.core.config import settings
 from app.schemas.pagination import QueryOptions
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.dataset.response import DatasetGetResponse
+from app.schemas.dataset.request import DatasetUpdate
 from app.schemas.common import GenericMessage
 from app.core.security import verify_password
 from app.core.orcid import validate_orcid_exists
@@ -26,6 +28,7 @@ logger = logging.getLogger(__name__)
 class DatasetService:
     def __init__(self, repository: DatasetRepository):
         self.repository = repository
+
 
     async def create_dataset(self, user_id: int, dataset_in) -> Dataset:
         if not dataset_in.owners:
@@ -101,14 +104,16 @@ class DatasetService:
                     
             logger.error(f"Critical Database Error during creation: {e}")
             raise InternalServerException("Could not create dataset. Please try again later.")
-        
+
+
     async def get_dataset(self, dataset_id: int) -> Dataset:
         dataset = await self.repository.get_by_id(dataset_id)
         if not dataset:
             raise DatasetValidationException("Dataset not found.")
         
         return dataset
-    
+
+
     async def list_datasets(self, options: QueryOptions, current_user: User) -> PaginatedResponse[DatasetGetResponse]:
         # Visibility restriction: Non-admin users can only see their own datasets
         if current_user.role != UserRole.ADMIN:
@@ -122,7 +127,88 @@ class DatasetService:
             offset=options.offset,
             items=items
         )
-    
+
+
+    async def update_dataset(self, user_id: int, dataset_id: int, dataset_in: DatasetUpdate) -> Dataset:
+        db_dataset = await self.repository.get_by_id(dataset_id)
+        if not db_dataset or db_dataset.is_deleted:
+            raise EntityNotFoundException("Dataset")
+        
+        if db_dataset.uploaded_by_user_id != user_id:
+            raise DatasetValidationException("Could not update dataset.")
+        
+        # ORCID validation
+        for owner_data in dataset_in.owners:
+            if owner_data.orcid_id:
+                if not await validate_orcid_exists(owner_data.orcid_id):
+                    raise DatasetValidationException(
+                        f"ORCID {owner_data.orcid_id} is invalid."
+                    )
+
+        # Image treatment
+        old_image_path = None
+        new_file_name = None
+        image_url = db_dataset.image_url
+
+        if dataset_in.image_content and dataset_in.image_extension:
+            new_file_name = f"{uuid.uuid4()}{dataset_in.image_extension}"
+            upload_path = settings.UPLOAD_DIR
+
+            if db_dataset.image_url:
+                old_image_path = settings.UPLOAD_DIR / db_dataset.image_url.split("/")[-1]
+
+            try:
+                with open(upload_path / new_file_name, "wb") as f:
+                    f.write(dataset_in.image_content)
+                image_url = f"/static/uploads/datasets/{new_file_name}"
+            except Exception as e:
+                logger.error(f"Failed to save new image: {e}")
+                raise InternalServerException("Could not save the new image.")
+        
+        try:
+            db_dataset.title = dataset_in.title
+            db_dataset.abstract = dataset_in.abstract
+            db_dataset.description = dataset_in.description
+            db_dataset.keywords = dataset_in.keywords
+            db_dataset.image_url = image_url
+
+            # Update owners
+            db_dataset.owners.clear()
+            for owner_schema in dataset_in.owners:
+                owner_obj = None
+                if owner_schema.orcid_id:
+                    owner_obj = await self.repository.get_owner_by_orcid(owner_schema.orcid_id)
+                
+                if not owner_obj:
+                    owner_obj = Owner(**owner_schema.model_dump())
+                
+                db_dataset.owners.append(owner_obj)
+            
+            db_dataset.owners_number = len(db_dataset.owners)
+
+            await self.repository.save(db_dataset)
+            await self.repository.db.commit()
+
+            # if the database update is successful, we can safely remove the old image file if it exists
+            if old_image_path and old_image_path.exists():
+                try:
+                    os.remove(old_image_path)
+                except Exception as e:
+                    logger.warning(f"Old image {old_image_path} could not be removed after update: {e}")
+            
+            return await self.repository.get_by_id(db_dataset.id)
+        
+        except Exception as e:
+            await self.repository.db.rollback()
+            if new_file_name:
+                new_file_path = settings.UPLOAD_DIR / new_file_name
+                if new_file_path.exists():
+                    os.remove(new_file_path)
+            
+            logger.error(f"Update failed: {e}")
+            raise InternalServerException("Database error during dataset update.")
+
+
     async def delete_dataset(
         self,
         user_id: int,
@@ -167,3 +253,31 @@ class DatasetService:
             await self.repository.db.rollback()
             logger.error(f"Failed to delete dataset {dataset_id}: {str(e)}")
             raise InternalServerException("An internal error occurred while deleting the dataset.")
+        
+    async def _validate_all_orcids(self, owners):
+        """
+        Auxiliary method to validate ORCID identifiers paralely.
+        """
+        tasks = []
+        orcid_map = {}
+
+        for owner in owners:
+            if owner.orcid_id:
+                tasks.append(validate_orcid_exists(owner.orcid_id))
+                orcid_map[owner.orcid_id] = owner.orcid_id
+        
+        if not tasks:
+            return
+        
+        results = await asyncio.gather(*tasks, return_expcetions=True)
+        for result in results:
+            if isinstance(result, Exception):
+                logger.error(f"Error validating ORCID: {result}")
+                raise DatasetValidationException("Error validating ORCID identifiers.")
+            
+            if not result:
+                invalid_orcids = [orcid for orcid, oid in orcid_map.items() if oid == result]
+                logger.warning(f"Invalid ORCID identifiers: {invalid_orcids}")
+                raise DatasetValidationException(
+                    "One or more ORCID identifiers are invalid."
+                )
