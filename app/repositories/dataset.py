@@ -31,6 +31,7 @@ class DatasetRepository(BaseRepository[Dataset]):
             select(Dataset)
             .options(joinedload(Dataset.owners))
             .where(Dataset.id == id)
+            .where(not Dataset.is_deleted)
         )
         result = await self.db.execute(query)
         return result.scalars().first()
