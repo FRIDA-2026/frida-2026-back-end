@@ -53,6 +53,9 @@ class DatasetRepository(BaseRepository[Dataset]):
         return total, items
 
     async def get_owner_by_orcid(self, orcid_id: str) -> Optional[Owner]:
+        """
+        Fetch an Owner by their ORCID ID, if it exists.
+        """
         query = select(Owner).where(Owner.orcid_id == orcid_id)
         result = await self.db.execute(query)
         return result.scalars().first()

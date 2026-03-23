@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.dependencies.services import DatasetServiceDep
-from app.api.v1.dependencies.form_data import DatasetCreateDep
+from app.api.v1.dependencies.form_data import DatasetCreateDep, DatasetUpdateDep
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.schemas.dataset.response import (
@@ -13,20 +13,26 @@ from app.schemas.dataset.request import DatasetDeleteRequest
 
 router = APIRouter()
 
-@router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="#TODO - Get Dataset")
+@router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="Get dataset by ID")
 async def get_dataset(
     current_user: CurrentUser,
     dataset_id: int, 
     dataset_service: DatasetServiceDep):
+    """
+    Retrieves a specific dataset by its ID.
+    """
     return await dataset_service.get_dataset(dataset_id)
 
 
-@router.get("/", response_model=PaginatedResponse[DatasetGetResponse], summary="List Datasets")
+@router.get("/", response_model=PaginatedResponse[DatasetGetResponse], summary="List datasets with pagination, filtering and sorting")
 async def list_datasets(
     currrent_user: CurrentUser,
     dataset_service: DatasetServiceDep,
     query_options: QueryParamsDep
 ):
+    """
+    Lists datasets with pagination, filtering and sorting. By default, only non-deleted datasets are returned.
+    """
     return await dataset_service.list_datasets(query_options, currrent_user)
 
 
@@ -41,6 +47,19 @@ async def create_dataset(
     return await dataset_service.create_dataset(current_user.id, dataset_in)
 
 
+@router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update a dataset")
+async def update_dataset(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_in: DatasetUpdateDep,
+    dataset_service: DatasetServiceDep
+):
+    """
+    Updates an existing dataset. All fields are required, but image and owners can be left unchanged by omitting them in the request.
+    """
+    return await dataset_service.update_dataset(current_user.id, dataset_id, dataset_in)
+
+
 @router.post("/{dataset_id}/delete", response_model=GenericMessage, summary="Delete a dataset")
 async def delete_dataset(
     current_user: CurrentUser,
@@ -48,6 +67,9 @@ async def delete_dataset(
     confirmation: DatasetDeleteRequest,
     dataset_service: DatasetServiceDep
 ):
+    """
+    Soft-deletes a dataset after verifying the user's password. The dataset is not permanently removed from the database, but marked as deleted.
+    """
     return await dataset_service.delete_dataset(
         user_id=current_user.id,
         dataset_id=dataset_id,
