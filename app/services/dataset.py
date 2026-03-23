@@ -41,9 +41,6 @@ class DatasetService:
         file_name = None
         
         if dataset_in.image_content and dataset_in.image_extension:
-            if dataset_in.image_extension not in [".jpg", ".jpeg", ".png"]:
-                raise DatasetValidationException("Invalid image format. Use JPG, JPEG or PNG.")
-
             file_name = f"{uuid.uuid4()}{dataset_in.image_extension}"
             upload_path.mkdir(parents=True, exist_ok=True)
             
@@ -142,12 +139,8 @@ class DatasetService:
         image_url = db_dataset.image_url
 
         if dataset_in.image_content and dataset_in.image_extension:
-            if dataset_in.image_extension.lower() not in [".jpg", ".jpeg", ".png"]:
-                raise DatasetValidationException("Invalid image format. Use JPG, JPEG or PNG.")
-
             new_file_name = f"{uuid.uuid4()}{dataset_in.image_extension}"
             upload_path = settings.UPLOAD_DIR
-            upload_path.mkdir(parents=True, exist_ok=True)
 
             if db_dataset.image_url:
                 old_image_path = settings.UPLOAD_DIR / db_dataset.image_url.split("/")[-1]
