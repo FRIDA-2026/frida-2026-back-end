@@ -23,6 +23,9 @@ class AuthService:
         if user.status == UserStatus.PENDING:
             raise AuthenticationException("Account not activated. Please check your email.")
         
+        if user.status in (UserStatus.DISABLED, UserStatus.DELETED):
+            raise AuthenticationException("Account is inactive. Please contact support.")
+        
         if user.status != UserStatus.ACTIVE:
             raise AuthenticationException("Invalid email or password") # don't reveal that the user exists but is inactive
         

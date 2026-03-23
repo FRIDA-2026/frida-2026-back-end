@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .base_repository import BaseRepository
 from app.models.user import User, UserStatus
 from datetime import datetime, timezone
+from app.schemas.pagination import QueryOptions
 
 class UserRepository(BaseRepository[User]):
 
@@ -12,6 +13,18 @@ class UserRepository(BaseRepository[User]):
 
     def __init__(self, db: AsyncSession):
         super().__init__(db, User)
+
+    async def list(self, options: QueryOptions):
+        query = select(self.model)
+        
+        status_filtered = any( key.startswith("status__") for key in options.filters )
+        
+        if not status_filtered:
+            query = query.where(self.model.status == UserStatus.ACTIVE)
+        
+        query = self.apply_filters(query, options.filters)
+        query = self.apply_sorting(query, options.sort_by, options.order)
+        return await self.paginate(query, options.limit, options.offset)
 
     async def get_by_email(self, email: str) -> Optional[User]:
         """
