@@ -544,3 +544,49 @@ async def test_register_with_extremely_long_fields(client: AsyncClient):
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "request_validation_error"
+
+@pytest.mark.asyncio
+async def test_admin_list_users_default_returns_only_active(client: AsyncClient, test_user):
+    """Covers: list without status filter returns only ACTIVE users by default"""
+    await promote_to_admin(test_user.id)
+    async with async_session_test() as session:
+        await create_user(session, "pending_default@test.com", UserStatus.PENDING)
+        await create_user(session, "deleted_default@test.com", UserStatus.DELETED)
+        await create_user(session, "disabled_default@test.com", UserStatus.DISABLED)
+
+    headers = await get_auth_headers(client)
+    response = await client.get("/api/v1/users/", headers=headers)
+
+    assert response.status_code == 200
+    statuses = [u["status"] for u in response.json()["items"]]
+    assert all(s == "ACTIVE" for s in statuses)
+
+
+@pytest.mark.asyncio
+async def test_admin_list_users_filter_by_deleted(client: AsyncClient, test_user):
+    """Covers: status__eq=DELETED overrides default ACTIVE filter"""
+    await promote_to_admin(test_user.id)
+    async with async_session_test() as session:
+        await create_user(session, "deleted_filter@test.com", UserStatus.DELETED)
+
+    headers = await get_auth_headers(client)
+    response = await client.get("/api/v1/users/?status__eq=DELETED", headers=headers)
+
+    assert response.status_code == 200
+    statuses = [u["status"] for u in response.json()["items"]]
+    assert all(s == "DELETED" for s in statuses)
+
+
+@pytest.mark.asyncio
+async def test_admin_list_users_filter_by_pending(client: AsyncClient, test_user):
+    """Covers: status__eq=PENDING overrides default ACTIVE filter"""
+    await promote_to_admin(test_user.id)
+    async with async_session_test() as session:
+        await create_user(session, "pending_filter@test.com", UserStatus.PENDING)
+
+    headers = await get_auth_headers(client)
+    response = await client.get("/api/v1/users/?status__eq=PENDING", headers=headers)
+
+    assert response.status_code == 200
+    statuses = [u["status"] for u in response.json()["items"]]
+    assert all(s == "PENDING" for s in statuses)
