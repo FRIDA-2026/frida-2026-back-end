@@ -4,7 +4,7 @@ from pydantic import ValidationError
 import os
 import json
 
-from app.schemas.dataset.request import DatasetCreate
+from app.schemas.dataset.request import DatasetCreate, DatasetUpdate
 from app.api.v1.dependencies.auth import CurrentUser
 from app.schemas.dataset.request import OwnerCreate
 from app.core.exceptions import DatasetValidationException
@@ -45,4 +45,37 @@ async def get_dataset_form_data(
     )
 
 
+async def get_dataset_update_form_data(
+    title: str = Form(...),
+    abstract: str = Form(...),
+    description: str = Form(...),
+    keywords: str = Form(...),
+    owners_json: str = Form(..., alias="owners"),
+    image_file: Optional[UploadFile] = File(None),
+) -> DatasetUpdate:
+    
+    try:
+        owners_list = json.loads(owners_json)
+        owners = [OwnerCreate(**o) for o in owners_list]
+    except (json.JSONDecodeError, ValidationError):
+        raise DatasetValidationException("Invalid owners format. Expected a JSON array of owner objects.")
+    
+    content = None
+    extension = None
+    if image_file and image_file.filename:
+        content = await image_file.read()
+        extension = os.path.splitext(image_file.filename)[1].lower()
+
+    return DatasetUpdate(
+        title=title,
+        abstract=abstract,
+        description=description,
+        keywords=[k.strip() for k in keywords.split(",") if k.strip()],
+        image_content=content,
+        image_extension=extension,
+        owners=owners
+    )
+
+
 DatasetCreateDep = Annotated[DatasetCreate, Depends(get_dataset_form_data)]
+DatasetUpdateDep = Annotated[DatasetUpdate, Depends(get_dataset_update_form_data)]
