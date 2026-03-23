@@ -106,10 +106,14 @@ class DatasetService:
             raise InternalServerException("Could not create dataset. Please try again later.")
 
 
-    async def get_dataset(self, dataset_id: int) -> Dataset:
+    async def get_dataset(self, dataset_id: int, current_user: User) -> Dataset:
         dataset = await self.repository.get_by_id(dataset_id)
-        if not dataset:
-            raise DatasetValidationException("Dataset not found.")
+
+        if not dataset or dataset.is_deleted:
+            raise EntityNotFoundException("Dataset")
+        
+        if current_user.role != UserRole.ADMIN and dataset.uploaded_by_user_id != current_user.id:
+            raise EntityNotFoundException("Dataset")
         
         return dataset
 

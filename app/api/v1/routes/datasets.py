@@ -21,7 +21,7 @@ async def get_dataset(
     """
     Retrieves a specific dataset by its ID.
     """
-    return await dataset_service.get_dataset(dataset_id)
+    return await dataset_service.get_dataset(dataset_id, current_user)
 
 
 @router.get("/", response_model=PaginatedResponse[DatasetGetResponse], summary="List datasets with pagination, filtering and sorting")
