@@ -31,7 +31,7 @@ class DatasetRepository(BaseRepository[Dataset]):
             select(Dataset)
             .options(joinedload(Dataset.owners))
             .where(Dataset.id == id)
-            .where(not Dataset.is_deleted)
+            .where(Dataset.is_deleted == False)
         )
         result = await self.db.execute(query)
         return result.scalars().first()
@@ -40,7 +40,7 @@ class DatasetRepository(BaseRepository[Dataset]):
         """
         List datasets with pagination, filtering and sorting.
         """
-        query = select(self.model).where(not self.model.is_deleted).options(joinedload(Dataset.owners))
+        query = select(self.model).where(self.model.is_deleted == False).options(joinedload(Dataset.owners))
         query = self.apply_filters(query, options.filters)
         query = self.apply_sorting(query, options.sort_by, options.order)
 
