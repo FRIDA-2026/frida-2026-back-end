@@ -29,7 +29,8 @@ async def get_dataset_form_data(
     
     content = None
     extension = None
-    if image_file:
+    if image_file and image_file.filename:
+        validate_image_file(image_file)
         content = await image_file.read()
         extension = os.path.splitext(image_file.filename)[1].lower()
 
@@ -63,6 +64,7 @@ async def get_dataset_update_form_data(
     content = None
     extension = None
     if image_file and image_file.filename:
+        validate_image_file(image_file)
         content = await image_file.read()
         extension = os.path.splitext(image_file.filename)[1].lower()
 
@@ -75,6 +77,17 @@ async def get_dataset_update_form_data(
         image_extension=extension,
         owners=owners
     )
+
+def validate_image_file(file: UploadFile) -> None:
+    MAX_FILE_SIZE = 5 * 1024 * 1024 # 5 MB
+    ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png"}
+
+    if file.size > MAX_FILE_SIZE:
+        raise DatasetValidationException(f"File too large. Maximum size is {MAX_FILE_SIZE // (1024*1024)}MB.")
+    
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise DatasetValidationException(f"Unsupported file type. Allowed types are: {', '.join(ALLOWED_EXTENSIONS)}.")
 
 
 DatasetCreateDep = Annotated[DatasetCreate, Depends(get_dataset_form_data)]
