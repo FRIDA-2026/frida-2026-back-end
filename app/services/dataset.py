@@ -85,8 +85,7 @@ class DatasetService:
         try:
             await self.repository.save(db_dataset)
             await self.repository.db.commit()
-            await self.repository.db.refresh(db_dataset)
-            return db_dataset
+            return await self.repository.get_by_id(db_dataset.id)
         except Exception as e:
             await self.repository.db.rollback()
             if file_name:
@@ -189,7 +188,7 @@ class DatasetService:
                 except Exception as e:
                     logger.warning(f"Old image {old_image_path} could not be removed after update: {e}")
             
-            return db_dataset
+            return await self.repository.get_by_id(db_dataset.id)
         
         except Exception as e:
             await self.repository.db.rollback()
