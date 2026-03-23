@@ -71,6 +71,7 @@ class DatasetService:
             image_url=image_url,
             uploaded_by_user_id=user_id,
             is_deleted=False,
+            keywords_number=len(dataset_in.keywords),
         )
 
         # Add owners to the dataset
@@ -135,19 +136,11 @@ class DatasetService:
 
     async def update_dataset(self, user_id: int, dataset_id: int, dataset_in: DatasetUpdate) -> Dataset:
         db_dataset = await self.repository.get_by_id(dataset_id)
-        if not db_dataset or db_dataset.is_deleted:
-            raise EntityNotFoundException("Dataset")
-        
-        if db_dataset.uploaded_by_user_id != user_id:
+
+        if not db_dataset or db_dataset.uploaded_by_user_id != user_id:
             raise DatasetValidationException("Could not update dataset.")
         
-        # ORCID validation
-        for owner_data in dataset_in.owners:
-            if owner_data.orcid_id:
-                if not await validate_orcid_exists(owner_data.orcid_id):
-                    raise DatasetValidationException(
-                        f"ORCID {owner_data.orcid_id} is invalid."
-                    )
+        await self._validate_all_orcids(dataset_in.owners)
 
         # Image treatment
         old_image_path = None
@@ -155,8 +148,12 @@ class DatasetService:
         image_url = db_dataset.image_url
 
         if dataset_in.image_content and dataset_in.image_extension:
+            if dataset_in.image_extension.lower() not in [".jpg", ".jpeg", ".png"]:
+                raise DatasetValidationException("Invalid image format. Use JPG, JPEG or PNG.")
+
             new_file_name = f"{uuid.uuid4()}{dataset_in.image_extension}"
             upload_path = settings.UPLOAD_DIR
+            upload_path.mkdir(parents=True, exist_ok=True)
 
             if db_dataset.image_url:
                 old_image_path = settings.UPLOAD_DIR / db_dataset.image_url.split("/")[-1]
@@ -174,21 +171,26 @@ class DatasetService:
             db_dataset.abstract = dataset_in.abstract
             db_dataset.description = dataset_in.description
             db_dataset.keywords = dataset_in.keywords
+            db_dataset.keywords_number = len(dataset_in.keywords)
             db_dataset.image_url = image_url
 
             # Update owners
-            db_dataset.owners.clear()
+            new_owners = []
             for owner_schema in dataset_in.owners:
                 owner_obj = None
                 if owner_schema.orcid_id:
                     owner_obj = await self.repository.get_owner_by_orcid(owner_schema.orcid_id)
-                
+
                 if not owner_obj:
                     owner_obj = Owner(**owner_schema.model_dump())
+                else:
+                    owner_obj.first_name = owner_schema.first_name
+                    owner_obj.last_name = owner_schema.last_name
                 
-                db_dataset.owners.append(owner_obj)
+                new_owners.append(owner_obj)
             
-            db_dataset.owners_number = len(db_dataset.owners)
+            db_dataset.owners = new_owners
+            db_dataset.owners_number = len(new_owners)
 
             await self.repository.save(db_dataset)
             await self.repository.db.commit()
@@ -200,7 +202,7 @@ class DatasetService:
                 except Exception as e:
                     logger.warning(f"Old image {old_image_path} could not be removed after update: {e}")
             
-            return await self.repository.get_by_id(db_dataset.id)
+            return db_dataset
         
         except Exception as e:
             await self.repository.db.rollback()
@@ -209,8 +211,8 @@ class DatasetService:
                 if new_file_path.exists():
                     os.remove(new_file_path)
             
-            logger.error(f"Update failed: {e}")
-            raise InternalServerException("Database error during dataset update.")
+            logger.error(f"Update failed for dataset {dataset_id}: {e}")
+            raise InternalServerException("Internal error during dataset update.")
 
 
     async def delete_dataset(
