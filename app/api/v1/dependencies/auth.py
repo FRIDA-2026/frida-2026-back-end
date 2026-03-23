@@ -1,9 +1,8 @@
 from typing import Annotated
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
-from app.models.user import UserStatus
+from app.models.user import UserStatus, User
 from app.core.config import settings
-from app.models.user import User
 from app.core.security import verify_token
 from app.core.exceptions import AuthenticationException
 from .repositories import UserRepositoryDep

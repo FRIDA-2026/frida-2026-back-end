@@ -54,8 +54,8 @@ class AuthService:
             raise AuthenticationException("Could not validate credentials")
         
         # token rotation
-        new_access_token = create_access_token(subject=user.id, role=user.role)
-        new_refresh_token = create_refresh_token(subject=user.id)
+        new_access_token = create_access_token(subject=str(user.id), role=user.role)
+        new_refresh_token = create_refresh_token(subject=str(user.id))
 
         return TokenResponse(
             access_token=new_access_token,

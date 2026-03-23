@@ -74,7 +74,6 @@ class UserService:
         Normalize and hash user input, returning a dict ready for persistence.
         """
         return {
-            **user_in.model_dump(exclude={"password", "password_confirmation", "security_answer"}),
             "email": user_in.email.strip().lower(),
             "first_name": user_in.first_name.strip(),
             "middle_name": user_in.middle_name.strip() if user_in.middle_name else None,
