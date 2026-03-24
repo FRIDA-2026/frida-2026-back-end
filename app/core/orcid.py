@@ -1,6 +1,8 @@
 import httpx
 import logging
 
+from app.core.exceptions import ExternalServiceException
+
 logger = logging.getLogger(__name__)
 
 async def validate_orcid_exists(orcid_id: str) -> bool:
@@ -18,9 +20,9 @@ async def validate_orcid_exists(orcid_id: str) -> bool:
                 return True
             elif response.status_code == 404:
                 return False
-            else:
-                logger.error(f"ORCID API returned status {response.status_code}")
-                return False
-    except Exception as e:
-        logger.error(f"Failed to connect to ORCID API: {e}")
-        return True
+            
+            logger.error(f"ORCID API returned unexpected status {response.status_code}")
+            raise ExternalServiceException(f"ORCID API returned status {response.status_code}")
+    except (httpx.RequestError, httpx.TimeoutException) as e:
+        logger.error(f"Network error connecting to ORCID API: {e}")
+        raise ExternalServiceException("Could not connect to ORCID validation service")

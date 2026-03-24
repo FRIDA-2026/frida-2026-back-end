@@ -26,14 +26,14 @@ async def get_dataset(
 
 @router.get("/", response_model=PaginatedResponse[DatasetGetResponse], summary="List datasets with pagination, filtering and sorting")
 async def list_datasets(
-    currrent_user: CurrentUser,
+    current_user: CurrentUser,
     dataset_service: DatasetServiceDep,
     query_options: QueryParamsDep
 ):
     """
     Lists datasets with pagination, filtering and sorting. By default, only non-deleted datasets are returned.
     """
-    return await dataset_service.list_datasets(query_options, currrent_user)
+    return await dataset_service.list_datasets(query_options, current_user)
 
 
 @router.post("/", response_model=DatasetGetResponse, summary="Create a new dataset")
@@ -55,7 +55,8 @@ async def update_dataset(
     dataset_service: DatasetServiceDep
 ):
     """
-    Updates an existing dataset. All fields are required, but image and owners can be left unchanged by omitting them in the request.
+    Updates an existing dataset. All fields defined in the update payload are required. 
+    Owners must always be provided; sending an empty list will remove all existing owners.
     """
     return await dataset_service.update_dataset(current_user.id, dataset_id, dataset_in)
 

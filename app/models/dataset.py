@@ -36,6 +36,7 @@ class CommaSeparatedList(types.TypeDecorator):
     Converts List[str] to a comma-separated string for storage.
     """
     impl = types.Text
+    cache_ok = True
 
     def process_bind_param(self, value, dialect):
         # When saved in the database: ['a', 'b'] -> "a,b"
@@ -89,7 +90,7 @@ class Owner(BaseModel):
 
     first_name: Mapped[str] = mapped_column(String(50), nullable=False)
     last_name: Mapped[str] = mapped_column(String(50), nullable=False)
-    orcid_id: Mapped[Optional[str]] = mapped_column(String(20), unique=True, nullable=True)
+    orcid_id: Mapped[Optional[str]] = mapped_column(String(19), unique=True, nullable=True)
 
     # Relationships
     datasets: Mapped[List["Dataset"]] = relationship(

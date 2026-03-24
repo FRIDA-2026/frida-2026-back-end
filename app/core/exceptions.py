@@ -56,3 +56,7 @@ class DatasetValidationException(ValidationException):
 class InternalServerException(AppException):
     status_code = 500
     default_code = "internal_server_error"
+
+class ExternalServiceException(AppException):
+    status_code = 502
+    default_code = "external_service_error"

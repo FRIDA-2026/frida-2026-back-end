@@ -257,7 +257,7 @@ class DatasetService:
         for i, result in enumerate(results):
             if isinstance(result, Exception):
                 logger.error(f"Error validating ORCID {orcids_to_validate[i]}: {result}")
-                raise InternalServerException("External service error during ORCID validation.")
+                raise result
             
             if result is False:
                 raise DatasetValidationException(

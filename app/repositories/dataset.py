@@ -40,15 +40,19 @@ class DatasetRepository(BaseRepository[Dataset]):
         """
         List datasets with pagination, filtering and sorting.
         """
-        query = select(self.model).where(self.model.is_deleted == False).options(joinedload(Dataset.owners))
-        query = self.apply_filters(query, options.filters)
-        query = self.apply_sorting(query, options.sort_by, options.order)
+        base_query = select(self.model).where(self.model.is_deleted == False)
+        base_query = self.apply_filters(base_query, options.filters)
 
-        count_query = select(func.count()).select_from(query.order_by(None).subquery())
+        count_query = select(func.count()).select_from(base_query.subquery())
         total_result = await self.db.execute(count_query)
         total = total_result.scalar_one()
 
-        data_result = await self.db.execute(query.limit(options.limit).offset(options.offset))
+        data_query = base_query.options(joinedload(Dataset.owners))
+        data_query = self.apply_sorting(data_query, options.sort_by, options.order)
+        
+        data_result = await self.db.execute(
+            data_query.limit(options.limit).offset(options.offset)
+        )
         items = data_result.scalars().unique().all()
         
         return total, items
