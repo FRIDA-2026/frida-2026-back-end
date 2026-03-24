@@ -9,13 +9,14 @@ from app.core.exceptions import (
     ConflictException
 )
 from app.schemas.user.request import UserUpdate, UserCreate
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, UserStatus
 from fastapi import BackgroundTasks
 from sqlalchemy.exc import IntegrityError
 from app.core.security import get_password_hash, create_verification_token, verify_activation_token_email
 from app.services.email import EmailService
+import logging
 
-
+logger = logging.getLogger(__name__)
 
 class UserService:
     def __init__(self, repository: UserRepository):
@@ -68,86 +69,59 @@ class UserService:
 
         return updated_user
     
+    def _build_user_data(self, user_in: UserCreate, role: UserRole) -> dict:
+        """
+        Normalize and hash user input, returning a dict ready for persistence.
+        """
+        return {
+            "email": user_in.email.strip().lower(),
+            "first_name": user_in.first_name.strip(),
+            "middle_name": user_in.middle_name.strip() if user_in.middle_name else None,
+            "last_name": user_in.last_name.strip(),
+            "security_question": user_in.security_question.strip(),
+            "hashed_password": get_password_hash(user_in.password),
+            "hashed_security_answer": get_password_hash(user_in.security_answer.strip().lower()),
+            "role": role,
+            "status": UserStatus.PENDING,
+        }
+    
     async def create_user(self, user_in: UserCreate, background_tasks: BackgroundTasks):
         """
-        create user account and send email verification.
+        Register a client account and send email verification.
         """
-        email = user_in.email.strip().lower()
-        first_name = user_in.first_name.strip()
-        middle_name = user_in.middle_name.strip() if user_in.middle_name else None
-        last_name = user_in.last_name.strip()
-        hashed_password = get_password_hash(user_in.password)
-        normalized_answer = user_in.security_answer.strip().lower()
-        hashed_answer = get_password_hash(normalized_answer)
-        security_question = user_in.security_question.strip()
-
-        user_data = user_in.model_dump( exclude={"password", "password_confirmation", "security_answer"})
-        user_data.update({
-            "email": email,
-            "first_name": first_name,
-            "middle_name": middle_name,
-            "last_name": last_name,
-            "hashed_password": hashed_password,
-            "hashed_security_answer": hashed_answer,
-            "security_question": security_question,
-            "role": UserRole.CLIENT,
-            "is_active": False,
-        })
+        user_data = self._build_user_data(user_in, role=UserRole.CLIENT)
 
         try:
             new_user = await self.repository.create(user_data)
             await self.repository.db.commit()
             await self.repository.db.refresh(new_user)
-
         except IntegrityError as exc:
             await self.repository.db.rollback()
-
             if "email" in str(exc.orig).lower():
                 return GenericMessage(message="If the email is valid, instructions were sent.")
-            
             raise
 
         await self._send_activation_email(new_user, background_tasks)
-
         return GenericMessage(message="If the email is valid, instructions were sent.")
     
-    async def create_user_debug(self, user_in: UserCreate):
+    async def create_admin(self, user_in: UserCreate, background_tasks: BackgroundTasks):
         """
-        Create user without email activation (development only).
+        Create an admin or client account and send email verification. (Admin only)
         """
-        email = user_in.email.strip().lower()
-        first_name = user_in.first_name.strip()
-        middle_name = user_in.middle_name.strip() if user_in.middle_name else None
-        last_name = user_in.last_name.strip()
-        hashed_password = get_password_hash(user_in.password)
-        normalized_answer = user_in.security_answer.strip().lower()
-        hashed_answer = get_password_hash(normalized_answer)
-
-        user_data = user_in.model_dump(
-            exclude={"password", "password_confirmation", "security_answer"}
-        )
-
-        user_data.update({
-            "email": email,
-            "first_name": first_name,
-            "middle_name": middle_name,
-            "last_name": last_name,
-            "hashed_password": hashed_password,
-            "hashed_security_answer": hashed_answer,
-            "role": UserRole.CLIENT,
-            "is_active": True,
-        })
+        user_data = self._build_user_data(user_in, role=UserRole.ADMIN)
 
         try:
             new_user = await self.repository.create(user_data)
             await self.repository.db.commit()
             await self.repository.db.refresh(new_user)
-
-        except IntegrityError:
+        except IntegrityError as exc:
             await self.repository.db.rollback()
-            raise ConflictException("Email already registered")
-        
-        return new_user
+            if "email" in str(exc.orig).lower():
+                raise ConflictException("Email already registered.")
+            raise
+
+        await self._send_activation_email(new_user, background_tasks)
+        return GenericMessage(message="Account created. Activation email sent.")
     
     async def resend_activation(self, email: str, background_tasks: BackgroundTasks)-> GenericMessage:
         """
@@ -156,7 +130,7 @@ class UserService:
         email = email.strip().lower()
         user = await self.repository.get_by_email(email)
 
-        if not user or user.is_active:
+        if not user or user.status != UserStatus.PENDING:
             return GenericMessage(message="If the account exists and is not active, a new activation email has been sent.")
 
         await self._send_activation_email(user, background_tasks)
@@ -180,13 +154,16 @@ class UserService:
         activate the user account.
         """
         email = verify_activation_token_email(token).strip().lower()
-
         user = await self.repository.get_by_email(email)
-        if not user:
+
+        if not user or user.status == UserStatus.DELETED:
             raise InvalidActivationToken("Invalid or expired activation token")
 
-        if user.is_active:
+        if user.status == UserStatus.ACTIVE:
             return GenericMessage(message="Account already activated.")
+        
+        if user.status != UserStatus.PENDING:
+            raise InvalidActivationToken("Invalid or expired activation token")
 
         await self.repository.activate(user)
         await self.repository.db.commit()
@@ -194,50 +171,114 @@ class UserService:
 
         return GenericMessage(message="Account successfully activated.")
     
-    async def promote_to_admin(self, user_id: int):
+    async def deactivate_user(self, user_id: int, current_admin_id: int):
         """
-        promote a user to admin. (ONLY ADMINS CAN MAKE THIS).
+        Deactivate a user account (admin only).
         """
-
         user = await self.repository.get_by_id(user_id)
-
         if not user:
             raise EntityNotFoundException("User")
-
-        if user.role == UserRole.ADMIN:
-            return GenericMessage(message="User is already admin")
-        
-        await self.repository.update_role(user, UserRole.ADMIN)
-        await self.repository.db.commit()
-        await self.repository.db.refresh(user)
-
-        return GenericMessage(message="User promoted to admin")
-
-    async def demote_admin(self, user_id: int, current_admin_id: int):
-        """
-        demote a admin to client. (ONLY ADMINS CAN MAKE THIS).
-        """
-
-        user = await self.repository.get_by_id(user_id)
-
-        if not user:
-            raise EntityNotFoundException("User")
-
-        if user.role != UserRole.ADMIN:
-            return GenericMessage(message="User is not an admin")
 
         if user.id == current_admin_id:
-            raise PermissionDeniedException("Admins cannot remove their own admin privileges")
+            raise PermissionDeniedException("Admins cannot deactivate their own account.")
+        
+        if user.status == UserStatus.DELETED:
+            raise PermissionDeniedException("Cannot deactivate a deleted account.")
 
-        admin_count = await self.repository.count_admins()
+        if user.status != UserStatus.ACTIVE:
+            return GenericMessage(message="User account is already inactive.")
 
-        if admin_count <= 1:
-            raise PermissionDeniedException("Cannot remove the last admin")
-
-        await self.repository.update_role(user, UserRole.CLIENT)
+        await self.repository.deactivate(user)
         await self.repository.db.commit()
         await self.repository.db.refresh(user)
 
-        return GenericMessage(message="Admin privileges removed")
+        return GenericMessage(message="User account deactivated successfully.")
     
+    async def soft_delete_user(self, user_id: int, current_admin_id: int):
+        """
+        Soft delete a user account (admin only).
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if user.id == current_admin_id:
+            raise PermissionDeniedException("Admins cannot delete their own account.")
+
+        if user.status == UserStatus.DELETED:
+            return GenericMessage(message="User account is already deleted.")
+
+        await self.repository.soft_delete(user)
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        return GenericMessage(message="User account soft deleted successfully.")
+
+    async def hard_delete_user(self, user_id: int, current_admin_id: int):
+        """
+        Permanently delete a user account (admin only).
+        Requires the account to be soft deleted first.
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if user.id == current_admin_id:
+            raise PermissionDeniedException("Admins cannot permanently delete their own account.")
+
+        if user.status != UserStatus.DELETED:
+            raise PermissionDeniedException("User account must be soft deleted before permanent deletion.")
+
+        logger.warning(
+            "WARNING hard_delete_user: user_id=%s email=%s deleted_by=%s",
+            user.id, user.email, current_admin_id
+            )
+
+        await self.repository.hard_delete(user)
+        await self.repository.db.commit()
+
+        return GenericMessage(message="User account permanently deleted.")
     
+    async def restore_user(self, user_id: int, current_admin_id: int, background_tasks: BackgroundTasks):
+        """
+        Restore a soft deleted user account (admin only). Account will be inactive and require email reactivation.
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if user.status != UserStatus.DELETED:
+            return GenericMessage(message="User account is not deleted.")
+
+        await self.repository.restore(user)
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        await self._send_activation_email(user, background_tasks)
+
+        return GenericMessage(message="User account restored. Activation email sent.")
+    
+    async def reactivate_user(self, user_id: int, current_admin_id: int, background_tasks: BackgroundTasks):
+        """
+        Reactivate a disabled user account (admin only). Account will require email reactivation.
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if user.id == current_admin_id:
+            raise PermissionDeniedException("Admins cannot reactivate their own account.")
+        
+        if user.status == UserStatus.DELETED:
+            raise PermissionDeniedException("Deleted users cannot be reactivated.")
+
+        if user.status != UserStatus.DISABLED:
+            return GenericMessage(message="User account is not disabled.")
+
+        await self.repository.reactivate(user)
+        await self.repository.db.commit()
+        await self.repository.db.refresh(user)
+
+        await self._send_activation_email(user, background_tasks)
+
+        return GenericMessage(message="User account reactivated. Activation email sent.")

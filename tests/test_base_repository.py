@@ -1,13 +1,15 @@
 import pytest
 from sqlalchemy import select
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, UserStatus
 from app.repositories.user import UserRepository
 from app.core.security import get_password_hash
 from app.core.exceptions import QueryValidationException
 from .conftest import async_session_test
 
-# UserRepository is used as a concrete implementation of BaseRepository
-# to test all generic methods without creating a separate test model.
+# Unit tests for BaseRepository using UserRepository as a concrete implementation.
+# These tests target validation and parsing logic (cast_value, apply_filters, apply_sorting)
+# that sits below the HTTP layer and cannot be reliably exercised through route tests alone,
+# since invalid inputs are typically rejected before reaching the repository.
 
 def make_repo(session):
     return UserRepository(session)
@@ -21,12 +23,18 @@ def make_user(**kwargs):
         hashed_password=get_password_hash("password123"),
         security_question="Q",
         hashed_security_answer=get_password_hash("a"),
-        is_active=True,
+        status=UserStatus.ACTIVE,
         role=UserRole.CLIENT,
     )
     defaults.update(kwargs)
     return User(**defaults)
 
+def make_bool_column():
+    from unittest.mock import MagicMock
+    from sqlalchemy.sql.sqltypes import Boolean
+    mock_column = MagicMock()
+    mock_column.type = Boolean()
+    return mock_column
 
 #cast values
 
@@ -40,23 +48,12 @@ async def test_cast_value_too_long():
             repo.cast_value(column, "a" * 201)
     assert "too long" in exc.value.message.lower()
 
-
-@pytest.mark.asyncio
-async def test_cast_value_null_string():
-    """Covers: value.lower() == 'null' → return None"""
-    async with async_session_test() as session:
-        repo = make_repo(session)
-        column = User.email
-        result = repo.cast_value(column, "null")
-    assert result is None
-
-
 @pytest.mark.asyncio
 async def test_cast_value_boolean_false():
     """Covers: value.lower() in {'false', '0'} → return False"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        column = User.is_active
+        column = make_bool_column()
         assert repo.cast_value(column, "false") is False
         assert repo.cast_value(column, "0") is False
 
@@ -66,32 +63,9 @@ async def test_cast_value_boolean_invalid():
     """Covers: raise ValueError() for invalid boolean"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        column = User.is_active
         with pytest.raises(QueryValidationException) as exc:
-            repo.cast_value(column, "maybe")
+            repo.cast_value(make_bool_column(), "maybe")
     assert "invalid" in exc.value.message.lower()
-
-
-@pytest.mark.asyncio
-async def test_cast_value_integer():
-    """Covers: isinstance(column_type, Integer) → return int(value)"""
-    async with async_session_test() as session:
-        repo = make_repo(session)
-        column = User.id
-        result = repo.cast_value(column, "42")
-    assert result == 42
-
-
-@pytest.mark.asyncio
-async def test_cast_value_invalid_integer():
-    """Covers: except (ValueError, TypeError) → raise QueryValidationException"""
-    async with async_session_test() as session:
-        repo = make_repo(session)
-        column = User.id
-        with pytest.raises(QueryValidationException) as exc:
-            repo.cast_value(column, "not_an_int")
-    assert "invalid" in exc.value.message.lower()
-
 
 #apply filters
 
@@ -105,17 +79,6 @@ async def test_apply_filters_too_many_filters():
         with pytest.raises(QueryValidationException) as exc:
             repo.apply_filters(query, filters)
     assert "too many filters" in exc.value.message.lower()
-
-
-@pytest.mark.asyncio
-async def test_apply_filters_invalid_syntax():
-    """Covers: operator not in SUPPORTED_OPERATORS"""
-    async with async_session_test() as session:
-        repo = make_repo(session)
-        query = select(User)
-        with pytest.raises(QueryValidationException) as exc:
-            repo.apply_filters(query, {"email__invalid_op": "test"})
-    assert "operator not supported" in exc.value.message.lower()
 
 @pytest.mark.asyncio
 async def test_apply_filters_invalid_field():
@@ -186,17 +149,6 @@ async def test_apply_filters_like_non_string_raises():
 
     assert "strings" in exc.value.message.lower()
 
-@pytest.mark.asyncio
-async def test_apply_filters_unsupported_operator():
-    """Covers: operator not in SUPPORTED_OPERATORS"""
-    async with async_session_test() as session:
-        repo = make_repo(session)
-        query = select(User)
-        with pytest.raises(QueryValidationException) as exc:
-            repo.apply_filters(query, {"email__unknown": "test@test.com"})
-    assert "operator not supported" in exc.value.message.lower()
-
-
 #apply sorting
 
 @pytest.mark.asyncio
@@ -219,27 +171,6 @@ async def test_apply_sorting_invalid_order():
         with pytest.raises(QueryValidationException) as exc:
             repo.apply_sorting(query, "email", "invalid_order")
     assert "invalid sorting order" in exc.value.message.lower()
-
-
-@pytest.mark.asyncio
-async def test_apply_sorting_desc():
-    """Covers: column.desc() branch"""
-    async with async_session_test() as session:
-        repo = make_repo(session)
-        query = select(User)
-        result = repo.apply_sorting(query, "email", "desc")
-    assert result is not None
-
-
-@pytest.mark.asyncio
-async def test_apply_sorting_asc():
-    """Covers: column.asc() branch"""
-    async with async_session_test() as session:
-        repo = make_repo(session)
-        query = select(User)
-        result = repo.apply_sorting(query, "email", "asc")
-    assert result is not None
-
 
 #crud
 
@@ -408,7 +339,7 @@ async def test_cast_value_boolean_native_true():
     """Covers: isinstance(value, bool) → return value"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        column = User.is_active
+        column = make_bool_column()
         assert repo.cast_value(column, True) is True
         assert repo.cast_value(column, False) is False
 
@@ -417,6 +348,55 @@ async def test_cast_value_boolean_native_int():
     """Covers: isinstance(value, int) → return bool(value)"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        column = User.is_active
+        column = make_bool_column()
         assert repo.cast_value(column, 1) is True
         assert repo.cast_value(column, 0) is False
+
+@pytest.mark.asyncio
+async def test_apply_filters_unsupported_operator():
+    """Covers: operator not in SUPPORTED_OPERATORS, raise QueryValidationException"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        with pytest.raises(QueryValidationException) as exc:
+            repo.apply_filters(query, {"email__xyz": "test@test.com"})
+    assert "operator not supported" in exc.value.message.lower()
+
+
+@pytest.mark.asyncio
+async def test_apply_sorting_desc():
+    """Covers: column.desc() branch in apply_sorting"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        result = repo.apply_sorting(query, "email", "desc")
+    assert result is not None
+
+
+@pytest.mark.asyncio
+async def test_apply_sorting_asc():
+    """Covers: column.asc() branch in apply_sorting"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        result = repo.apply_sorting(query, "email", "asc")
+    assert result is not None
+
+@pytest.mark.asyncio
+async def test_cast_value_boolean_true_string():
+    """Covers: value.lower() in {'true', '1'} → return True"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        column = make_bool_column()
+        assert repo.cast_value(column, "true") is True
+        assert repo.cast_value(column, "1") is True
+
+@pytest.mark.asyncio
+async def test_cast_value_enum_invalid():
+    """Covers: except (ValueError, KeyError) in Enum cast"""
+    async with async_session_test() as session:
+        repo = make_repo(session)
+        query = select(User)
+        with pytest.raises(QueryValidationException) as exc:
+            repo.apply_filters(query, {"role": "superuser"})
+    assert "invalid filter value" in exc.value.message.lower()

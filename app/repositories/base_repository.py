@@ -1,7 +1,7 @@
 from typing import Optional
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.sqltypes import Boolean, Integer, Float, DateTime, Date
+from sqlalchemy.sql.sqltypes import Boolean, Integer, Float, DateTime, Date, Enum as SQLAlchemyEnum
 from typing import Dict, Any, Generic, TypeVar, Type
 from datetime import datetime, date
 from app.core.exceptions import QueryValidationException
@@ -63,6 +63,12 @@ class BaseRepository(Generic[T]):
 
             if isinstance(column_type, Date):
                 return date.fromisoformat(value)
+            
+            if isinstance(column_type, SQLAlchemyEnum):
+                try:
+                    return column_type.enum_class(value.upper())
+                except (ValueError, KeyError):
+                    raise QueryValidationException("Invalid filter value")
 
             return value
 

@@ -8,6 +8,7 @@ from app.core.security import (
 )
 from app.core.exceptions import AuthenticationException
 from app.core.config import settings
+from app.models.user import UserStatus
 
 class AuthService:
     def __init__(self, repository: UserRepository):
@@ -19,7 +20,13 @@ class AuthService:
         if not user or not verify_password(password, user.hashed_password):
             raise AuthenticationException("Invalid email or password")
         
-        if not user.is_active:
+        if user.status == UserStatus.PENDING:
+            raise AuthenticationException("Account not activated. Please check your email.")
+        
+        if user.status in (UserStatus.DISABLED, UserStatus.DELETED):
+            raise AuthenticationException("Account is inactive. Please contact support.")
+        
+        if user.status != UserStatus.ACTIVE:
             raise AuthenticationException("Invalid email or password") # don't reveal that the user exists but is inactive
         
         access_token = create_access_token(subject=str(user.id), role=user.role)
@@ -43,12 +50,12 @@ class AuthService:
 
         # user integrity check in the database
         user = await self.repository.get_by_id(int(payload.sub))
-        if not user or not user.is_active:
+        if not user or user.status != UserStatus.ACTIVE:
             raise AuthenticationException("Could not validate credentials")
         
         # token rotation
-        new_access_token = create_access_token(subject=user.id, role=user.role)
-        new_refresh_token = create_refresh_token(subject=user.id)
+        new_access_token = create_access_token(subject=str(user.id), role=user.role)
+        new_refresh_token = create_refresh_token(subject=str(user.id))
 
         return TokenResponse(
             access_token=new_access_token,

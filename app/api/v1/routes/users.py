@@ -1,6 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks
 
-from app.schemas.user.response import UserProfileResponse
+from app.schemas.user.response import UserProfileResponse, AdminUserResponse
 from app.schemas.user.request import UserCreate, UserUpdate
 from app.schemas.pagination import PaginatedResponse
 from app.api.v1.dependencies.services import UserServiceDep
@@ -21,7 +21,7 @@ async def get_current_user_profile(
     """
     return current_user
 
-@router.get("/{user_id}", response_model=UserProfileResponse, summary="Get user profile by ID (Admin only)")
+@router.get("/{user_id}", response_model=AdminUserResponse, summary="Get user profile by ID (Admin only)")
 async def get_user_profile(
     user_id: int,
     user_service: UserServiceDep,
@@ -34,8 +34,8 @@ async def get_user_profile(
     return await user_service.get_user_profile_by_id(user_id)
 
 
-#TO DO
-@router.get("/", response_model=PaginatedResponse[UserProfileResponse], summary="list users with filters and pagination")
+
+@router.get("/", response_model=PaginatedResponse[AdminUserResponse], summary="list users with filters and pagination")
 async def list_users(
     user_service: UserServiceDep,
     query: QueryParamsDep,
@@ -91,24 +91,71 @@ async def resend_activation(
     """
     return await user_service.resend_activation(payload.email, background_tasks)
 
-@router.patch("/{user_id}/promote-admin", response_model=GenericMessage, summary="Promote user to admin (Admin Only)")
-async def promote_user_to_admin(
+@router.patch("/{user_id}/deactivate", response_model=GenericMessage, summary="Deactivate user account (Admin Only)")
+async def deactivate_user(
     user_id: int,
     user_service: UserServiceDep,
     admin_user: AdminRequired
 ):
     """
-    Promote a user to ADMIN role. Only admins can perform this action.
+    Deactivate a user account. Only admins can perform this action.
     """
-    return await user_service.promote_to_admin(user_id)
+    return await user_service.deactivate_user(user_id, admin_user.id)
 
-@router.patch("/{user_id}/demote-admin", response_model=GenericMessage, summary="Remove admin privileges (Admin Only)")
-async def demote_admin(
+@router.post("/admin/register", response_model=GenericMessage, summary="User Admin Registration (Admin Only)")
+async def register_user_admin(
+    user_in: UserCreate,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    create an user and send email activation.
+    """
+    return await user_service.create_admin(user_in, background_tasks)
+
+@router.delete("/{user_id}", response_model=GenericMessage, summary="Soft delete user account (Admin Only)")
+async def soft_delete_user(
     user_id: int,
     user_service: UserServiceDep,
     admin_user: AdminRequired
 ):
     """
-    Remove admin privileges from a user. Only admins can perform this action.
+    Soft delete a user account. Only admins can perform this action.
     """
-    return await user_service.demote_admin(user_id, admin_user.id)
+    return await user_service.soft_delete_user(user_id, admin_user.id)
+
+@router.delete("/{user_id}/permanent", response_model=GenericMessage, summary="Permanently delete user account (Admin Only)")
+async def hard_delete_user(
+    user_id: int,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Permanently delete a user account, requires account to be soft deleted first. Only admins can perform this action.
+    """
+    return await user_service.hard_delete_user(user_id, admin_user.id)
+
+@router.patch("/{user_id}/restore", response_model=GenericMessage, summary="Restore soft deleted user account (Admin Only)")
+async def restore_user(
+    user_id: int,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Restore a soft deleted user account, account will require email reactivation. Only admins can perform this action.
+    """
+    return await user_service.restore_user(user_id, admin_user.id, background_tasks)
+
+@router.patch("/{user_id}/reactivate", response_model=GenericMessage, summary="Reactivate disabled user account (Admin Only)")
+async def reactivate_user(
+    user_id: int,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep,
+    admin_user: AdminRequired
+):
+    """
+    Reactivate a disabled user account. Account will require email reactivation. Only admins can perform this action.
+    """
+    return await user_service.reactivate_user(user_id, admin_user.id, background_tasks)

@@ -37,7 +37,6 @@ class UserCreate(BaseModel):
             raise ValueError("Passwords do not match")
         return self
 
-
 class UserUpdate(BaseModel):
     model_config = {
         "extra": "forbid",

@@ -1,19 +1,9 @@
 import pytest
 from httpx import AsyncClient
-from app.core.exceptions import EntityNotFoundException
-from app.core.exception_handlers import build_error_response
+from app.core.exceptions import EntityNotFoundException,AppException, ConflictException
 from app.main import app
 from unittest.mock import MagicMock
 import json
-
-def test_build_error_response():
-    response = build_error_response(400, "test message", "test_code")
-    assert response.status_code == 400
-    import json
-    body = json.loads(response.body)
-    assert body["error"]["message"] == "test message"
-    assert body["error"]["code"] == "test_code"
-    assert body["error"]["status"] == 400
 
 @pytest.mark.asyncio
 async def test_request_validation_error_handler(client: AsyncClient):
@@ -47,3 +37,28 @@ def test_entity_not_found_exception_message():
     assert exc.message == "User not found"
     assert exc.code == "entity_not_found"
     assert exc.status_code == 404
+
+@pytest.mark.asyncio
+async def test_http_exception_handler_404(client: AsyncClient):
+    """Covers: nonexistent route returns 404 wrapped in error envelope"""
+    response = await client.get("/api/v1/route-that-does-not-exist")
+    assert response.status_code == 404
+    data = response.json()
+    assert data["error"]["code"] == "http_error"
+    assert data["error"]["status"] == 404
+ 
+@pytest.mark.asyncio
+async def test_app_exception_handler(client: AsyncClient):
+    """Covers: AppException is wrapped in error envelope correctly"""
+    handler = app.exception_handlers.get(AppException)
+
+    mock_request = MagicMock()
+    exc = ConflictException("Conflict occurred")
+
+    response = await handler(mock_request, exc)
+
+    import json
+    body = json.loads(response.body)
+    assert response.status_code == 409
+    assert body["error"]["code"] == "conflict"
+    assert body["error"]["message"] == "Conflict occurred"

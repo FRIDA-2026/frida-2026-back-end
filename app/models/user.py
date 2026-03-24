@@ -1,6 +1,7 @@
-from sqlalchemy import String, Enum as SQLAlchemyEnum
+from sqlalchemy import String, Enum as SQLAlchemyEnum, DateTime
 from sqlalchemy.orm import Mapped, mapped_column
 from typing import Optional
+from datetime import datetime
 import enum
 
 from .base import BaseModel
@@ -8,6 +9,12 @@ from .base import BaseModel
 class UserRole(str, enum.Enum):
     ADMIN = "ADMIN"
     CLIENT = "CLIENT"
+
+class UserStatus(str, enum.Enum):
+    PENDING = "PENDING"
+    ACTIVE = "ACTIVE"
+    DISABLED = "DISABLED"
+    DELETED = "DELETED"
 
 class User(BaseModel):
     __tablename__ = "users"
@@ -28,4 +35,9 @@ class User(BaseModel):
     role: Mapped[UserRole] = mapped_column(
         SQLAlchemyEnum(UserRole), default=UserRole.CLIENT, nullable=False
     )
-    is_active: Mapped[bool] = mapped_column(default=False, nullable=False)
+    status: Mapped[UserStatus] = mapped_column(
+        SQLAlchemyEnum(UserStatus), default=UserStatus.PENDING, nullable=False
+    )
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(
+    DateTime(timezone=True), nullable=True, default=None
+    )
