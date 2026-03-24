@@ -51,13 +51,9 @@ class DatasetService:
             except Exception as e:
                 logger.error(f"Failed to write file: {e}")
                 raise InternalServerException("Could not save image.")
-            
-        dataset_dict = dataset_in.model_dump(exclude={
-            "owners", "image_content", "image_extension", "uploaded_by_user_id"
-        })
 
         db_dataset = Dataset(
-            **dataset_dict,
+            **dataset_in.model_dump(exclude={"owners", "image_content", "image_extension", "uploaded_by_user_id"}),
             image_url=image_url,
             uploaded_by_user_id=user_id,
             is_deleted=False,
