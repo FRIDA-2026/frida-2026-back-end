@@ -47,4 +47,4 @@ class User(BaseModel):
     )
 
     # relationships
-    datasets: Mapped[List["Dataset"]] = relationship("Dataset", back_populates="uploader")
+    datasets: Mapped[List["Dataset"]] = relationship("Dataset", back_populates="uploaded_by")
