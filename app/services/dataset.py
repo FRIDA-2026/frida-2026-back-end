@@ -2,6 +2,7 @@ import logging
 import os
 import uuid
 import asyncio
+import anyio
 
 from app.repositories.dataset import DatasetRepository
 from app.models.dataset import Dataset, Owner
@@ -30,10 +31,26 @@ class DatasetService:
         self.repository = repository
 
 
-    async def create_dataset(self, user_id: int, dataset_in) -> Dataset:
-        if not dataset_in.owners:
-            raise DatasetValidationException("At least one owner is required.")
+    async def _write_file(self, path: str, content: bytes):
+        """Helper to write files in a threadpool to avoid blocking."""
+        def sync_write():
+            with open(path, "wb") as f:
+                f.write(content)
+        await anyio.to_thread.run_sync(sync_write)
         
+    
+    async def _remove_file(self, path: str):
+        """Helper to remove files in a threadpool to avoid blocking."""
+        if not path:
+            return
+        
+        def sync_remove():
+            if os.path.exists(path):
+                os.remove(path)
+        await anyio.to_thread.run_sync(sync_remove)
+
+
+    async def create_dataset(self, user_id: int, dataset_in) -> Dataset:
         await self._validate_all_orcids(dataset_in.owners)
         
         upload_path = settings.UPLOAD_DIR
@@ -45,8 +62,8 @@ class DatasetService:
             upload_path.mkdir(parents=True, exist_ok=True)
             
             try:
-                with open(upload_path / file_name, "wb") as f:
-                    f.write(dataset_in.image_content)
+                full_path = str(upload_path / file_name)
+                await self._write_file(full_path, dataset_in.image_content)
                 image_url = f"/static/uploads/datasets/{file_name}"
             except Exception as e:
                 logger.error(f"Failed to write file: {e}")
@@ -85,17 +102,13 @@ class DatasetService:
         except Exception as e:
             await self.repository.db.rollback()
             if file_name:
-                file_path = upload_path / file_name
-                if file_path.exists():
-                    os.remove(file_path)
-                    
+                await self._remove_file(str(upload_path / file_name))
             logger.error(f"Critical Database Error during creation: {e}")
             raise InternalServerException("Could not create dataset. Please try again later.")
 
 
     async def get_dataset(self, dataset_id: int, current_user: User) -> Dataset:
         dataset = await self.repository.get_by_id(dataset_id)
-
         if not dataset or dataset.is_deleted:
             raise EntityNotFoundException("Dataset")
         
@@ -106,7 +119,6 @@ class DatasetService:
 
 
     async def list_datasets(self, options: QueryOptions, current_user: User) -> PaginatedResponse[DatasetGetResponse]:
-        # Visibility restriction: Non-admin users can only see their own datasets
         if current_user.role != UserRole.ADMIN:
             options.filters["uploaded_by_user_id"] = str(current_user.id)
 
@@ -120,33 +132,30 @@ class DatasetService:
         )
 
 
-    async def update_dataset(self, user_id: int, dataset_id: int, dataset_in: DatasetUpdate) -> Dataset:
+    async def update_dataset(self, user: User, dataset_id: int, dataset_in: DatasetUpdate) -> Dataset:
         db_dataset = await self.repository.get_by_id(dataset_id)
 
-        if not db_dataset or db_dataset.uploaded_by_user_id != user_id:
-            raise DatasetValidationException("Could not update dataset.")
+        if not db_dataset or (user.role != UserRole.ADMIN and db_dataset.uploaded_by_user_id != user.id):
+            raise EntityNotFoundException("Dataset")
         
         await self._validate_all_orcids(dataset_in.owners)
 
-        # Image treatment
         old_image_path = None
         new_file_name = None
         image_url = db_dataset.image_url
 
         if dataset_in.image_content and dataset_in.image_extension:
             new_file_name = f"{uuid.uuid4()}{dataset_in.image_extension}"
-            upload_path = settings.UPLOAD_DIR
-
             if db_dataset.image_url:
-                old_image_path = settings.UPLOAD_DIR / db_dataset.image_url.split("/")[-1]
+                old_image_path = str(settings.UPLOAD_DIR / db_dataset.image_url.split("/")[-1])
 
             try:
-                with open(upload_path / new_file_name, "wb") as f:
-                    f.write(dataset_in.image_content)
+                full_path = str(settings.UPLOAD_DIR / new_file_name)
+                await self._write_file(full_path, dataset_in.image_content)
                 image_url = f"/static/uploads/datasets/{new_file_name}"
             except Exception as e:
-                logger.error(f"Failed to save new image: {e}")
-                raise InternalServerException("Could not save the new image.")
+                logger.error(f"Failed to save image: {e}")
+                raise InternalServerException("Could not save the image.")
         
         try:
             db_dataset.title = dataset_in.title
@@ -156,7 +165,6 @@ class DatasetService:
             db_dataset.keywords_number = len(dataset_in.keywords)
             db_dataset.image_url = image_url
 
-            # Update owners
             new_owners = []
             for owner_schema in dataset_in.owners:
                 owner_obj = None
@@ -168,7 +176,6 @@ class DatasetService:
                 else:
                     owner_obj.first_name = owner_schema.first_name
                     owner_obj.last_name = owner_schema.last_name
-                
                 new_owners.append(owner_obj)
             
             db_dataset.owners = new_owners
@@ -177,89 +184,67 @@ class DatasetService:
             await self.repository.save(db_dataset)
             await self.repository.db.commit()
 
-            # if the database update is successful, we can safely remove the old image file if it exists
-            if old_image_path and old_image_path.exists():
-                try:
-                    os.remove(old_image_path)
-                except Exception as e:
-                    logger.warning(f"Old image {old_image_path} could not be removed after update: {e}")
+            if old_image_path:
+                await self._remove_file(old_image_path)
             
             return await self.repository.get_by_id(db_dataset.id)
         
         except Exception as e:
             await self.repository.db.rollback()
             if new_file_name:
-                new_file_path = settings.UPLOAD_DIR / new_file_name
-                if new_file_path.exists():
-                    os.remove(new_file_path)
-            
-            logger.error(f"Update failed for dataset {dataset_id}: {e}")
-            raise InternalServerException("Could not update dataset. Please try again later.")
-
+                await self._remove_file(str(settings.UPLOAD_DIR / new_file_name))
+            logger.error(f"Critical Database Error during update: {e}")
+            raise InternalServerException("Update failed.")
 
     async def delete_dataset(
         self,
-        user_id: int,
+        user: User,
         dataset_id: int,
         password: str,
-        current_user_hashed_password: str
     ) -> GenericMessage:
         
         dataset = await self.repository.get_by_id(dataset_id)
         if not dataset or dataset.is_deleted:
             raise EntityNotFoundException("Dataset")
         
-        if dataset.uploaded_by_user_id != user_id:
-            raise DatasetValidationException("Could not delete dataset.")
+        if user.role != UserRole.ADMIN and dataset.uploaded_by_user_id != user.id:
+            raise AuthenticationException("Not authorized to delete this dataset.")
         
-        if not verify_password(password, current_user_hashed_password):
-            raise AuthenticationException("Incorrect password. Deletion aborted.")
+        if not verify_password(password, user.hashed_password):
+            raise AuthenticationException("Incorrect password.")
         
         image_to_delete = None
         if dataset.image_url:
-            image_to_delete = settings.UPLOAD_DIR / dataset.image_url.split("/")[-1]
+            image_to_delete = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
         
-        # Soft delete
         try:
             dataset.is_deleted = True
-            dataset.image_url = None # Remove image reference from thedatabase
+            dataset.image_url = None
             
             await self.repository.save(dataset)
             await self.repository.db.commit()
 
-            logger.info(f"Dataset {dataset_id} marked as deleted by user {user_id}.")
-
-            # Only delete the file after the database transaction is successful to maintain consistency.
-            # If the database operation fails, the exception block will be executed and the file will remain intact.
-            if image_to_delete and image_to_delete.exists():
-                try:
-                    os.remove(image_to_delete)
-                except Exception as e:
-                    logger.warning(f"Database updated but failed to remove file {image_to_delete}: {e}")
+            if image_to_delete:
+                await self._remove_file(image_to_delete)
 
             return GenericMessage(message="Dataset has been disabled successfully.")
 
         except Exception as e:
             await self.repository.db.rollback()
-            logger.error(f"Failed to delete dataset {dataset_id}: {str(e)}")
-            raise InternalServerException("An internal error occurred while deleting the dataset.")
-        
+            logger.error(f"Critical Database Error during deletion: {e}")
+            raise InternalServerException("Deletion failed.")
+
     async def _validate_all_orcids(self, owners):
         orcids_to_validate = list(set(owner.orcid_id for owner in owners if owner.orcid_id))
-
-        if not orcids_to_validate:
+        if not orcids_to_validate: 
             return
         
         tasks = [validate_orcid_exists(oid) for oid in orcids_to_validate]
-        
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         for i, result in enumerate(results):
-            if isinstance(result, Exception):
-                logger.error(f"Error validating ORCID {orcids_to_validate[i]}: {result}")
+            if isinstance(result, Exception): 
                 raise result
-            
+    
             if result is False:
-                raise DatasetValidationException(
-                    f"The ORCID identifier '{orcids_to_validate[i]}' is invalid or does not exist."
-                )
+                raise DatasetValidationException(f"The ORCID '{orcids_to_validate[i]}' is invalid.")

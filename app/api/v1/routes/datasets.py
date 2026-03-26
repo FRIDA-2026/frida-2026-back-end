@@ -58,7 +58,7 @@ async def update_dataset(
     Updates an existing dataset. All fields defined in the update payload are required. 
     Owners must always be provided; sending an empty list will remove all existing owners.
     """
-    return await dataset_service.update_dataset(current_user.id, dataset_id, dataset_in)
+    return await dataset_service.update_dataset(current_user, dataset_id, dataset_in)
 
 
 @router.post("/{dataset_id}/delete", response_model=GenericMessage, summary="Delete a dataset")
@@ -72,8 +72,7 @@ async def delete_dataset(
     Soft-deletes a dataset after verifying the user's password. The dataset is not permanently removed from the database, but marked as deleted.
     """
     return await dataset_service.delete_dataset(
-        user_id=current_user.id,
+        user=current_user,
         dataset_id=dataset_id,
         password=confirmation.password,
-        current_user_hashed_password=current_user.hashed_password
     )
