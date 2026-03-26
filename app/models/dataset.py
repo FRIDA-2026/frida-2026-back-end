@@ -75,7 +75,7 @@ class Dataset(BaseModel):
         back_populates="datasets"
     )
 
-    uploader: Mapped["User"] = relationship("User", back_populates="datasets")
+    uploaded_by: Mapped["User"] = relationship("User", back_populates="datasets")
 
     @validates("keywords")
     def validate_keywords(self, key, value):

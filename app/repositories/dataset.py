@@ -29,7 +29,10 @@ class DatasetRepository(BaseRepository[Dataset]):
         """
         query = (
             select(Dataset)
-            .options(joinedload(Dataset.owners))
+            .options(
+                joinedload(Dataset.owners),
+                joinedload(Dataset.uploaded_by)
+            )
             .where(Dataset.id == id)
             .where(Dataset.is_deleted == False)
         )
@@ -47,7 +50,10 @@ class DatasetRepository(BaseRepository[Dataset]):
         total_result = await self.db.execute(count_query)
         total = total_result.scalar_one()
 
-        data_query = base_query.options(joinedload(Dataset.owners))
+        data_query = base_query.options(
+            joinedload(Dataset.owners),
+            joinedload(Dataset.uploaded_by)
+        )
         data_query = self.apply_sorting(data_query, options.sort_by, options.order)
         
         data_result = await self.db.execute(
