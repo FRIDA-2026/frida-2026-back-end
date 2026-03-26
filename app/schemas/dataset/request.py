@@ -1,4 +1,5 @@
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 from typing import List, Optional
 
 
@@ -8,32 +9,12 @@ class OwnerCreate(BaseModel):
     orcid_id: Optional[str] = Field(None, min_length=19, max_length=19)
 
 
-class DatasetCreate(BaseModel):
+class DatasetBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     abstract: str = Field(..., min_length=1, max_length=500)
     description: str
     keywords: List[str]
-    image_content: Optional[bytes] = None
-    image_extension: Optional[str] = None
-    owners: List[OwnerCreate] = []
-    uploaded_by_user_id: int
-
-    @field_validator("keywords")
-    @classmethod
-    def check_keywords_count(cls, v: List[str]) -> List[str]:
-        if not v or len(v) < 3:
-            raise ValueError("At least 3 keywords are required.")
-        return v
-
-
-class DatasetUpdate(BaseModel):
-    title: str = Field(..., min_length=1, max_length=255)
-    abstract: str = Field(..., min_length=1, max_length=500)
-    description: str
-    keywords: List[str]
-    image_content: Optional[bytes] = None
-    image_extension: Optional[str] = None
-    owners: List[OwnerCreate]
+    owners: List[OwnerCreate] = Field(..., min_length=1)
 
     @field_validator("keywords", mode="before")
     @classmethod
@@ -46,8 +27,19 @@ class DatasetUpdate(BaseModel):
     @classmethod
     def check_keywords_count(cls, v: List[str]) -> List[str]:
         if not v or len(v) < 3:
-            raise ValueError("At least 3 keywords are required.")
+            raise PydanticCustomError("too_few_keywords", "At least 3 keywords are required.")
         return v
+
+
+class DatasetCreate(DatasetBase):
+    image_content: Optional[bytes] = None
+    image_extension: Optional[str] = None
+    uploaded_by_user_id: int
+
+
+class DatasetUpdate(DatasetBase):
+    image_content: Optional[bytes] = None
+    image_extension: Optional[str] = None
 
 
 class DatasetDeleteRequest(BaseModel):

@@ -10,6 +10,15 @@ class OwnerResponse(BaseModel):
     orcid_id: Optional[str] = None
 
 
+class UserSummaryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    first_name: str
+    last_name: str
+
+
 class DatasetGetResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -22,5 +31,5 @@ class DatasetGetResponse(BaseModel):
     owners: List[OwnerResponse]
     owners_number: int
     image_url: Optional[str] = None
-    uploaded_by_user_id: int
+    uploaded_by: UserSummaryResponse
     is_deleted: bool
