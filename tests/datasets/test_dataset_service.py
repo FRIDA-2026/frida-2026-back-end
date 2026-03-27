@@ -20,7 +20,8 @@ async def test_service_create_dataset_file_rollback(test_user):
         keywords=["one", "two", "three"],
         owners=[OwnerCreate(first_name="John", last_name="Doe", orcid_id=None)],
         image_content=b"fake_bytes",
-        image_extension=".jpg"
+        image_extension=".jpg",
+        uploaded_by_user_id=test_user.id
     )
 
     with patch("app.services.dataset.validate_orcid_exists", return_value=True), \

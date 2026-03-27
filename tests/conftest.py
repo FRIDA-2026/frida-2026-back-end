@@ -34,7 +34,7 @@ async def admin_user(setup_db):
             hashed_password=get_password_hash("password123"),
             security_question="What's your pet name?",
             hashed_security_answer=get_password_hash("Rex"),
-            is_active=True,
+            status=UserStatus.ACTIVE,
             role=UserRole.ADMIN,
         )
         session.add(user)
