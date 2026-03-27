@@ -1,9 +1,35 @@
 from pydantic import BaseModel, ConfigDict
+from typing import List, Optional
 
-class DatasetResponse(BaseModel):
+
+class OwnerResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    first_name: str
+    last_name: str
+    orcid_id: Optional[str] = None
+
+
+class UserSummaryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    name: str
-    description: str | None
-    owner_id: int
+    email: str
+    first_name: str
+    last_name: str
+
+
+class DatasetGetResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    abstract: str
+    description: str
+    keywords: List[str]
+    keywords_number: int
+    owners: List[OwnerResponse]
+    owners_number: int
+    image_url: Optional[str] = None
+    uploaded_by: UserSummaryResponse
+    is_deleted: bool

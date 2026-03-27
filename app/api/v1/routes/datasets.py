@@ -1,11 +1,78 @@
 from fastapi import APIRouter
-from app.schemas.dataset.response import DatasetResponse
-from app.schemas.dataset.request import DatasetCreate
+
 from app.api.v1.dependencies.services import DatasetServiceDep
+from app.api.v1.dependencies.form_data import DatasetCreateDep, DatasetUpdateDep
+from app.api.v1.dependencies.auth import CurrentUser
+from app.api.v1.dependencies.query_params import QueryParamsDep
+from app.schemas.dataset.response import (
+    DatasetGetResponse
+)
+from app.schemas.pagination import PaginatedResponse
+from app.schemas.common import GenericMessage
+from app.schemas.dataset.request import DatasetDeleteRequest
 
 router = APIRouter()
 
-#TO DO
-@router.get("/{dataset_id}", summary="#TODO - Get Dataset")
-async def get_dataset(dataset_id: int, service: DatasetServiceDep):
-    return {"id": dataset_id}
+@router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="Get dataset by ID")
+async def get_dataset(
+    current_user: CurrentUser,
+    dataset_id: int, 
+    dataset_service: DatasetServiceDep):
+    """
+    Retrieves a specific dataset by its ID.
+    """
+    return await dataset_service.get_dataset(dataset_id, current_user)
+
+
+@router.get("/", response_model=PaginatedResponse[DatasetGetResponse], summary="List datasets with pagination, filtering and sorting")
+async def list_datasets(
+    current_user: CurrentUser,
+    dataset_service: DatasetServiceDep,
+    query_options: QueryParamsDep
+):
+    """
+    Lists datasets with pagination, filtering and sorting. By default, only non-deleted datasets are returned.
+    """
+    return await dataset_service.list_datasets(query_options, current_user)
+
+
+@router.post("/", response_model=DatasetGetResponse, summary="Create a new dataset")
+async def create_dataset(
+    current_user: CurrentUser,
+    dataset_in: DatasetCreateDep, 
+    dataset_service: DatasetServiceDep):
+    """
+    Creates a new dataset with optional image and at least one owner.
+    """
+    return await dataset_service.create_dataset(current_user.id, dataset_in)
+
+
+@router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update a dataset")
+async def update_dataset(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_in: DatasetUpdateDep,
+    dataset_service: DatasetServiceDep
+):
+    """
+    Updates an existing dataset. All fields defined in the update payload are required. 
+    Owners must always be provided; sending an empty list will remove all existing owners.
+    """
+    return await dataset_service.update_dataset(current_user, dataset_id, dataset_in)
+
+
+@router.post("/{dataset_id}/delete", response_model=GenericMessage, summary="Delete a dataset")
+async def delete_dataset(
+    current_user: CurrentUser,
+    dataset_id: int,
+    confirmation: DatasetDeleteRequest,
+    dataset_service: DatasetServiceDep
+):
+    """
+    Soft-deletes a dataset after verifying the user's password. The dataset is not permanently removed from the database, but marked as deleted.
+    """
+    return await dataset_service.delete_dataset(
+        user=current_user,
+        dataset_id=dataset_id,
+        password=confirmation.password,
+    )

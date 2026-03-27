@@ -1,7 +1,9 @@
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+from pathlib import Path
 
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 env_suffix = os.getenv("APP_ENV", "")
 env_file_name = ".env.docker" if env_suffix == "docker" else ".env"
@@ -10,6 +12,8 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "FRIDA-API"
     APP_ENV: str = "local"
+    STATIC_DIR: Path = BASE_DIR / "app" / "static"
+    UPLOAD_DIR: Path = STATIC_DIR / "uploads" / "datasets"
 
     ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     REFRESH_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
@@ -19,6 +23,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080 # 7 days
     DEBUG: bool = False
     RUN_SEED_DATA: bool = False
+    UPLOAD_DIR: Path = Path("static/uploads/datasets")
 
     # Email Settings
     MAIL_USERNAME: str | None = None

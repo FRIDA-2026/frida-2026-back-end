@@ -49,3 +49,14 @@ class EntityNotFoundException(NotFoundException):
     def __init__(self, entity_name: str):
         message = f"{entity_name} not found"
         super().__init__(message)
+
+class DatasetValidationException(ValidationException):
+    default_code = "dataset_validation_error"
+
+class InternalServerException(AppException):
+    status_code = 500
+    default_code = "internal_server_error"
+
+class ExternalServiceException(AppException):
+    status_code = 502
+    default_code = "external_service_error"
