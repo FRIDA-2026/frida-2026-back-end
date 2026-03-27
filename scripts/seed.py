@@ -4,6 +4,7 @@ from sqlalchemy import select
 from app.core.database import AsyncSessionLocal
 from app.models.user import User, UserRole, UserStatus
 from app.core.security import get_password_hash
+from app.models.dataset import Dataset, Owner
 import logging
 
 logger = logging.getLogger(__name__)

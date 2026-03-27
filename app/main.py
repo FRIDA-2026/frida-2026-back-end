@@ -30,7 +30,7 @@ app = FastAPI(
 )
 
 register_middlewares(app)
-app.mount("/static", StaticFiles(directory=settings.STATIC_DIR), name="static")
+app.mount("/static", StaticFiles(directory=settings.STATIC_DIR, check_dir=False), name="static")
 
 register_exception_handlers(app)
 
