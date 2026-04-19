@@ -74,7 +74,6 @@ class DatasetService:
             image_url=image_url,
             uploaded_by_user_id=user_id,
             is_deleted=False,
-            keywords_number=len(dataset_in.keywords),
         )
 
         # Add owners to the dataset
@@ -162,7 +161,6 @@ class DatasetService:
             db_dataset.abstract = dataset_in.abstract
             db_dataset.description = dataset_in.description
             db_dataset.keywords = dataset_in.keywords
-            db_dataset.keywords_number = len(dataset_in.keywords)
             db_dataset.image_url = image_url
 
             new_owners = []

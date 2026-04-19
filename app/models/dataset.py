@@ -12,8 +12,8 @@ from sqlalchemy.orm import (
     validates,
     relationship
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from typing import Optional, List, TYPE_CHECKING
-import sqlalchemy.types as types
 
 from app.models.base import BaseModel
 from app.core.database import Base
@@ -31,37 +31,17 @@ dataset_owners = Table(
 )
 
 
-class CommaSeparatedList(types.TypeDecorator):
-    """
-    Converts List[str] to a comma-separated string for storage.
-    """
-    impl = types.Text
-    cache_ok = True
-
-    def process_bind_param(self, value, dialect):
-        # When saved in the database: ['a', 'b'] -> "a,b"
-        if value is not None and isinstance(value, list):
-            return ",".join(value)
-        return value
-    
-    def process_result_value(self, value, dialect):
-        # When loaded from the database: "a,b" -> ['a', 'b']
-        if value is not None:
-            return value.split(",")
-        return []
-
-
 class Dataset(BaseModel):
     __tablename__ = "datasets"
 
     __table_args__ = (
-        CheckConstraint("keywords_number >= 3", name="check_keywords_number"),
+        CheckConstraint("cardinality(keywords) >= 3", name="check_keywords_number"),
     )
 
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     abstract: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
-    keywords: Mapped[List[str]] = mapped_column(CommaSeparatedList,nullable=False)
+    keywords: Mapped[List[str]] = mapped_column(ARRAY(String), nullable=False)
     keywords_number: Mapped[int] = mapped_column(nullable=False)
     owners_number: Mapped[int] = mapped_column(nullable=False)
     image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
