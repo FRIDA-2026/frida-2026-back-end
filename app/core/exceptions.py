@@ -60,3 +60,16 @@ class InternalServerException(AppException):
 class ExternalServiceException(AppException):
     status_code = 502
     default_code = "external_service_error"
+
+class ColumnsNotFoundException(ValidationException):
+    default_code = "columns_not_found"
+
+    def __init__(self, columns: list[str]):
+        self.columns = columns
+        super().__init__(f"Columns not found: {columns}")
+
+class AlgorithmNotFoundException(ValidationException):
+    default_code = "algorithm_not_found"
+
+    def __init__(self, algorithm: str):
+        super().__init__(f"Algorithm '{algorithm}' not found.")
