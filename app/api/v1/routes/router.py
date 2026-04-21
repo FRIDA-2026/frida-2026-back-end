@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1.routes import health, users, auth, datasets
+from app.api.v1.routes import health, users, auth, datasets, anonymization
 from app.core.config import settings
 from app.api.v1.routes.debug import router as debug_router
 
@@ -9,5 +9,6 @@ router.include_router(health.router,prefix="/health", tags=["Health"])
 router.include_router(users.router,prefix="/users", tags=["Users"])
 router.include_router(auth.router,prefix="/auth", tags=["Auth"])
 router.include_router(datasets.router,prefix="/datasets", tags=["Datasets"])
+router.include_router(anonymization.router,prefix="/anonymization", tags=["Anonymization"])
 if settings.DEBUG:
     router.include_router(debug_router, prefix="/debug", tags=["Debug"])
