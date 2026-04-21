@@ -29,7 +29,16 @@ class AnonymizationService:
         try:
             strategy_cls.params_schema(**params)
         except PydanticValidationError as e:
-            raise ValidationException(str(e))
+            raise ValidationException(
+                message="Invalid params for algorithm.",
+                details=[
+                    {
+                        "field": error["loc"][0] if error["loc"] else "unknown",
+                        "message": error["msg"]
+                    }
+                    for error in e.errors()
+                ]
+            )
 
 
     #CORE

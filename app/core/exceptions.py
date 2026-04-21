@@ -13,6 +13,10 @@ class ValidationException(AppException):
     status_code = 400
     default_code = "validation_error"
 
+    def __init__(self, message: str, code: str | None = None, details: list | None = None):
+        self.details = details
+        super().__init__(message, code)
+
 
 class QueryValidationException(ValidationException):
     default_code = "query_validation_error"

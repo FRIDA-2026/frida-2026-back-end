@@ -34,6 +34,7 @@ def register_exception_handlers(app):
             status_code=exc.status_code,
             message=exc.message,
             code=exc.code,
+            details=getattr(exc, "details", None)
         )
     
     @app.exception_handler(RequestValidationError)
