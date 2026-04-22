@@ -1,15 +1,23 @@
 from fastapi import APIRouter
+from fastapi import UploadFile, File
 
 from app.api.v1.dependencies.services import DatasetServiceDep
-from app.api.v1.dependencies.form_data import DatasetCreateDep, DatasetUpdateDep
+from app.api.v1.dependencies.form_data import (
+    DatasetCreateDep, 
+    DatasetUpdateDep,
+    _process_image
+)
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.schemas.dataset.response import (
-    DatasetGetResponse
+    DatasetGetResponse,
+    DatasetUploadImageResponse,
+    DatasetUploadedResponse
 )
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.common import GenericMessage
 from app.schemas.dataset.request import DatasetDeleteRequest
+from app.core.exceptions import DatasetFileTypeException
 
 router = APIRouter()
 
@@ -45,6 +53,32 @@ async def create_dataset(
     Creates a new dataset with optional image and at least one owner.
     """
     return await dataset_service.create_dataset(current_user.id, dataset_in)
+
+
+@router.post("/{dataset_id}/image", response_model=DatasetUploadImageResponse)
+async def upload_image(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep, 
+    image_file: UploadFile = File(...)
+):
+    content, extension = await _process_image(image_file)
+    url = await dataset_service.upload_dataset_image(dataset_id, current_user, content, extension)
+    return DatasetUploadImageResponse(image_url=url)
+
+
+@router.post("/{dataset_id}/files", response_model=DatasetUploadedResponse)
+async def upload_csv(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep,
+    file: UploadFile = File(...)
+):
+    if not file.filename.endswith(".csv"):
+        raise DatasetFileTypeException("Only CSV files are allowed.")
+    
+    content = await file.read()
+    return await dataset_service.process_csv_upload(dataset_id, current_user, content, file.filename)
 
 
 @router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update a dataset")
