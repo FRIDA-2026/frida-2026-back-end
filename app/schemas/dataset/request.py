@@ -13,7 +13,7 @@ class DatasetBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     abstract: str = Field(..., min_length=1, max_length=500)
     description: str
-    keywords: List[str] = Field(..., min_length=3)
+    keywords: List[str] = Field(...)
     owners: List[OwnerCreate] = Field(..., min_length=1)
 
     @field_validator("keywords", mode="before")
@@ -32,14 +32,11 @@ class DatasetBase(BaseModel):
 
 
 class DatasetCreate(DatasetBase):
-    image_content: Optional[bytes] = None
-    image_extension: Optional[str] = None
     uploaded_by_user_id: int
 
 
 class DatasetUpdate(DatasetBase):
-    image_content: Optional[bytes] = None
-    image_extension: Optional[str] = None
+    pass
 
 
 class DatasetDeleteRequest(BaseModel):
