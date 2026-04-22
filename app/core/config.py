@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     APP_ENV: str = "local"
     STATIC_DIR: Path = BASE_DIR / "app" / "static"
     UPLOAD_DIR: Path = STATIC_DIR / "uploads" / "datasets"
-    TEMP_DIR: Path = BASE_DIR / "uploads" / "temp"
+    TEMP_DIR: Path = STATIC_DIR / "uploads" / "temp"
 
     ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     REFRESH_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
