@@ -51,29 +51,14 @@ class DatasetService:
 
 
     async def create_dataset(self, user_id: int, dataset_in) -> Dataset:
+        # ORCID validation
         await self._validate_all_orcids(dataset_in.owners)
-        
-        upload_path = settings.UPLOAD_DIR
-        image_url = None
-        file_name = None
-        
-        if dataset_in.image_content and dataset_in.image_extension:
-            file_name = f"{uuid.uuid4()}{dataset_in.image_extension}"
-            upload_path.mkdir(parents=True, exist_ok=True)
-            
-            try:
-                full_path = str(upload_path / file_name)
-                await self._write_file(full_path, dataset_in.image_content)
-                image_url = f"/static/uploads/datasets/{file_name}"
-            except Exception as e:
-                logger.error(f"Failed to write file: {e}")
-                raise InternalServerException("Could not save image.")
 
         db_dataset = Dataset(
             **dataset_in.model_dump(exclude={"owners", "image_content", "image_extension", "uploaded_by_user_id"}),
-            image_url=image_url,
             uploaded_by_user_id=user_id,
             is_deleted=False,
+            image_url=None, # will be filled in the image upload endpoint
         )
 
         # Add owners to the dataset
@@ -100,8 +85,6 @@ class DatasetService:
             return await self.repository.get_by_id(db_dataset.id)
         except Exception as e:
             await self.repository.db.rollback()
-            if file_name:
-                await self._remove_file(str(upload_path / file_name))
             logger.error(f"Critical Database Error during creation: {e}")
             raise InternalServerException("Could not create dataset. Please try again later.")
 
