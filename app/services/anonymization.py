@@ -24,6 +24,10 @@ class AnonymizationService:
         return await self._anonymize(dataset_id, columns, config, user)
     
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
+        # TODO: 'columns' is currently unused here as column validation might be handled exclusively by the frontend.
+        if not columns:
+            raise ValidationException(message="At least one column must be selected.")
+        
         strategy_cls = MaskingRegistry.get(algorithm)
         try:
             strategy_cls.params_schema(**params)
@@ -46,7 +50,7 @@ class AnonymizationService:
         dataset = await self.dataset_service.get_dataset(dataset_id, user)
  
         if not dataset.file_path:
-            raise DatasetValidationException 
+            raise DatasetValidationException(message="Dataset file path is missing.")
  
         output_path = self._generate_output_path(dataset.file_path)
  

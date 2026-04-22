@@ -4,7 +4,7 @@ import os
 import tempfile
 
 from app.services.anonymization import AnonymizationService
-from app.services.strategies import *
+
 
 
 def create_test_csv():
@@ -44,15 +44,15 @@ def build_override_service(path):
     return override
 
 
-def print_comparison(input_path, output_path):
-    original = pl.read_csv(input_path)
-    anonymized = pl.read_csv(output_path)
+# def print_comparison(input_path, output_path):
+#     original = pl.read_csv(input_path)
+#     anonymized = pl.read_csv(output_path)
 
-    print("\n---ORIGINAL---")
-    print(original)
+#     print("\n---ORIGINAL---")
+#     print(original)
 
-    print("\n---ANONYMIZED---")
-    print(anonymized)
+#     print("\n---ANONYMIZED---")
+#     print(anonymized)
 
 
 # tests
@@ -63,11 +63,11 @@ async def test_anonymization_proportional(
     test_user,
     normal_user_token_headers
 ):
-    input_path = create_test_csv()
-    output_path = None
-
     from app.main import app
     from app.api.v1.dependencies.services import get_anonymization_service
+
+    input_path = create_test_csv()
+    output_path = None
 
     app.dependency_overrides[get_anonymization_service] = build_override_service(input_path)
 
@@ -75,27 +75,27 @@ async def test_anonymization_proportional(
         response = await client.post(
             "/api/v1/anonymization/1/anonymize/proportional",
             headers=normal_user_token_headers,
-            json={
-                "columns": ["email", "lastname"],
-                "alpha": 0.5
-            }
+            json={"columns": ["email", "lastname"], "alpha": 0.5}
         )
 
         assert response.status_code == 200
         output_path = response.json()["output_path"]
         assert os.path.exists(output_path)
 
-        print("\n\nRESULT PROPORTIONAL")
-        print_comparison(input_path, output_path)
+        # print("\n\nRESULT PROPORTIONAL")
+        # print_comparison(input_path, output_path)
 
         df = pl.read_csv(output_path)
         assert "*" in df["email"][0]
         assert "*" in df["lastname"][0]
 
     finally:
-        for path in [input_path, output_path]:
-            if path and os.path.exists(path):
-                os.remove(path)
+            if get_anonymization_service in app.dependency_overrides:
+                del app.dependency_overrides[get_anonymization_service]
+            
+            for path in [input_path, output_path]:
+                if path and os.path.exists(path):
+                    os.remove(path)
 
 
 @pytest.mark.asyncio
@@ -127,8 +127,8 @@ async def test_anonymization_structure_aware(
         output_path = response.json()["output_path"]
         assert os.path.exists(output_path)
 
-        print("\n\nRESULT STRUCTURE AWARE")
-        print_comparison(input_path, output_path)
+        # print("\n\nRESULT STRUCTURE AWARE")
+        # print_comparison(input_path, output_path)
 
         df = pl.read_csv(output_path)
 

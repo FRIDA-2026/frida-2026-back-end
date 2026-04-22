@@ -8,9 +8,10 @@ import os
 import tempfile
 from fastapi import UploadFile
 from fastapi.responses import FileResponse
-from app.api.v1.dependencies.services import AnonymizationService
+from app.services.anonymization import AnonymizationService
 import anyio
 from app.schemas.anonymization import MaskingConfig
+from starlette.background import BackgroundTask
 
 async def create_user_debug(user_in: UserCreate, repository: UserRepository):
     """
@@ -63,10 +64,19 @@ async def anonymize_file_debug(
             columns,
             config
         )
+        
         return FileResponse(
             path=output_path,
             media_type="text/csv",
-            filename=f"anonymized_{file.filename}"
+            filename=f"anonymized_{file.filename}",
+            background=BackgroundTask(os.remove, output_path)
         )
+
+    except Exception as e:
+        if os.path.exists(output_path):
+            os.remove(output_path)
+        raise e 
+    
     finally:
-        os.remove(input_file.name)
+        if os.path.exists(input_file.name):
+            os.remove(input_file.name)

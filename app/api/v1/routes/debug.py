@@ -3,7 +3,6 @@ from app.schemas.user.request import UserCreate
 from app.api.v1.dependencies.services import UserRepositoryDep, AnonymizationServiceDep
 from app.api.v1.dependencies.permissions import AdminRequired
 from app.services.debug import create_user_debug, anonymize_file_debug
-import json
 from fastapi import  UploadFile, File, Form
 
 
@@ -31,12 +30,13 @@ async def anonymize_proportional_debug(
     """
     DEBUG - Upload a CSV and download it anonymized using Proportional Masking
     """
+    column_list = [c.strip() for c in columns.split(",") if c.strip()]
     return await anonymize_file_debug(
         file=file,
         service=service,
         method="proportional",
         params={"alpha": alpha},
-        columns=columns.split(",")
+        columns=column_list
     )
  
  
@@ -52,12 +52,13 @@ async def anonymize_structure_aware_debug(
     """
     DEBUG - Upload a CSV and download it anonymized using Structure Aware Masking
     """
+    column_list = [c.strip() for c in columns.split(",") if c.strip()]
     return await anonymize_file_debug(
         file=file,
         service=service,
         method="structure_aware",
         params={"p": p, "q": q},
-        columns=columns.split(",")
+        columns=column_list
     )
  
  

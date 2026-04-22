@@ -40,7 +40,7 @@ class MaskingStrategy(ABC):
     params_schema = None
 
     @abstractmethod
-    def apply(self, value: Any, context: dict | None = None) -> Any:
+    def apply(self, value: Any) -> Any:
         pass
 
     def apply_expr(self, col: pl.Expr) -> pl.Expr:
