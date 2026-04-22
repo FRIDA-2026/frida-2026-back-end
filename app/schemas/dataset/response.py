@@ -33,3 +33,12 @@ class DatasetGetResponse(BaseModel):
     image_url: Optional[str] = None
     uploaded_by: UserSummaryResponse
     is_deleted: bool
+
+
+class DatasetUploadImageResponse(BaseModel):
+    image_url: str
+
+
+class DatasetUploadedResponse(BaseModel):
+    status: str
+    message: str
