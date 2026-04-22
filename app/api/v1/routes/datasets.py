@@ -3,12 +3,12 @@ from fastapi import UploadFile, File
 
 from app.api.v1.dependencies.services import DatasetServiceDep
 from app.api.v1.dependencies.form_data import (
-    DatasetCreateDep, 
     DatasetUpdateDep,
     _process_image
 )
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
+from app.schemas.dataset.request import DatasetCreate
 from app.schemas.dataset.response import (
     DatasetGetResponse,
     DatasetUploadImageResponse,
@@ -47,7 +47,7 @@ async def list_datasets(
 @router.post("/", response_model=DatasetGetResponse, summary="Create a new dataset")
 async def create_dataset(
     current_user: CurrentUser,
-    dataset_in: DatasetCreateDep, 
+    dataset_in: DatasetCreate, 
     dataset_service: DatasetServiceDep):
     """
     Creates a new dataset with optional image and at least one owner.

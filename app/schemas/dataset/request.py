@@ -32,7 +32,7 @@ class DatasetBase(BaseModel):
 
 
 class DatasetCreate(DatasetBase):
-    uploaded_by_user_id: int
+    pass
 
 
 class DatasetUpdate(DatasetBase):

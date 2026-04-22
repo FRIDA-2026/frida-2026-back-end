@@ -71,7 +71,7 @@ class DatasetService:
         await self._validate_all_orcids(dataset_in.owners)
 
         db_dataset = Dataset(
-            **dataset_in.model_dump(exclude={"owners", "image_content", "image_extension", "uploaded_by_user_id"}),
+            **dataset_in.model_dump(exclude={"owners"}),
             uploaded_by_user_id=user_id,
             is_deleted=False,
             image_url=None, # will be filled in the image upload endpoint
@@ -126,7 +126,7 @@ class DatasetService:
     async def process_csv_upload(self, dataset_id: int, user: User, file_content: bytes, filename: str):
         dataset = await self.get_dataset(dataset_id, user)
 
-        temp_path = settings.TMP_DIR / f"{uuid.uuid4()}_{filename}"
+        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{filename}"
         await self._write_file(str(temp_path), file_content)
 
         # TODO: Call Celery Task
