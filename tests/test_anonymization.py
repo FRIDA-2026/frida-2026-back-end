@@ -201,3 +201,131 @@ async def test_anonymization_invalid_alpha(
     finally:
         if input_path and os.path.exists(input_path):
             os.remove(input_path)
+
+
+@pytest.mark.asyncio
+async def test_list_algorithms(
+    client,
+    test_user,
+    normal_user_token_headers
+):
+    response = await client.get(
+        "/api/v1/anonymization/algorithms",
+        headers=normal_user_token_headers
+    )
+ 
+    assert response.status_code == 200
+    data = response.json()
+    assert isinstance(data, list)
+    assert len(data) > 0
+ 
+    names = [algo["name"] for algo in data]
+    assert "proportional" in names
+    assert "structure_aware" in names
+ 
+    for algo in data:
+        assert "name" in algo
+        assert "display_name" in algo
+        assert "description" in algo
+        assert "params" in algo
+ 
+ 
+@pytest.mark.asyncio
+async def test_list_algorithms_unauthorized(client):
+    response = await client.get("/api/v1/anonymization/algorithms")
+    assert response.status_code == 401
+ 
+ 
+@pytest.mark.asyncio
+async def test_anon_config_valid_proportional(
+    client,
+    test_user,
+    normal_user_token_headers
+):
+    response = await client.post(
+        "/api/v1/anonymization/anon/config",
+        headers=normal_user_token_headers,
+        json={
+            "columns": ["email", "cpf"],
+            "algorithm": "proportional",
+            "params": {"alpha": 0.5}
+        }
+    )
+ 
+    assert response.status_code == 200
+    assert response.json()["message"] == "Configuration is valid."
+ 
+ 
+@pytest.mark.asyncio
+async def test_anon_config_valid_structure_aware(
+    client,
+    test_user,
+    normal_user_token_headers
+):
+    response = await client.post(
+        "/api/v1/anonymization/anon/config",
+        headers=normal_user_token_headers,
+        json={
+            "columns": ["email", "cpf"],
+            "algorithm": "structure_aware",
+            "params": {"p": 3, "q": 2}
+        }
+    )
+ 
+    assert response.status_code == 200
+    assert response.json()["message"] == "Configuration is valid."
+ 
+ 
+@pytest.mark.asyncio
+async def test_anon_config_invalid_algorithm(
+    client,
+    test_user,
+    normal_user_token_headers
+):
+    response = await client.post(
+        "/api/v1/anonymization/anon/config",
+        headers=normal_user_token_headers,
+        json={
+            "columns": ["email"],
+            "algorithm": "nonexistent_algorithm",
+            "params": {"alpha": 0.5}
+        }
+    )
+ 
+    assert response.status_code == 400
+ 
+ 
+@pytest.mark.asyncio
+async def test_anon_config_invalid_params(
+    client,
+    test_user,
+    normal_user_token_headers
+):
+    response = await client.post(
+        "/api/v1/anonymization/anon/config",
+        headers=normal_user_token_headers,
+        json={
+            "columns": ["email"],
+            "algorithm": "proportional",
+            "params": {"alpha": 2.0}
+        }
+    )
+ 
+    assert response.status_code == 400
+    data = response.json()
+    assert "details" in data["error"]
+    assert data["error"]["details"][0]["field"] == "alpha"
+ 
+ 
+@pytest.mark.asyncio
+async def test_anon_config_unauthorized(client):
+    response = await client.post(
+        "/api/v1/anonymization/anon/config",
+        json={
+            "columns": ["email"],
+            "algorithm": "proportional",
+            "params": {"alpha": 0.5}
+        }
+    )
+ 
+    assert response.status_code == 401
