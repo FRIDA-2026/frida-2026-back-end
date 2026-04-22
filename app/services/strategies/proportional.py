@@ -44,4 +44,6 @@ class ProportionalMasking(MaskingStrategy):
     def apply_expr(self, col: pl.Expr) -> pl.Expr:
         # map_elements is intentional here: the distributed masking algorithm
         # is stateful per character position and cannot be vectorized with Polars expressions
+        # This has a performance cost on large datasets compared to structure_aware,
+        # which uses native Polars vectorized operations.
         return col.cast(pl.Utf8).map_elements(self.apply, return_dtype=pl.Utf8)

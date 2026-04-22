@@ -27,7 +27,8 @@ async def anonymization_config(
     service.validate_config(request.columns, request.algorithm, request.params)
     return {"message": "Configuration is valid."}
 
-@router.post("/{dataset_id}/anonymize/proportional")
+#TODO - Integration with celery , file upload and file persistency
+@router.post("/{dataset_id}/anonymize/proportional" , summary="TODO - Integration with celery , file upload and file persistency")
 async def anonymize_proportional(
     dataset_id: int,
     request: ProportionalRequest,
@@ -42,8 +43,8 @@ async def anonymize_proportional(
         user=current_user
     )
  
- 
-@router.post("/{dataset_id}/anonymize/structure-aware")
+#TODO - Integration with celery , file upload and file persistency
+@router.post("/{dataset_id}/anonymize/structure-aware" , summary="TODO - Integration with celery , file upload and file persistency")
 async def anonymize_structure_aware(
     dataset_id: int,
     request: StructureAwareRequest,
