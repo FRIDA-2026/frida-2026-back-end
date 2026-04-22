@@ -16,7 +16,7 @@ from app.core.exceptions import (
 from app.core.config import settings
 from app.schemas.pagination import QueryOptions
 from app.schemas.pagination import PaginatedResponse
-from app.schemas.dataset.response import DatasetGetResponse
+from app.schemas.dataset.response import DatasetGetResponse, DatasetUploadedResponse
 from app.schemas.dataset.request import DatasetUpdate
 from app.schemas.common import GenericMessage
 from app.core.security import verify_password
@@ -29,6 +29,22 @@ logger = logging.getLogger(__name__)
 class DatasetService:
     def __init__(self, repository: DatasetRepository):
         self.repository = repository
+
+
+    async def _validate_all_orcids(self, owners):
+        orcids_to_validate = list(set(owner.orcid_id for owner in owners if owner.orcid_id))
+        if not orcids_to_validate: 
+            return
+        
+        tasks = [validate_orcid_exists(oid) for oid in orcids_to_validate]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        for i, result in enumerate(results):
+            if isinstance(result, Exception): 
+                raise result
+
+            if result is False:
+                raise DatasetValidationException(f"The ORCID '{orcids_to_validate[i]}' is invalid.")
 
 
     async def _write_file(self, path: str, content: bytes):
@@ -87,6 +103,38 @@ class DatasetService:
             await self.repository.db.rollback()
             logger.error(f"Critical Database Error during creation: {e}")
             raise InternalServerException("Could not create dataset. Please try again later.")
+        
+
+    async def upload_dataset_image(self, dataset_id: int, user: User, content: bytes, extension: str) -> str:
+        dataset = await self.get_dataset(dataset_id, user)
+
+        file_name = f"{uuid.uuid4()}{extension}"
+        upload_path = settings.UPLOAD_DIR / "datasets"
+        upload_path.mkdir(parents=True, exist_ok=True)
+
+        full_path = str(upload_path / file_name)
+        await self._write_file(full_path, content)
+
+        image_url = f"/static/uploads/datasets/{file_name}"
+        dataset.image_url = image_url
+
+        await self.repository.save(dataset)
+        await self.repository.db.commit()
+        return image_url
+    
+
+    async def process_csv_upload(self, dataset_id: int, user: User, file_content: bytes, filename: str):
+        dataset = await self.get_dataset(dataset_id, user)
+
+        temp_path = settings.TMP_DIR / f"{uuid.uuid4()}_{filename}"
+        await self._write_file(str(temp_path), file_content)
+
+        # TODO: Call Celery Task
+
+        return DatasetUploadedResponse(
+            status="processing",
+            message="File uploaded and processing started."
+        )
 
 
     async def get_dataset(self, dataset_id: int, current_user: User) -> Dataset:
@@ -214,18 +262,4 @@ class DatasetService:
             await self.repository.db.rollback()
             logger.error(f"Critical Database Error during deletion: {e}")
             raise InternalServerException("Deletion failed.")
-
-    async def _validate_all_orcids(self, owners):
-        orcids_to_validate = list(set(owner.orcid_id for owner in owners if owner.orcid_id))
-        if not orcids_to_validate: 
-            return
         
-        tasks = [validate_orcid_exists(oid) for oid in orcids_to_validate]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        for i, result in enumerate(results):
-            if isinstance(result, Exception): 
-                raise result
-    
-            if result is False:
-                raise DatasetValidationException(f"The ORCID '{orcids_to_validate[i]}' is invalid.")
