@@ -41,4 +41,5 @@ class DatasetUploadImageResponse(BaseModel):
 
 class DatasetUploadedResponse(BaseModel):
     status: str
+    task_id: str
     message: str
