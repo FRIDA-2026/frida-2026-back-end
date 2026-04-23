@@ -6,6 +6,8 @@ from app.schemas.anonymization import MaskingConfig
 from app.services.strategies import proportional, structure_aware
 from app.core.exceptions import DatasetValidationException, ColumnsNotFoundException, ValidationException
 from pydantic import ValidationError as PydanticValidationError
+from pathlib import Path
+import uuid
 
 logger = logging.getLogger(__name__)
 
@@ -90,4 +92,6 @@ class AnonymizationService:
 
 
     def _generate_output_path(self, input_path: str) -> str:
-        return input_path.replace(".csv", "_anonymized.csv")
+        path = Path(input_path)
+        unique_id = uuid.uuid4().hex[:8]
+        return str(path.with_stem(f"{path.stem}_anonymized_{unique_id}"))
