@@ -3,6 +3,7 @@ import os
 import uuid
 import asyncio
 import anyio
+from pathlib import Path
 
 from app.repositories.dataset import DatasetRepository
 from app.models.dataset import Dataset, Owner
@@ -21,6 +22,7 @@ from app.schemas.dataset.request import DatasetUpdate
 from app.schemas.common import GenericMessage
 from app.core.security import verify_password
 from app.core.orcid import validate_orcid_exists
+from app.core.celery_app import celery_app
 
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,9 @@ class DatasetService:
 
     async def _write_file(self, path: str, content: bytes):
         """Helper to write files in a threadpool to avoid blocking."""
+        file_path = Path(path)
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+
         def sync_write():
             with open(path, "wb") as f:
                 f.write(content)
@@ -124,16 +129,27 @@ class DatasetService:
     
 
     async def process_csv_upload(self, dataset_id: int, user: User, file_content: bytes, filename: str):
-        dataset = await self.get_dataset(dataset_id, user)
+        await self.get_dataset(dataset_id, user)
 
+        file_size_mb = len(file_content) / (1024 * 1024)
         temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{filename}"
         await self._write_file(str(temp_path), file_content)
 
-        # TODO: Call Celery Task
+        # Queue Segregation
+        queue_name = "small_datasets" if file_size_mb < 50 else "large_datasets"
+        routing_key = "dataset.small" if file_size_mb < 50 else "dataset.large"
+
+        task = celery_app.send_task(
+            "app.tasks.dataset.process_csv",
+            args=[dataset_id, str(temp_path)],
+            queue=queue_name,
+            routing_key=routing_key
+        )
 
         return DatasetUploadedResponse(
             status="processing",
-            message="File uploaded and processing started."
+            task_id=task.id,
+            message=f"File uploaded to {queue_name} queue."
         )
 
 
