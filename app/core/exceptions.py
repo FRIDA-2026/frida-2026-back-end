@@ -61,6 +61,9 @@ class DatasetFileTypeException(ValidationException):
     status_code = 400
     default_code = "dataset_file_type_error"
 
+class FileNotFoundException(NotFoundException):
+    default_code = "file_not_found"
+
 class InternalServerException(AppException):
     status_code = 500
     default_code = "internal_server_error"
