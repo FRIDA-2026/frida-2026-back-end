@@ -12,9 +12,13 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "FRIDA-API"
     APP_ENV: str = "local"
-    STATIC_DIR: Path = BASE_DIR / "app" / "static"
+    STATIC_DIR: Path = BASE_DIR / "static"
     UPLOAD_DIR: Path = STATIC_DIR / "uploads" / "datasets"
     TEMP_DIR: Path = STATIC_DIR / "uploads" / "temp"
+
+    # Celery
+    CELERY_BROKER_URL: str = "amqp://guest:guest@localhost:5672//"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
 
     ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     REFRESH_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
@@ -24,7 +28,6 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080 # 7 days
     DEBUG: bool = False
     RUN_SEED_DATA: bool = False
-    UPLOAD_DIR: Path = Path("static/uploads/datasets")
 
     # Email Settings
     MAIL_USERNAME: str | None = None
