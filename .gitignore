@@ -43,3 +43,22 @@ htmlcov/
 
 # Static files
 static/
+
+# AI assistants
+.codex
+.codex/
+.claude/
+.claude.json
+.cursor/
+.cursorignore
+.cursorrules
+.windsurf/
+.windsurfrules
+.aider*
+.continue/
+.copilot/
+.gemini/
+.qwen/
+.roo/
+.kilocode/
+.augment/

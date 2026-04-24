@@ -7,7 +7,7 @@ services:
       - POSTGRES_PASSWORD=postgres
       - POSTGRES_DB=frida
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
     - postgres_data:/var/lib/postgresql/data
     networks:
@@ -35,6 +35,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit
+    container_name: frida-mailpit
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+    networks:
+      - frida-network
 
 volumes:
   postgres_data:
