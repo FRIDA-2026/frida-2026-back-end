@@ -38,12 +38,12 @@ class AnonymizationService:
                 message="Invalid params for algorithm.",
                 details=[
                     {
-                        "field": error["loc"][0] if error["loc"] else "unknown",
+                        "field": ".".join(str(part) for part in error["loc"]) if error["loc"] else "unknown",
                         "message": error["msg"]
                     }
                     for error in e.errors()
                 ]
-            )
+            ) from e
 
 
     #CORE
@@ -63,7 +63,7 @@ class AnonymizationService:
             columns,
             config
         )
- 
+        #TODO
         return {"output_path": output_path}
 
     #streaming with polars

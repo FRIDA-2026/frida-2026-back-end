@@ -75,7 +75,7 @@ async def anonymize_file_debug(
     except Exception as e:
         if os.path.exists(output_path):
             os.remove(output_path)
-        raise e 
+        raise 
     
     finally:
         if os.path.exists(input_file.name):

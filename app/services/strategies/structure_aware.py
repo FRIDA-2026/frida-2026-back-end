@@ -45,7 +45,8 @@ class StructureAwareMasking(MaskingStrategy):
         if self.p + self.q >= n:
             return value
 
-        return value[:self.p] + "*" * (n - self.p - self.q) + value[-self.q:]
+        suffix = value[-self.q:] if self.q > 0 else ""
+        return value[:self.p] + "*" * (n - self.p - self.q) + suffix
     
     def apply_expr(self, col: pl.Expr) -> pl.Expr:
         p, q = self.p, self.q

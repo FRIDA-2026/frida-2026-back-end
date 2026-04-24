@@ -90,12 +90,12 @@ async def test_anonymization_proportional(
         assert "*" in df["lastname"][0]
 
     finally:
-            if get_anonymization_service in app.dependency_overrides:
-                del app.dependency_overrides[get_anonymization_service]
-            
-            for path in [input_path, output_path]:
-                if path and os.path.exists(path):
-                    os.remove(path)
+        if get_anonymization_service in app.dependency_overrides:
+            del app.dependency_overrides[get_anonymization_service]
+        
+        for path in [input_path, output_path]:
+            if path and os.path.exists(path):
+                os.remove(path)
 
 
 @pytest.mark.asyncio
@@ -169,6 +169,7 @@ async def test_anonymization_invalid_column(
         assert response.status_code == 400
 
     finally:
+        app.dependency_overrides.clear()
         if input_path and os.path.exists(input_path):
             os.remove(input_path)
 
@@ -199,6 +200,7 @@ async def test_anonymization_invalid_alpha(
         assert response.status_code == 422
 
     finally:
+        app.dependency_overrides.clear()
         if input_path and os.path.exists(input_path):
             os.remove(input_path)
 
