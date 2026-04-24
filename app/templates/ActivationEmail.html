@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frida 2026 - Activation Email</title>
+    <style>
+        :root {
+            --background: #f8fafc;
+            --foreground: #111827;
+            --card: #ffffff;
+            --card-border: rgba(59, 130, 246, 0.10);
+            --body-text: #334155;
+            --muted-text: #6b7280;
+            --soft-text: #9ca3af;
+            --blue: #1665d8;
+            --blue-bright: #2563eb;
+            --red: #dc2626;
+            --button: #111827;
+            --button-hover: #1f2937;
+            --info-bg: #f8fafc;
+            --info-border: #d8dee9;
+            --link-bg: #f8fafc;
+            --link-border: #d8dee9;
+            --link-color: #0057d9;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background: var(--background);
+            color: var(--foreground);
+            font-family: Arial, Helvetica, sans-serif;
+        }
+
+        a {
+            color: inherit;
+        }
+
+        .page {
+            width: 100%;
+            padding: 42px 16px 56px;
+            background: var(--background);
+        }
+
+        .container {
+            width: 100%;
+            max-width: 980px;
+            margin: 0 auto;
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: 18px;
+            box-shadow: 0 10px 35px rgba(15, 23, 42, 0.05);
+            overflow: hidden;
+        }
+
+        .inner {
+            padding: 48px 48px 44px;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .brand-icon {
+            width: 60px;
+            height: 60px;
+            border-radius: 10px;
+            background: var(--blue-bright);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .brand-icon svg {
+            width: 34px;
+            height: 34px;
+            display: block;
+        }
+
+        .brand-copy h1 {
+            margin: 0;
+            font-size: 32px;
+            line-height: 1.1;
+            font-weight: 700;
+            color: var(--foreground);
+        }
+
+        .brand-copy p {
+            margin: 8px 0 0;
+            font-size: 16px;
+            line-height: 1.4;
+            color: #4b5563;
+        }
+
+        .intro {
+            padding: 84px 0 66px;
+            text-align: center;
+        }
+
+        .intro-title {
+            margin: 0;
+            font-size: 46px;
+            line-height: 1.15;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: var(--foreground);
+        }
+
+        .intro-title .user {
+            color: var(--blue);
+        }
+
+        .intro-subtitle {
+            margin: 26px 0 0;
+            font-size: 28px;
+            line-height: 1.4;
+            color: #3f4b62;
+        }
+
+        .hero {
+            margin: 0 0 72px;
+            border-radius: 6px;
+            overflow: hidden;
+            background: linear-gradient(180deg, #175bb1 0%, #1972df 100%);
+        }
+
+        .hero-accent {
+            height: 10px;
+            background: var(--red);
+        }
+
+        .hero-body {
+            min-height: 280px;
+            padding: 48px 24px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+
+        .hero-title {
+            margin: 0;
+            font-size: 58px;
+            line-height: 1;
+            font-weight: 800;
+            color: #ffffff;
+            text-transform: uppercase;
+        }
+
+        .hero-subtitle {
+            margin: 20px 0 0;
+            font-size: 18px;
+            line-height: 1.5;
+            letter-spacing: 0.18em;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.86);
+        }
+
+        .content {
+            color: var(--body-text);
+            font-size: 22px;
+            line-height: 1.72;
+        }
+
+        .content p {
+            margin: 0 0 28px;
+        }
+
+        .content strong {
+            font-weight: 700;
+        }
+
+        .button-wrap {
+            padding: 14px 0 30px;
+            text-align: center;
+        }
+
+        .button {
+            display: inline-block;
+            min-width: 352px;
+            padding: 22px 28px;
+            border-radius: 14px;
+            background: var(--button);
+            color: #ffffff;
+            text-decoration: none;
+            font-size: 24px;
+            font-weight: 700;
+            line-height: 1.2;
+            box-shadow: 0 14px 28px rgba(15, 23, 42, 0.18);
+        }
+
+        .button:hover {
+            background: var(--button-hover);
+        }
+
+        .info-box {
+            margin: 8px 0 28px;
+            padding: 18px 18px 16px;
+            border-radius: 14px;
+            border: 1px solid var(--info-border);
+            background: var(--info-bg);
+        }
+
+        .info-box-title {
+            margin: 0 0 14px;
+            font-size: 20px;
+            line-height: 1.5;
+            font-weight: 400;
+            color: var(--foreground);
+        }
+
+        .info-box ul {
+            margin: 0;
+            padding-left: 30px;
+            color: var(--body-text);
+        }
+
+        .info-box li {
+            margin: 0 0 8px;
+            font-size: 18px;
+            line-height: 1.55;
+        }
+
+        .link-label {
+            margin: 30px 0 18px;
+            font-size: 18px;
+            line-height: 1.6;
+            color: var(--body-text);
+        }
+
+        .link-box {
+            padding: 22px 24px;
+            border-radius: 10px;
+            border: 1px solid var(--link-border);
+            background: var(--link-bg);
+            word-break: break-all;
+        }
+
+        .link-box a {
+            color: var(--link-color);
+            font-size: 17px;
+            line-height: 1.7;
+            text-decoration: none;
+        }
+
+        .divider {
+            width: 82%;
+            height: 1px;
+            margin: 78px auto 72px;
+            background: #e5e7eb;
+        }
+
+        .privacy {
+            margin: 0;
+            text-align: center;
+            font-size: 18px;
+            line-height: 1.7;
+            color: var(--muted-text);
+        }
+
+        .footer {
+            padding: 74px 0 8px;
+            text-align: center;
+        }
+
+        .footer p {
+            margin: 0 0 8px;
+            font-size: 18px;
+            line-height: 1.6;
+            color: var(--soft-text);
+        }
+
+        .footer .footer-title {
+            color: var(--body-text);
+        }
+
+        @media (max-width: 800px) {
+            .inner {
+                padding: 30px 24px 32px;
+            }
+
+            .intro {
+                padding: 56px 0 44px;
+            }
+
+            .intro-title {
+                font-size: 34px;
+            }
+
+            .intro-subtitle {
+                font-size: 22px;
+                margin-top: 18px;
+            }
+
+            .hero {
+                margin-bottom: 48px;
+            }
+
+            .hero-body {
+                min-height: 220px;
+            }
+
+            .hero-title {
+                font-size: 42px;
+            }
+
+            .hero-subtitle {
+                font-size: 14px;
+                letter-spacing: 0.12em;
+            }
+
+            .content {
+                font-size: 18px;
+            }
+
+            .button {
+                min-width: 0;
+                width: 100%;
+                font-size: 20px;
+            }
+
+            .info-box li,
+            .link-box a,
+            .privacy,
+            .footer p {
+                font-size: 16px;
+            }
+        }
+
+        @media (max-width: 560px) {
+            .page {
+                padding: 18px 10px 32px;
+            }
+
+            .container {
+                border-radius: 14px;
+            }
+
+            .inner {
+                padding: 22px 16px 24px;
+            }
+
+            .brand {
+                gap: 12px;
+            }
+
+            .brand-icon {
+                width: 48px;
+                height: 48px;
+            }
+
+            .brand-copy h1 {
+                font-size: 24px;
+            }
+
+            .brand-copy p {
+                font-size: 14px;
+            }
+
+            .intro {
+                padding: 42px 0 34px;
+            }
+
+            .intro-title {
+                font-size: 28px;
+            }
+
+            .intro-subtitle {
+                font-size: 18px;
+            }
+
+            .hero-body {
+                min-height: 180px;
+                padding: 34px 16px;
+            }
+
+            .hero-title {
+                font-size: 32px;
+            }
+
+            .hero-subtitle {
+                font-size: 12px;
+                letter-spacing: 0.1em;
+            }
+
+            .content {
+                font-size: 16px;
+                line-height: 1.7;
+            }
+
+            .button {
+                padding: 18px 20px;
+                font-size: 18px;
+            }
+
+            .info-box {
+                padding: 16px 14px 14px;
+            }
+
+            .info-box-title {
+                font-size: 18px;
+            }
+
+            .info-box ul {
+                padding-left: 22px;
+            }
+
+            .divider {
+                width: 92%;
+                margin: 52px auto 48px;
+            }
+
+            .footer {
+                padding-top: 46px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <div class="container">
+            <div class="inner">
+                <header class="brand">
+                    <div class="brand-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" role="presentation">
+                            <ellipse cx="12" cy="5" rx="6.5" ry="2.5" stroke="#ffffff" stroke-width="2"/>
+                            <path d="M5.5 5V11C5.5 12.3807 8.41015 13.5 12 13.5C15.5899 13.5 18.5 12.3807 18.5 11V5" stroke="#ffffff" stroke-width="2"/>
+                            <path d="M5.5 11V17C5.5 18.3807 8.41015 19.5 12 19.5C15.5899 19.5 18.5 18.3807 18.5 17V11" stroke="#ffffff" stroke-width="2"/>
+                        </svg>
+                    </div>
+                    <div class="brand-copy">
+                        <h1>Frida 2026</h1>
+                        <p>Anonymized Data Repository</p>
+                    </div>
+                </header>
+
+                <section class="intro">
+                    <h2 class="intro-title">Hello, <span class="user">{{ email }}</span></h2>
+                    <p class="intro-subtitle">Account activation for Frida 2026!</p>
+                </section>
+
+                <section class="hero">
+                    <div class="hero-accent"></div>
+                    <div class="hero-body">
+                        <h3 class="hero-title">FRIDA 2026</h3>
+                        <p class="hero-subtitle">Anonymized Dataset Repository Platform</p>
+                    </div>
+                </section>
+
+                <section class="content">
+                    <p>You are receiving this email because you created an account on the <strong>Frida 2026</strong> anonymized data repository platform.</p>
+                    <p>To complete your registration and gain access to the platform, you must activate your account by clicking the button below.</p>
+
+                    <div class="button-wrap">
+                        <a class="button" href="{{ activation_url }}">Activate my account</a>
+                    </div>
+
+                    <div class="info-box">
+                        <p class="info-box-title">Important information about your account:</p>
+                        <ul>
+                            <li>This activation link is only valid for 24 hours.</li>
+                            <li>If it expires, you can easily request a new one from the login page.</li>
+                            <li>Remember to keep your login details confidential and avoid sharing them.</li>
+                            <li>Once activated, you'll be able to publish or download anonymized datasets. If you didn't create this account, feel free to disregard this email.</li>
+                        </ul>
+                    </div>
+
+                    <p class="link-label">If you are having trouble clicking the button above, copy and paste the URL below into your web browser:</p>
+                    <div class="link-box">
+                        <a href="{{ activation_url }}">{{ activation_url }}</a>
+                    </div>
+                </section>
+
+                <div class="divider"></div>
+
+                <p class="privacy">We value your privacy. Please do not share this email or your login information with others.</p>
+
+                <footer class="footer">
+                    <p class="footer-title">Frida 2026 - Anonymized Data Repository</p>
+                    <p>State University of Ceara - UECE</p>
+                    <p>Av Silas Munguba 1700</p>
+                    <p>CEP: 60740-000 - Fortaleza, CE</p>
+                    <p>Copyright &copy; 2026</p>
+                </footer>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
