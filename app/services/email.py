@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 class EmailService:
     @staticmethod
-    async def send_activation_email(email_to: str, token: str):
+    async def send_activation_email(email_to: str, token: str, first_name: str, last_name: str):
 
         if not all([settings.MAIL_SERVER,settings.MAIL_USERNAME,settings.MAIL_PASSWORD,settings.MAIL_FROM]):
             logger.warning("Email service not configured. Skipping sending activation email.")
@@ -30,14 +30,15 @@ class EmailService:
             TEMPLATE_FOLDER=BASE_DIR / 'templates',
         )
         
-        activation_url = f"{settings.FRONTEND_URL}/activate?token={token}"
+        activation_url = f"{settings.BACKEND_URL}/api/v1/users/activate?token={token}"
 
         message = MessageSchema(
             subject="email verification",
             recipients=[email_to],
             template_body={
                 "activation_url": activation_url, 
-                "email": email_to
+                "email": email_to,
+                "name": f"{first_name} {last_name}"
             },
             subtype=MessageType.html
         )

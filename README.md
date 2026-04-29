@@ -86,7 +86,11 @@ MAIL_SSL_TLS=False
 USE_CREDENTIALS=True
 VALIDATE_CERTS=True
 
+CELERY_BROKER_URL=
+CELERY_RESULT_BACKEND=
+
 FRONTEND_URL=
+BACKEND_URL=
 ```
 
 Adjust the values according to your database and SMTP configuration.
