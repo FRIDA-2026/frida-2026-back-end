@@ -1,10 +1,10 @@
 from sqlalchemy import (
     String, 
     Text, 
-    CheckConstraint, 
     Table,
     Column,
-    ForeignKey
+    ForeignKey,
+    JSON
 )
 from sqlalchemy.orm import (
     Mapped, 
@@ -12,7 +12,6 @@ from sqlalchemy.orm import (
     validates,
     relationship
 )
-from sqlalchemy.dialects.postgresql import ARRAY
 from typing import Optional, List, TYPE_CHECKING
 
 from app.models.base import BaseModel
@@ -34,14 +33,11 @@ dataset_owners = Table(
 class Dataset(BaseModel):
     __tablename__ = "datasets"
 
-    __table_args__ = (
-        CheckConstraint("cardinality(keywords) >= 3", name="check_keywords_number"),
-    )
 
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     abstract: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
-    keywords: Mapped[List[str]] = mapped_column(ARRAY(String), nullable=False)
+    keywords: Mapped[List[str]] = mapped_column(JSON, nullable=False)
     keywords_number: Mapped[int] = mapped_column(nullable=False)
     owners_number: Mapped[int] = mapped_column(nullable=False)
     image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)

@@ -4,7 +4,7 @@ from pydantic import ValidationError
 import os
 import json
 
-from app.schemas.dataset.request import DatasetCreate, DatasetUpdate, DatasetUpdateJson
+from app.schemas.dataset.request import DatasetCreate, DatasetUpdate
 from app.api.v1.dependencies.auth import CurrentUser
 from app.schemas.dataset.request import OwnerCreate
 from app.core.exceptions import (
@@ -65,7 +65,6 @@ async def get_dataset_form_data(
 ) -> DatasetCreate:
     
     owners = _parse_owners_json(owners_json)
-    content, extension = await _process_image(image_file)
 
     try:
         return DatasetCreate(
@@ -73,30 +72,7 @@ async def get_dataset_form_data(
             abstract=abstract,
             description=description,
             keywords=[k.strip() for k in keywords.split(",") if k.strip()],
-            image_content=content,
-            image_extension=extension,
             owners=owners,
-            uploaded_by_user_id=current_user.id,
-        )
-    except ValidationError as e:
-        raise DatasetValidationException(message=e.errors()[0]["msg"])
-
-
-async def get_dataset_update_json(
-    title: str,
-    abstract: str,
-    description: str,
-    keywords: List[str],
-    owners: List[OwnerCreate],
-) -> DatasetUpdateJson:
-    """Process dataset update from JSON body."""
-    try:
-        return DatasetUpdateJson(
-            title=title,
-            abstract=abstract,
-            description=description,
-            keywords=keywords,
-            owners=owners
         )
     except ValidationError as e:
         raise DatasetValidationException(message=e.errors()[0]["msg"])
@@ -122,7 +98,6 @@ async def get_dataset_update_form_data(
 ) -> DatasetUpdate:
     
     owners = _parse_owners_json(owners_json)
-    content, extension = await _process_image(image_file)
 
     try:
         return DatasetUpdate(
@@ -130,8 +105,6 @@ async def get_dataset_update_form_data(
             abstract=abstract,
             description=description,
             keywords=[k.strip() for k in keywords.split(",") if k.strip()],
-            image_content=content,
-            image_extension=extension,
             owners=owners
         )
     except ValidationError as e:
@@ -140,7 +113,6 @@ async def get_dataset_update_form_data(
 
 DatasetCreateDep = Annotated[DatasetCreate, Depends(get_dataset_form_data)]
 DatasetUpdateDep = Annotated[DatasetUpdate, Depends(get_dataset_update_form_data)]
-DatasetUpdateJsonDep = Annotated[DatasetUpdateJson, Depends(get_dataset_update_json)]
 UpdateImageDep = Annotated[Optional[Tuple[bytes, str]], Depends(get_dataset_update_image)]
 ValidatedImage = Annotated[Optional[Tuple[bytes, str]], Depends(get_validated_image)]
 CsvFile = Annotated[UploadFile, Depends(valid_csv_file)]
