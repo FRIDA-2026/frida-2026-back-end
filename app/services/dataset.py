@@ -118,7 +118,7 @@ class DatasetService:
         dataset = await self.get_dataset(dataset_id, user)
 
         file_name = f"{uuid.uuid4()}{extension}"
-        upload_path = settings.UPLOAD_DIR / "datasets"
+        upload_path = settings.UPLOAD_DIR
         upload_path.mkdir(parents=True, exist_ok=True)
 
         full_path = (upload_path / file_name)
@@ -259,7 +259,7 @@ class DatasetService:
             old_image_path = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
 
         file_name = f"{uuid.uuid4()}{extension}"
-        upload_path = settings.UPLOAD_DIR / "datasets"
+        upload_path = settings.UPLOAD_DIR
         upload_path.mkdir(parents=True, exist_ok=True)
 
         full_path = upload_path / file_name

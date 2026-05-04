@@ -1,8 +1,3 @@
-"""
-Testes abrangentes para Datasets - Services, Routes, e Repository
-Todos os testes aqui são válidos e funcionando com o projeto atual.
-"""
-
 import pytest
 import io
 import json
@@ -21,11 +16,9 @@ from tests.conftest import async_session_test
 # ==================== REPOSITORY TESTS ====================
 
 class TestDatasetRepository:
-    """Testes para a camada de repositório"""
-
     @pytest.mark.asyncio
     async def test_repository_save_dataset(self, test_user):
-        """Teste: Salvar dataset no banco"""
+        """Test: Save dataset on the database"""
         async with async_session_test() as session:
             repo = DatasetRepository(session)
             
@@ -48,7 +41,7 @@ class TestDatasetRepository:
 
     @pytest.mark.asyncio
     async def test_repository_get_by_id(self, test_user):
-        """Teste: Recuperar dataset por ID"""
+        """Test: Get dataset by ID"""
         async with async_session_test() as session:
             dataset = Dataset(
                 title="Fetchable Dataset",
@@ -74,7 +67,7 @@ class TestDatasetRepository:
 
     @pytest.mark.asyncio
     async def test_repository_get_by_id_deleted(self, test_user):
-        """Teste: Não retorna dataset deletado"""
+        """Test: Do not return deleted dataset"""
         async with async_session_test() as session:
             dataset = Dataset(
                 title="Deleted Dataset",
@@ -98,7 +91,7 @@ class TestDatasetRepository:
 
     @pytest.mark.asyncio
     async def test_repository_list_pagination(self, test_user):
-        """Teste: Listar com paginação"""
+        """Test: List with pagination"""
         async with async_session_test() as session:
             for i in range(5):
                 dataset = Dataset(
@@ -123,7 +116,7 @@ class TestDatasetRepository:
 
     @pytest.mark.asyncio
     async def test_repository_get_owner_by_orcid(self, test_user):
-        """Teste: Recuperar owner por ORCID"""
+        """Test: Get owner by ORCID"""
         async with async_session_test() as session:
             owner = Owner(
                 first_name="Jane",
@@ -141,7 +134,7 @@ class TestDatasetRepository:
 
     @pytest.mark.asyncio
     async def test_repository_list_excludes_deleted(self, test_user):
-        """Teste: Listar exclui datasets deletados"""
+        """Test: List excludes deleted datasets"""
         async with async_session_test() as session:
             for i in range(3):
                 dataset = Dataset(
@@ -152,7 +145,7 @@ class TestDatasetRepository:
                     keywords_number=3,
                     owners_number=0,
                     uploaded_by_user_id=test_user.id,
-                    is_deleted=(i == 2),  # último é deletado
+                    is_deleted=(i == 2),
                 )
                 session.add(dataset)
             await session.commit()
@@ -168,11 +161,9 @@ class TestDatasetRepository:
 # ==================== SERVICE TESTS ====================
 
 class TestDatasetService:
-    """Testes para a camada de serviço"""
-
     @pytest.mark.asyncio
     async def test_service_create_dataset(self, test_user):
-        """Teste: Criar dataset via serviço"""
+        """Test: Create dataset via service"""
         mock_repo = MagicMock()
         mock_repo.save = AsyncMock()
         mock_repo.db = AsyncMock()
@@ -198,7 +189,7 @@ class TestDatasetService:
 
     @pytest.mark.asyncio
     async def test_service_validate_orcids(self):
-        """Teste: Validação de ORCID"""
+        """Test: Validate ORCID"""
         mock_repo = MagicMock()
         service = DatasetService(mock_repo)
         
@@ -210,7 +201,7 @@ class TestDatasetService:
 
     @pytest.mark.asyncio
     async def test_service_get_dataset_success(self, test_user):
-        """Teste: Recuperar dataset do serviço"""
+        """Test: Get dataset via service"""
         async with async_session_test() as session:
             dataset = Dataset(
                 title="Service Get Test",
@@ -235,7 +226,7 @@ class TestDatasetService:
 
     @pytest.mark.asyncio
     async def test_service_get_dataset_not_found(self, test_user):
-        """Teste: 404 ao recuperar dataset inexistente"""
+        """Test: 404 when retrieving non-existent dataset"""
         async with async_session_test() as session:
             repo = DatasetRepository(session)
             service = DatasetService(repo)
@@ -245,7 +236,7 @@ class TestDatasetService:
 
     @pytest.mark.asyncio
     async def test_service_list_datasets(self, test_user):
-        """Teste: Listar datasets do serviço"""
+        """Test: List datasets via service"""
         async with async_session_test() as session:
             for i in range(3):
                 dataset = Dataset(
@@ -274,7 +265,7 @@ class TestDatasetService:
 # ==================== API ROUTES TESTS ====================
 
 class TestDatasetsAPI:
-    """Testes para as rotas da API"""
+    """Tests for API routes"""
 
     @pytest.fixture
     def auth_headers(self, test_user):
@@ -285,7 +276,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_create_dataset_api_json(self, client: AsyncClient, auth_headers):
-        """Teste: POST /datasets com JSON"""
+        """Test: POST /datasets with JSON"""
         with patch("app.services.dataset.validate_orcid_exists", return_value=True):
             payload = {
                 "title": "API Test Dataset",
@@ -308,7 +299,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_get_dataset_api(self, client: AsyncClient, auth_headers, db_dataset):
-        """Teste: GET /datasets/{id}"""
+        """Test: GET /datasets/{id}"""
         response = await client.get(
             f"{settings.API_V1_STR}/datasets/{db_dataset.id}",
             headers=auth_headers
@@ -320,7 +311,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_get_dataset_not_found_api(self, client: AsyncClient, auth_headers):
-        """Teste: GET /datasets/{id} - não encontrado"""
+        """Test: GET /datasets/{id} - not found"""
         response = await client.get(
             f"{settings.API_V1_STR}/datasets/99999",
             headers=auth_headers
@@ -330,7 +321,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_list_datasets_api(self, client: AsyncClient, auth_headers, db_dataset):
-        """Teste: GET /datasets"""
+        """Test: GET /datasets"""
         response = await client.get(
             f"{settings.API_V1_STR}/datasets/",
             headers=auth_headers
@@ -343,7 +334,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_update_dataset_api(self, client: AsyncClient, auth_headers, db_dataset):
-        """Teste: PUT /datasets/{id}"""
+        """Test: PUT /datasets/{id}"""
         with patch("app.services.dataset.validate_orcid_exists", return_value=True):
             payload = {
                 "title": "Updated Title",
@@ -365,7 +356,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_delete_dataset_api_success(self, client: AsyncClient, auth_headers, db_dataset):
-        """Teste: POST /datasets/{id}/delete - sucesso"""
+        """Test: POST /datasets/{id}/delete - success"""
         payload = {"password": "password123"}
         
         response = await client.post(
@@ -379,7 +370,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_delete_dataset_api_wrong_password(self, client: AsyncClient, auth_headers, db_dataset):
-        """Teste: POST /datasets/{id}/delete - senha errada"""
+        """Test: POST /datasets/{id}/delete - wrong password"""
         payload = {"password": "wrong_password"}
         
         response = await client.post(
@@ -392,7 +383,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_upload_image_api(self, client: AsyncClient, auth_headers, db_dataset):
-        """Teste: POST /datasets/{id}/image"""
+        """Test: POST /datasets/{id}/image"""
         image_content = b"\x89PNG\r\n\x1a\n" + b"fake_png"
         
         with patch("app.services.dataset.DatasetService._save_file_async"):
@@ -408,7 +399,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_upload_csv_api(self, client: AsyncClient, auth_headers, db_dataset):
-        """Teste: POST /datasets/{id}/files"""
+        """Test: POST /datasets/{id}/files"""
         csv_content = b"col1,col2\n1,2\n3,4"
         
         with patch("app.core.celery_app.celery_app.send_task", return_value=MagicMock(id="task-123")):
@@ -425,7 +416,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_create_dataset_validation_keywords(self, client: AsyncClient, auth_headers):
-        """Teste: Validação - keywords insuficientes"""
+        """Test: Validation - insufficient keywords"""
         payload = {
             "title": "Bad Dataset",
             "abstract": "Abstract.",
@@ -444,7 +435,7 @@ class TestDatasetsAPI:
 
     @pytest.mark.asyncio
     async def test_create_dataset_validation_no_owners(self, client: AsyncClient, auth_headers):
-        """Teste: Validação - sem donos"""
+        """Test: Validation - no owners"""
         payload = {
             "title": "Bad Dataset",
             "abstract": "Abstract.",
@@ -465,7 +456,7 @@ class TestDatasetsAPI:
 # ==================== INTEGRATION TESTS ====================
 
 class TestDatasetsIntegration:
-    """Testes de integração completos"""
+    """Integration tests for dataset operations"""
 
     @pytest.fixture
     def auth_headers(self, test_user):
@@ -475,8 +466,8 @@ class TestDatasetsIntegration:
 
     @pytest.mark.asyncio
     async def test_full_dataset_workflow(self, client: AsyncClient, auth_headers):
-        """Teste: Workflow completo - criar, ler, atualizar, deletar"""
-        # 1. Criar
+        """Test: Full dataset workflow - create, read, update, delete"""
+        # 1. Create
         with patch("app.services.dataset.validate_orcid_exists", return_value=True):
             create_payload = {
                 "title": "Workflow Dataset",
@@ -494,7 +485,7 @@ class TestDatasetsIntegration:
             assert response.status_code == 200
             dataset_id = response.json()["id"]
         
-        # 2. Ler
+        # 2. Read
         response = await client.get(
             f"{settings.API_V1_STR}/datasets/{dataset_id}",
             headers=auth_headers
@@ -502,7 +493,7 @@ class TestDatasetsIntegration:
         assert response.status_code == 200
         assert response.json()["title"] == "Workflow Dataset"
         
-        # 3. Atualizar
+        # 3. Update
         with patch("app.services.dataset.validate_orcid_exists", return_value=True):
             update_payload = {
                 "title": "Updated Workflow Dataset",
@@ -520,7 +511,7 @@ class TestDatasetsIntegration:
             assert response.status_code == 200
             assert response.json()["title"] == "Updated Workflow Dataset"
         
-        # 4. Deletar
+        # 4. Delete
         response = await client.post(
             f"{settings.API_V1_STR}/datasets/{dataset_id}/delete",
             json={"password": "password123"},
@@ -528,7 +519,7 @@ class TestDatasetsIntegration:
         )
         assert response.status_code == 200
         
-        # 5. Verificar que foi deletado
+        # 5. Verify that it was deleted
         response = await client.get(
             f"{settings.API_V1_STR}/datasets/{dataset_id}",
             headers=auth_headers
@@ -537,7 +528,7 @@ class TestDatasetsIntegration:
 
     @pytest.mark.asyncio
     async def test_multiple_owners_workflow(self, client: AsyncClient, auth_headers):
-        """Teste: Workflow com múltiplos donos"""
+        """Test: Workflow with multiple owners"""
         with patch("app.services.dataset.validate_orcid_exists", return_value=True):
             payload = {
                 "title": "Multi-Owner Dataset",
