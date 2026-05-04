@@ -1,14 +1,14 @@
 from fastapi import APIRouter
-from fastapi import UploadFile, File
 
 from app.api.v1.dependencies.services import DatasetServiceDep
 from app.api.v1.dependencies.form_data import (
-    DatasetUpdateDep,
-    _process_image
+    CsvFile,
+    ValidatedImage,
+    UpdateImageDep
 )
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
-from app.schemas.dataset.request import DatasetCreate
+from app.schemas.dataset.request import DatasetCreate, DatasetUpdateJson
 from app.schemas.dataset.response import (
     DatasetGetResponse,
     DatasetUploadImageResponse,
@@ -17,7 +17,6 @@ from app.schemas.dataset.response import (
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.common import GenericMessage
 from app.schemas.dataset.request import DatasetDeleteRequest
-from app.core.exceptions import DatasetFileTypeException
 
 router = APIRouter()
 
@@ -60,39 +59,64 @@ async def upload_image(
     current_user: CurrentUser,
     dataset_id: int,
     dataset_service: DatasetServiceDep, 
-    image_file: UploadFile = File(...)
+    image_data: ValidatedImage
 ):
-    content, extension = await _process_image(image_file)
+    """
+    Uploads an image for the specified dataset.
+    """
+    content, extension = image_data
     url = await dataset_service.upload_dataset_image(dataset_id, current_user, content, extension)
     return DatasetUploadImageResponse(image_url=url)
-
 
 @router.post("/{dataset_id}/files", response_model=DatasetUploadedResponse)
 async def upload_csv(
     current_user: CurrentUser,
     dataset_id: int,
     dataset_service: DatasetServiceDep,
-    file: UploadFile = File(...)
+    file: CsvFile
 ):
-    if not file.filename.endswith(".csv"):
-        raise DatasetFileTypeException("Only CSV files are allowed.")
+    """
+    Uploads a CSV file to the specified dataset. The file must have a .csv extension.
+    """
+    return await dataset_service.process_csv_upload(
+        dataset_id=dataset_id,
+        user=current_user,
+        file_reader=file,
+        filename=file.filename
+    )
     
-    content = await file.read()
-    return await dataset_service.process_csv_upload(dataset_id, current_user, content, file.filename)
 
 
-@router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update a dataset")
-async def update_dataset(
+@router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update dataset data (JSON)")
+async def update_dataset_data(
     current_user: CurrentUser,
     dataset_id: int,
-    dataset_in: DatasetUpdateDep,
+    dataset_in: DatasetUpdateJson,
     dataset_service: DatasetServiceDep
 ):
     """
-    Updates an existing dataset. All fields defined in the update payload are required. 
-    Owners must always be provided; sending an empty list will remove all existing owners.
+    Updates dataset data via JSON body (title, abstract, description, keywords, owners).
+    All fields are required when updating.
     """
     return await dataset_service.update_dataset(current_user, dataset_id, dataset_in)
+
+
+@router.put("/{dataset_id}/image", response_model=DatasetUploadImageResponse)
+async def update_dataset_image(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep,
+    image_data: UpdateImageDep
+):
+    """
+    Updates the image for the specified dataset. Accepts image files in form-data format.
+    Supported formats: JPG, JPEG, PNG (max 5MB).
+    """
+    if not image_data:
+        return DatasetUploadImageResponse(image_url="")
+    content, extension = image_data
+    url = await dataset_service.update_dataset_image(dataset_id, current_user, content, extension)
+    return DatasetUploadImageResponse(image_url=url)
 
 
 @router.post("/{dataset_id}/delete", response_model=GenericMessage, summary="Delete a dataset")
