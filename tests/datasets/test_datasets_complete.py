@@ -398,6 +398,17 @@ class TestDatasetsAPI:
             assert "image_url" in data
 
     @pytest.mark.asyncio
+    async def test_upload_image_api_no_file(self, client: AsyncClient, auth_headers, db_dataset):
+        """Test: POST /datasets/{id}/image - no file provided"""
+        response = await client.post(
+            f"{settings.API_V1_STR}/datasets/{db_dataset.id}/image",
+            headers=auth_headers
+        )
+        
+        # Should reject with 400 (validation error), not silently accept with 200
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
     async def test_upload_csv_api(self, client: AsyncClient, auth_headers, db_dataset):
         """Test: POST /datasets/{id}/files"""
         csv_content = b"col1,col2\n1,2\n3,4"
