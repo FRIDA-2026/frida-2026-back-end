@@ -32,6 +32,7 @@ def upgrade() -> None:
     sa.Column('image_url', sa.String(length=512), nullable=True),
     sa.Column('uploaded_by_user_id', sa.Integer(), nullable=False),
     sa.Column('is_deleted', sa.Boolean(), nullable=False),
+    sa.Column('file_path', sa.String(length=512), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.CheckConstraint('cardinality(keywords) >= 3', name='check_keywords_number'),
