@@ -1,10 +1,11 @@
 from celery import Celery
 from kombu import Queue, Exchange
+from app.core.config import settings
 
 celery_app = Celery(
     "dataset_processor",
-    broker="amqp://guest:guest@rabbitmq:5672//",
-    backend="redis://redis:6379/0",
+    broker=settings.CELERY_BROKER_URL,
+    backend=settings.CELERY_RESULT_BACKEND,
     include=["app.tasks.dataset"]
 )
 
