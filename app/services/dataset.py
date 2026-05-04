@@ -122,14 +122,23 @@ class DatasetService:
         upload_path.mkdir(parents=True, exist_ok=True)
 
         full_path = (upload_path / file_name)
-        await self._save_file_async(full_path, content)
+        
+        try:
+            await self._save_file_async(full_path, content)
 
-        image_url = f"/static/uploads/datasets/{file_name}"
-        dataset.image_url = image_url
+            image_url = f"/static/uploads/datasets/{file_name}"
+            dataset.image_url = image_url
 
-        await self.repository.save(dataset)
-        await self.repository.db.commit()
-        return image_url
+            await self.repository.save(dataset)
+            await self.repository.db.commit()
+            
+            logger.info(f"Dataset {dataset_id} image uploaded successfully")
+            return image_url
+        except Exception as e:
+            await self.repository.db.rollback()
+            await self._remove_file(str(full_path))
+            logger.error(f"Failed to upload dataset image: {e}")
+            raise InternalServerException("Could not upload the image.")
     
 
     def _get_queue_config(self, file_size_mb: float) -> tuple[str, str]:
