@@ -13,7 +13,6 @@ dependencies = [
     "polars>=1.40.0",
     "pwdlib[argon2]>=0.3.0",
     "pyjwt>=2.11.0",
-    "rabbitmq>=0.2.0",
     "redis>=7.4.0",
     "sqlalchemy>=2.0.46",
 ]
