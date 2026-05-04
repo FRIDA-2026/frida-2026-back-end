@@ -9,6 +9,7 @@ from app.api.v1.dependencies.form_data import (
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.schemas.dataset.request import DatasetCreate, DatasetUpdateJson
+from app.core.exceptions import DatasetValidationException
 from app.schemas.dataset.response import (
     DatasetGetResponse,
     DatasetUploadImageResponse,
@@ -65,7 +66,7 @@ async def upload_image(
     Uploads an image for the specified dataset.
     """
     if not image_data:
-        return DatasetUploadImageResponse(image_url="")
+        raise DatasetValidationException("Image file is required for upload.")
     content, extension = image_data
     url = await dataset_service.upload_dataset_image(dataset_id, current_user, content, extension)
     return DatasetUploadImageResponse(image_url=url)
