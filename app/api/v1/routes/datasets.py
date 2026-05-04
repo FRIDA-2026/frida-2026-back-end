@@ -64,6 +64,8 @@ async def upload_image(
     """
     Uploads an image for the specified dataset.
     """
+    if not image_data:
+        return DatasetUploadImageResponse(image_url="")
     content, extension = image_data
     url = await dataset_service.upload_dataset_image(dataset_id, current_user, content, extension)
     return DatasetUploadImageResponse(image_url=url)
