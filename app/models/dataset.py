@@ -47,6 +47,7 @@ class Dataset(BaseModel):
     image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     uploaded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     is_deleted: Mapped[bool] = mapped_column(default=False, nullable=False)
+    file_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)  # Path to processed CSV file for auditing
 
     # Relationships
     owners: Mapped[List["Owner"]] = relationship(
