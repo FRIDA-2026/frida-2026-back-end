@@ -50,7 +50,8 @@ services:
     env_file:
       - .env.docker
     volumes:
-    - dataset_uploads:/app/static/uploads # Volume for temporary files
+      - dataset_uploads:/app/static/uploads
+      - dataset_temp:/app/.temp
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,6 +65,7 @@ services:
       - .env.docker
     volumes:
       - dataset_uploads:/app/static/uploads
+      - dataset_temp:/app/.temp
     depends_on:
       - rabbitmq
       - redis
@@ -77,6 +79,7 @@ services:
       - .env.docker
     volumes:
       - dataset_uploads:/app/static/uploads
+      - dataset_temp:/app/.temp
     depends_on:
       - rabbitmq
       - redis
@@ -98,6 +101,7 @@ services:
 volumes:
   postgres_data:
   dataset_uploads:
+  dataset_temp:
 
 networks:
   frida-network:
