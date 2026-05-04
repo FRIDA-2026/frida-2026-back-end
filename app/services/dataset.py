@@ -163,19 +163,26 @@ class DatasetService:
             f"Enqueuing dataset {dataset_id}: {file_size_mb:.2f}MB to {queue_name}"
         )
 
-        # Store file path in dataset for auditing
+        # Enqueue task before persisting to database
+        # If broker is unavailable, we fail before commit and avoid orphaned file_path
+        try:
+            task = celery_app.send_task(
+                "app.tasks.dataset.process_csv",
+                args=[dataset_id, str(temp_path)],
+                queue=queue_name,
+                routing_key=routing_key
+            )
+            logger.info(f"Dataset {dataset_id} task enqueued with ID: {task.id}")
+        except Exception as e:
+            # Clean up file if task enqueue failed
+            await self._remove_file(str(temp_path))
+            logger.error(f"Failed to enqueue dataset {dataset_id}: {e}")
+            raise InternalServerException("Could not enqueue file processing. Please try again later.")
+
+        # persist file_path to database after successful task enqueue
         dataset.file_path = str(temp_path)
         await self.repository.save(dataset)
         await self.repository.db.commit()
-
-        task = celery_app.send_task(
-            "app.tasks.dataset.process_csv",
-            args=[dataset_id, str(temp_path)],
-            queue=queue_name,
-            routing_key=routing_key
-        )
-
-        logger.info(f"Dataset {dataset_id} task enqueued with ID: {task.id}")
 
         return DatasetUploadedResponse(
             status="processing",
