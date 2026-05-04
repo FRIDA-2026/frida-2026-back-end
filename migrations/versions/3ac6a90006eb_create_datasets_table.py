@@ -9,7 +9,6 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = '3ac6a90006eb'
@@ -26,7 +25,7 @@ def upgrade() -> None:
     sa.Column('title', sa.String(length=255), nullable=False),
     sa.Column('abstract', sa.String(length=500), nullable=False),
     sa.Column('description', sa.Text(), nullable=False),
-    sa.Column('keywords', postgresql.ARRAY(sa.String()), nullable=False),
+    sa.Column('keywords', sa.JSON(), nullable=False),
     sa.Column('keywords_number', sa.Integer(), nullable=False),
     sa.Column('owners_number', sa.Integer(), nullable=False),
     sa.Column('image_url', sa.String(length=512), nullable=True),
@@ -35,7 +34,6 @@ def upgrade() -> None:
     sa.Column('file_path', sa.String(length=512), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint('cardinality(keywords) >= 3', name='check_keywords_number'),
     sa.ForeignKeyConstraint(['uploaded_by_user_id'], ['users.id'], ),
     sa.PrimaryKeyConstraint('id')
     )
