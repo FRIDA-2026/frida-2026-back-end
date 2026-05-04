@@ -59,7 +59,7 @@ async def db_dataset(test_user):
             title="Initial Dataset",
             abstract="This is a test abstract with enough words.",
             description="Description",
-            keywords="test, initial, dataset",
+            keywords=["test", "initial", "dataset"],
             keywords_number=3,
             owners_number=0,
             uploaded_by_user_id=test_user.id,
