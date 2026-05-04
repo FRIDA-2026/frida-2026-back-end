@@ -4,6 +4,7 @@ import uuid
 import asyncio
 import anyio
 from pathlib import Path
+from typing import Protocol
 
 from app.repositories.dataset import DatasetRepository
 from app.models.dataset import Dataset, Owner
@@ -18,7 +19,6 @@ from app.core.config import settings
 from app.schemas.pagination import QueryOptions
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.dataset.response import DatasetGetResponse, DatasetUploadedResponse
-from app.schemas.dataset.request import DatasetUpdate
 from app.schemas.common import GenericMessage
 from app.core.security import verify_password
 from app.core.orcid import validate_orcid_exists
@@ -27,6 +27,9 @@ from app.core.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
+
+class FileAsyncReader(Protocol):
+    async def read(self, size:int) -> bytes: ...
 
 class DatasetService:
     def __init__(self, repository: DatasetRepository):
@@ -49,15 +52,11 @@ class DatasetService:
                 raise DatasetValidationException(f"The ORCID '{orcids_to_validate[i]}' is invalid.")
 
 
-    async def _write_file(self, path: str, content: bytes):
-        """Helper to write files in a threadpool to avoid blocking."""
-        file_path = Path(path)
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-
-        def sync_write():
-            with open(path, "wb") as f:
-                f.write(content)
-        await anyio.to_thread.run_sync(sync_write)
+    async def _save_file_async(self, path: Path, content: bytes):
+        """Helper to save files."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        async with await anyio.open_file(str(path), "wb") as f:
+            await f.write(content)
         
     
     async def _remove_file(self, path: str):
@@ -72,6 +71,7 @@ class DatasetService:
 
 
     async def create_dataset(self, user_id: int, dataset_in) -> Dataset:
+        """Create a new dataset with owners and persist to database."""
         # ORCID validation
         await self._validate_all_orcids(dataset_in.owners)
 
@@ -80,6 +80,7 @@ class DatasetService:
             uploaded_by_user_id=user_id,
             is_deleted=False,
             image_url=None, # will be filled in the image upload endpoint
+            file_path=None,  # will be filled during CSV upload
         )
 
         # Add owners to the dataset
@@ -102,8 +103,11 @@ class DatasetService:
 
         try:
             await self.repository.save(db_dataset)
+            await self.repository.db.flush()  # Generate ID without committing
+            dataset_id = db_dataset.id  # Capture ID
             await self.repository.db.commit()
-            return await self.repository.get_by_id(db_dataset.id)
+            logger.info(f"Dataset created with ID: {dataset_id}")
+            return db_dataset  # Return the persisted object without additional query
         except Exception as e:
             await self.repository.db.rollback()
             logger.error(f"Critical Database Error during creation: {e}")
@@ -117,8 +121,8 @@ class DatasetService:
         upload_path = settings.UPLOAD_DIR / "datasets"
         upload_path.mkdir(parents=True, exist_ok=True)
 
-        full_path = str(upload_path / file_name)
-        await self._write_file(full_path, content)
+        full_path = (upload_path / file_name)
+        await self._save_file_async(full_path, content)
 
         image_url = f"/static/uploads/datasets/{file_name}"
         dataset.image_url = image_url
@@ -128,16 +132,41 @@ class DatasetService:
         return image_url
     
 
-    async def process_csv_upload(self, dataset_id: int, user: User, file_content: bytes, filename: str):
-        await self.get_dataset(dataset_id, user)
+    def _get_queue_config(self, file_size_mb: float) -> tuple[str, str]:
+        """Determine queue name and routing key based on file size."""
+        is_large = file_size_mb >= 50
+        queue = "large_datasets" if is_large else "small_datasets"
+        routing_key = "dataset.large" if is_large else "dataset.small"
+        return queue, routing_key
 
-        file_size_mb = len(file_content) / (1024 * 1024)
+    async def process_csv_upload(self, dataset_id: int, user: User, file_reader: FileAsyncReader, filename: str):
+        """Upload and enqueue a CSV file for processing."""
+        dataset = await self.get_dataset(dataset_id, user)
+
         temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{filename}"
-        await self._write_file(str(temp_path), file_content)
+        temp_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Writing file in disk in chunks to avoid memory issues
+        file_size_bytes = 0
+        async with await anyio.open_file(str(temp_path), "wb") as f:
+            while True:
+                chunk = await file_reader.read(1024 * 1024) # Read in 1MB chunks
+                if not chunk:
+                    break
+                await f.write(chunk)
+                file_size_bytes += len(chunk)
+        
+        file_size_mb = file_size_bytes / (1024 * 1024)
+        queue_name, routing_key = self._get_queue_config(file_size_mb)
 
-        # Queue Segregation
-        queue_name = "small_datasets" if file_size_mb < 50 else "large_datasets"
-        routing_key = "dataset.small" if file_size_mb < 50 else "dataset.large"
+        logger.info(
+            f"Enqueuing dataset {dataset_id}: {file_size_mb:.2f}MB to {queue_name}"
+        )
+
+        # Store file path in dataset for auditing
+        dataset.file_path = str(temp_path)
+        await self.repository.save(dataset)
+        await self.repository.db.commit()
 
         task = celery_app.send_task(
             "app.tasks.dataset.process_csv",
@@ -146,12 +175,13 @@ class DatasetService:
             routing_key=routing_key
         )
 
+        logger.info(f"Dataset {dataset_id} task enqueued with ID: {task.id}")
+
         return DatasetUploadedResponse(
             status="processing",
             task_id=task.id,
-            message=f"File uploaded to {queue_name} queue."
+            message=f"File uploaded to {queue_name} queue. Size: {file_size_mb:.2f}MB"
         )
-
 
     async def get_dataset(self, dataset_id: int, current_user: User) -> Dataset:
         dataset = await self.repository.get_by_id(dataset_id)
@@ -178,7 +208,8 @@ class DatasetService:
         )
 
 
-    async def update_dataset(self, user: User, dataset_id: int, dataset_in: DatasetUpdate) -> Dataset:
+    async def update_dataset(self, user: User, dataset_id: int, dataset_in) -> Dataset:
+        """Update dataset data (title, abstract, description, keywords, owners)."""
         db_dataset = await self.repository.get_by_id(dataset_id)
 
         if not db_dataset or (user.role != UserRole.ADMIN and db_dataset.uploaded_by_user_id != user.id):
@@ -186,29 +217,11 @@ class DatasetService:
         
         await self._validate_all_orcids(dataset_in.owners)
 
-        old_image_path = None
-        new_file_name = None
-        image_url = db_dataset.image_url
-
-        if dataset_in.image_content and dataset_in.image_extension:
-            new_file_name = f"{uuid.uuid4()}{dataset_in.image_extension}"
-            if db_dataset.image_url:
-                old_image_path = str(settings.UPLOAD_DIR / db_dataset.image_url.split("/")[-1])
-
-            try:
-                full_path = str(settings.UPLOAD_DIR / new_file_name)
-                await self._write_file(full_path, dataset_in.image_content)
-                image_url = f"/static/uploads/datasets/{new_file_name}"
-            except Exception as e:
-                logger.error(f"Failed to save image: {e}")
-                raise InternalServerException("Could not save the image.")
-        
         try:
             db_dataset.title = dataset_in.title
             db_dataset.abstract = dataset_in.abstract
             db_dataset.description = dataset_in.description
             db_dataset.keywords = dataset_in.keywords
-            db_dataset.image_url = image_url
 
             new_owners = []
             for owner_schema in dataset_in.owners:
@@ -228,18 +241,48 @@ class DatasetService:
 
             await self.repository.save(db_dataset)
             await self.repository.db.commit()
+            
+            logger.info(f"Dataset {dataset_id} data updated successfully")
+            return db_dataset
+        
+        except Exception as e:
+            await self.repository.db.rollback()
+            logger.error(f"Critical Database Error during dataset update: {e}")
+            raise InternalServerException("Could not update dataset. Please try again later.")
+
+    async def update_dataset_image(self, dataset_id: int, user: User, content: bytes, extension: str) -> str:
+        """Update or replace the image of an existing dataset."""
+        dataset = await self.get_dataset(dataset_id, user)
+
+        old_image_path = None
+        if dataset.image_url:
+            old_image_path = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
+
+        file_name = f"{uuid.uuid4()}{extension}"
+        upload_path = settings.UPLOAD_DIR / "datasets"
+        upload_path.mkdir(parents=True, exist_ok=True)
+
+        full_path = upload_path / file_name
+        
+        try:
+            await self._save_file_async(full_path, content)
+            image_url = f"/static/uploads/datasets/{file_name}"
+            dataset.image_url = image_url
+
+            await self.repository.save(dataset)
+            await self.repository.db.commit()
+            
+            logger.info(f"Dataset {dataset_id} image updated successfully")
 
             if old_image_path:
                 await self._remove_file(old_image_path)
             
-            return await self.repository.get_by_id(db_dataset.id)
-        
+            return image_url
         except Exception as e:
             await self.repository.db.rollback()
-            if new_file_name:
-                await self._remove_file(str(settings.UPLOAD_DIR / new_file_name))
-            logger.error(f"Critical Database Error during update: {e}")
-            raise InternalServerException("Update failed.")
+            await self._remove_file(str(full_path))
+            logger.error(f"Failed to update dataset image: {e}")
+            raise InternalServerException("Could not update the image.")
 
     async def delete_dataset(
         self,
