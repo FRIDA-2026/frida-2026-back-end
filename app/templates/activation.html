@@ -1,286 +1,239 @@
-<!DOCTYPE html>
-<html lang="en">
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Frida 2026 - Activation Email</title>
-    <style>
-        :root {
-            --background: #f8fafc;
-            --foreground: #111827;
-            --card: #ffffff;
-            --card-border: rgba(59, 130, 246, 0.10);
-            --body-text: #334155;
-            --muted-text: #6b7280;
-            --soft-text: #9ca3af;
-            --blue: #1665d8;
-            --blue-bright: #2563eb;
-            --red: #dc2626;
-            --button: #111827;
-            --button-hover: #1f2937;
-            --info-bg: #f8fafc;
-            --info-border: #d8dee9;
-            --link-bg: #f8fafc;
-            --link-border: #d8dee9;
-            --link-color: #0057d9;
-        }
-
-        * { box-sizing: border-box; }
-
-        body {
-            margin: 0;
-            padding: 0;
-            background: var(--background);
-            color: var(--foreground);
-            font-family: Arial, Helvetica, sans-serif;
-        }
-
-        a { color: inherit; }
-
-        .page {
-            width: 100%;
-            padding: 42px 16px 56px;
-            background: var(--background);
-        }
-
-        .container {
-            width: 100%;
-            max-width: 980px;
-            margin: 0 auto;
-            background: var(--card);
-            border: 1px solid var(--card-border);
-            border-radius: 18px;
-            box-shadow: 0 10px 35px rgba(15, 23, 42, 0.05);
-            overflow: hidden;
-        }
-
-        .inner { padding: 48px 48px 44px; }
-
-        .brand { display: flex; align-items: center; gap: 16px; }
-
-        .brand-icon {
-            width: 60px; height: 60px;
-            border-radius: 10px;
-            background: var(--blue-bright);
-            display: flex; align-items: center; justify-content: center;
-            flex-shrink: 0;
-        }
-
-        .brand-icon svg { width: 34px; height: 34px; display: block; }
-
-        .brand-copy h1 {
-            margin: 0; font-size: 32px; line-height: 1.1;
-            font-weight: 700; color: var(--foreground);
-        }
-
-        .brand-copy p {
-            margin: 8px 0 0; font-size: 16px; line-height: 1.4; color: #4b5563;
-        }
-
-        .intro { padding: 84px 0 66px; text-align: center; }
-
-        .intro-title {
-            margin: 0; font-size: 46px; line-height: 1.15;
-            font-weight: 700; letter-spacing: -0.02em; color: var(--foreground);
-        }
-
-        .intro-title .user { color: var(--blue); }
-
-        .intro-subtitle {
-            margin: 26px 0 0; font-size: 28px; line-height: 1.4; color: #3f4b62;
-        }
-
-        .hero {
-            margin: 0 0 72px; border-radius: 6px; overflow: hidden;
-            background: linear-gradient(180deg, #175bb1 0%, #1972df 100%);
-        }
-
-        .hero-accent { height: 10px; background: var(--red); }
-
-        .hero-body {
-            min-height: 280px; padding: 48px 24px;
-            display: flex; flex-direction: column;
-            align-items: center; justify-content: center; text-align: center;
-        }
-
-        .hero-title {
-            margin: 0; font-size: 58px; line-height: 1;
-            font-weight: 800; color: #ffffff; text-transform: uppercase;
-        }
-
-        .hero-subtitle {
-            margin: 20px 0 0; font-size: 18px; line-height: 1.5;
-            letter-spacing: 0.18em; text-transform: uppercase;
-            color: rgba(255, 255, 255, 0.86);
-        }
-
-        .content { color: var(--body-text); font-size: 22px; line-height: 1.72; }
-        .content p { margin: 0 0 28px; }
-        .content strong { font-weight: 700; }
-
-        .button-wrap { padding: 14px 0 30px; text-align: center; }
-
-        .button {
-            display: inline-block; min-width: 352px;
-            padding: 22px 28px; border-radius: 14px;
-            background: var(--button); color: #ffffff;
-            text-decoration: none; font-size: 24px;
-            font-weight: 700; line-height: 1.2;
-            box-shadow: 0 14px 28px rgba(15, 23, 42, 0.18);
-        }
-
-        .button:hover { background: var(--button-hover); }
-
-        .info-box {
-            margin: 8px 0 28px; padding: 18px 18px 16px;
-            border-radius: 14px; border: 1px solid var(--info-border);
-            background: var(--info-bg);
-        }
-
-        .info-box-title {
-            margin: 0 0 14px; font-size: 20px;
-            line-height: 1.5; font-weight: 400; color: var(--foreground);
-        }
-
-        .info-box ul { margin: 0; padding-left: 30px; color: var(--body-text); }
-        .info-box li { margin: 0 0 8px; font-size: 18px; line-height: 1.55; }
-
-        .link-label {
-            margin: 30px 0 18px; font-size: 18px;
-            line-height: 1.6; color: var(--body-text);
-        }
-
-        .link-box {
-            padding: 22px 24px; border-radius: 10px;
-            border: 1px solid var(--link-border);
-            background: var(--link-bg); word-break: break-all;
-        }
-
-        .link-box a {
-            color: var(--link-color); font-size: 17px;
-            line-height: 1.7; text-decoration: none;
-        }
-
-        .divider {
-            width: 82%; height: 1px;
-            margin: 78px auto 72px; background: #e5e7eb;
-        }
-
-        .privacy {
-            margin: 0; text-align: center;
-            font-size: 18px; line-height: 1.7; color: var(--muted-text);
-        }
-
-        .footer { padding: 74px 0 8px; text-align: center; }
-        .footer p { margin: 0 0 8px; font-size: 18px; line-height: 1.6; color: var(--soft-text); }
-        .footer .footer-title { color: var(--body-text); }
-
-        @media (max-width: 800px) {
-            .inner { padding: 30px 24px 32px; }
-            .intro { padding: 56px 0 44px; }
-            .intro-title { font-size: 34px; }
-            .intro-subtitle { font-size: 22px; margin-top: 18px; }
-            .hero { margin-bottom: 48px; }
-            .hero-body { min-height: 220px; }
-            .hero-title { font-size: 42px; }
-            .hero-subtitle { font-size: 14px; letter-spacing: 0.12em; }
-            .content { font-size: 18px; }
-            .button { min-width: 0; width: 100%; font-size: 20px; }
-            .info-box li, .link-box a, .privacy, .footer p { font-size: 16px; }
-        }
-
-        @media (max-width: 560px) {
-            .page { padding: 18px 10px 32px; }
-            .container { border-radius: 14px; }
-            .inner { padding: 22px 16px 24px; }
-            .brand { gap: 12px; }
-            .brand-icon { width: 48px; height: 48px; }
-            .brand-copy h1 { font-size: 24px; }
-            .brand-copy p { font-size: 14px; }
-            .intro { padding: 42px 0 34px; }
-            .intro-title { font-size: 28px; }
-            .intro-subtitle { font-size: 18px; }
-            .hero-body { min-height: 180px; padding: 34px 16px; }
-            .hero-title { font-size: 32px; }
-            .hero-subtitle { font-size: 12px; letter-spacing: 0.1em; }
-            .content { font-size: 16px; line-height: 1.7; }
-            .button { padding: 18px 20px; font-size: 18px; }
-            .info-box { padding: 16px 14px 14px; }
-            .info-box-title { font-size: 18px; }
-            .info-box ul { padding-left: 22px; }
-            .divider { width: 92%; margin: 52px auto 48px; }
-            .footer { padding-top: 46px; }
-        }
-    </style>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="x-apple-disable-message-reformatting" />
+  <title>Frida 2026 - Activation Email</title>
+  <!--[if mso]>
+  <noscript>
+    <xml>
+      <o:OfficeDocumentSettings>
+        <o:PixelsPerInch>96</o:PixelsPerInch>
+      </o:OfficeDocumentSettings>
+    </xml>
+  </noscript>
+  <![endif]-->
+  <style type="text/css">
+    body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    img { -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }
+    a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; }
+    @media only screen and (max-width: 980px) {
+      .email-container { width: 100% !important; }
+      .stack-on-mobile { display: block !important; width: 100% !important; }
+      .mobile-padding { padding-left: 20px !important; padding-right: 20px !important; }
+      .hero-title-mobile { font-size: 36px !important; }
+      .btn-mobile { width: 100% !important; min-width: 0 !important; }
+      .hide-on-mobile { display: none !important; }
+    }
+  </style>
 </head>
-<body>
-    <div class="page">
-        <div class="container">
-            <div class="inner">
-                <header class="brand">
-                    <div class="brand-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" role="presentation">
-                            <ellipse cx="12" cy="5" rx="6.5" ry="2.5" stroke="#ffffff" stroke-width="2"/>
-                            <path d="M5.5 5V11C5.5 12.3807 8.41015 13.5 12 13.5C15.5899 13.5 18.5 12.3807 18.5 11V5" stroke="#ffffff" stroke-width="2"/>
-                            <path d="M5.5 11V17C5.5 18.3807 8.41015 19.5 12 19.5C15.5899 19.5 18.5 18.3807 18.5 17V11" stroke="#ffffff" stroke-width="2"/>
-                        </svg>
-                    </div>
-                    <div class="brand-copy">
-                        <h1>Frida 2026</h1>
-                        <p>Anonymized Data Repository</p>
-                    </div>
-                </header>
 
-                <section class="intro">
-                    <h2 class="intro-title">Hello, <span class="user">{{ name }}</span></h2>
-                    <p class="intro-subtitle">Account activation for Frida 2026!</p>
-                </section>
+<body style="margin:0; padding:0; background-color:#f8fafc; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;">
 
-                <section class="hero">
-                    <div class="hero-accent"></div>
-                    <div class="hero-body">
-                        <h3 class="hero-title">FRIDA 2026</h3>
-                        <p class="hero-subtitle">Anonymized Dataset Repository Platform</p>
-                    </div>
-                </section>
+  
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color:#f8fafc;">
+    <tr>
+      <td align="center" style="padding:42px 16px 56px;">
 
-                <section class="content">
-                    <p>You are receiving this email because you created an account on the <strong>Frida 2026</strong> anonymized data repository platform.</p>
-                    <p>To complete your registration and gain access to the platform, you must activate your account by clicking the button below.</p>
+        
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="980" class="email-container" style="background-color:#ffffff; border:1px solid #dde3ed; border-radius:18px; overflow:hidden;">
 
-                    <div class="button-wrap">
-                        <a class="button" href="{{ activation_url }}">Activate my account</a>
-                    </div>
+          
+          <tr>
+            <td style="padding:40px 48px 0 48px;" class="mobile-padding">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  
+                  <td width="60" valign="middle" style="padding-right:16px;">
+                    <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="60" height="60">
+                      <tr>
+                        <td align="center" valign="middle" width="60" height="60" style="background-color:#2563eb; border-radius:10px; width:60px; height:60px;">
+                          <!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" style="height:60px;v-text-anchor:middle;width:60px;" arcsize="16%" stroke="f" fillcolor="#2563eb"><w:anchorlock/><center style="color:#ffffff;font-family:sans-serif;font-size:18px;font-weight:bold;">DB</center></v:roundrect><![endif]-->
+                          <!--[if !mso]><!-->
+                          <div style="width:60px; height:60px; background-color:#2563eb; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; line-height:0;">
+                            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;">
+                              <ellipse cx="12" cy="5" rx="6.5" ry="2.5" stroke="#ffffff" stroke-width="2"/>
+                              <path d="M5.5 5V11C5.5 12.3807 8.41015 13.5 12 13.5C15.5899 13.5 18.5 12.3807 18.5 11V5" stroke="#ffffff" stroke-width="2"/>
+                              <path d="M5.5 11V17C5.5 18.3807 8.41015 19.5 12 19.5C15.5899 19.5 18.5 18.3807 18.5 17V11" stroke="#ffffff" stroke-width="2"/>
+                            </svg>
+                          </div>
+                          <!--<![endif]-->
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  
+                  <td valign="middle">
+                    <p style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:26px; font-weight:700; color:#111827; line-height:1.1;">Frida 2026</p>
+                    <p style="margin:6px 0 0; font-family:Arial, Helvetica, sans-serif; font-size:15px; color:#4b5563; line-height:1.4;">Anonymized Data Repository</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
 
-                    <div class="info-box">
-                        <p class="info-box-title">Important information about your account:</p>
-                        <ul>
-                            <li>This activation link is only valid for 24 hours.</li>
-                            <li>If it expires, you can easily request a new one from the login page.</li>
-                            <li>Remember to keep your login details confidential and avoid sharing them.</li>
-                            <li>Once activated, you'll be able to publish or download anonymized datasets. If you didn't create this account, feel free to disregard this email.</li>
-                        </ul>
-                    </div>
+          
+          <tr>
+            <td align="center" style="padding:72px 48px 56px;" class="mobile-padding">
+              <h2 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:42px; line-height:1.15; font-weight:700; color:#111827; letter-spacing:-0.01em;">
+                Hello, <span style="color:#1665d8;">{{ name }}</span>
+              </h2>
+              <p style="margin:22px 0 0; font-family:Arial, Helvetica, sans-serif; font-size:24px; line-height:1.4; color:#3f4b62;">
+                Account activation for Frida 2026!
+              </p>
+            </td>
+          </tr>
 
-                    <p class="link-label">If you are having trouble clicking the button above, copy and paste the URL below into your web browser:</p>
-                    <div class="link-box">
-                        <a href="{{ activation_url }}">{{ activation_url }}</a>
-                    </div>
-                </section>
+          
+          <tr>
+            <td style="padding:0 48px 64px;" class="mobile-padding">
 
-                <div class="divider"></div>
+              
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  <td height="10" style="background-color:#dc2626; font-size:1px; line-height:1px;">&nbsp;</td>
+                </tr>
+              </table>
 
-                <p class="privacy">We value your privacy. Please do not share this email or your login information with others.</p>
+              
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  <td align="center" style="background-color:#1972df; padding:52px 24px;">
+                    
+                    <!--[if gte mso 9]>
+                    <v:rect xmlns:v="urn:schemas-microsoft-com:vml" fill="true" stroke="false" style="width:884px;">
+                      <v:fill type="gradient" color="#175bb1" color2="#1972df" angle="270" />
+                      <v:textbox inset="0,0,0,0"><![endif]-->
+                    <h3 style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:52px; line-height:1; font-weight:800; color:#ffffff; text-transform:uppercase; letter-spacing:0.01em;" class="hero-title-mobile">FRIDA 2026</h3>
+                    <p style="margin:20px 0 0; font-family:Arial, Helvetica, sans-serif; font-size:16px; line-height:1.5; letter-spacing:0.18em; text-transform:uppercase; color:rgba(255,255,255,0.86);">Anonymized Dataset Repository Platform</p>
+                    <!--[if gte mso 9]></v:textbox></v:rect><![endif]-->
+                  </td>
+                </tr>
+              </table>
 
-                <footer class="footer">
-                    <p class="footer-title">Frida 2026 - Anonymized Data Repository</p>
-                    <p>State University of Ceara - UECE</p>
-                    <p>Av Silas Munguba 1700</p>
-                    <p>CEP: 60740-000 - Fortaleza, CE</p>
-                    <p>Copyright &copy; 2026</p>
-                </footer>
-            </div>
-        </div>
-    </div>
+            </td>
+          </tr>
+
+          
+          <tr>
+            <td style="padding:0 48px;" class="mobile-padding">
+
+              <p style="margin:0 0 26px; font-family:Arial, Helvetica, sans-serif; font-size:20px; line-height:1.72; color:#334155;">
+                You are receiving this email because you created an account on the <strong>Frida 2026</strong> anonymized data repository platform.
+              </p>
+
+              <p style="margin:0 0 26px; font-family:Arial, Helvetica, sans-serif; font-size:20px; line-height:1.72; color:#334155;">
+                To complete your registration and gain access to the platform, you must activate your account by clicking the button below.
+              </p>
+
+              
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  <td align="center" style="padding:16px 0 32px;">
+                    <!--[if mso]>
+                    <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="{{ activation_url }}" style="height:60px;v-text-anchor:middle;width:320px;" arcsize="14%" stroke="f" fillcolor="#111827">
+                      <w:anchorlock/>
+                      <center style="color:#ffffff;font-family:Arial,sans-serif;font-size:22px;font-weight:bold;">Activate my account</center>
+                    </v:roundrect>
+                    <![endif]-->
+                    <!--[if !mso]><!-->
+                    <a href="{{ activation_url }}" class="btn-mobile" style="display:inline-block; min-width:320px; padding:20px 28px; border-radius:14px; background-color:#111827; color:#ffffff; text-decoration:none; font-family:Arial, Helvetica, sans-serif; font-size:22px; font-weight:700; line-height:1.2; text-align:center; mso-hide:all;">Activate my account</a>
+                    <!--<![endif]-->
+                  </td>
+                </tr>
+              </table>
+
+              
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="border:1px solid #d8dee9; border-radius:14px; background-color:#f8fafc;">
+                <tr>
+                  <td style="padding:20px 22px;">
+                    <p style="margin:0 0 14px; font-family:Arial, Helvetica, sans-serif; font-size:18px; line-height:1.5; font-weight:400; color:#111827;">Important information about your account:</p>
+                    <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                      <tr>
+                        <td style="padding-left:6px;">
+                          
+                          <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                            <tr>
+                              <td width="20" valign="top" style="font-family:Arial,sans-serif; font-size:17px; color:#334155; line-height:1.55; padding-bottom:8px;">&bull;</td>
+                              <td style="font-family:Arial,sans-serif; font-size:17px; color:#334155; line-height:1.55; padding-bottom:8px;">This activation link is only valid for <strong>24 hours</strong>.</td>
+                            </tr>
+                            <tr>
+                              <td width="20" valign="top" style="font-family:Arial,sans-serif; font-size:17px; color:#334155; line-height:1.55; padding-bottom:8px;">&bull;</td>
+                              <td style="font-family:Arial,sans-serif; font-size:17px; color:#334155; line-height:1.55; padding-bottom:8px;">If it expires, you can easily request a new one from the login page.</td>
+                            </tr>
+                            <tr>
+                              <td width="20" valign="top" style="font-family:Arial,sans-serif; font-size:17px; color:#334155; line-height:1.55; padding-bottom:8px;">&bull;</td>
+                              <td style="font-family:Arial,sans-serif; font-size:17px; color:#334155; line-height:1.55; padding-bottom:8px;">Remember to keep your login details <strong>confidential</strong> and avoid sharing them.</td>
+                            </tr>
+                            <tr>
+                              <td width="20" valign="top" style="font-family:Arial,sans-serif; font-size:17px; color:#334155; line-height:1.55;">&bull;</td>
+                              <td style="font-family:Arial,sans-serif; font-size:17px; color:#334155; line-height:1.55;">Once activated, you'll be able to publish or download anonymized datasets. If you didn't create this account, feel free to disregard this email.</td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              
+              <p style="margin:28px 0 16px; font-family:Arial, Helvetica, sans-serif; font-size:17px; line-height:1.6; color:#334155;">
+                If you are having trouble clicking the button above, copy and paste the URL below into your web browser:
+              </p>
+
+              
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="border:1px solid #d8dee9; border-radius:10px; background-color:#f8fafc;">
+                <tr>
+                  <td style="padding:20px 22px; word-break:break-all;">
+                    <a href="{{ activation_url }}" style="color:#0057d9; font-family:Arial, Helvetica, sans-serif; font-size:16px; line-height:1.7; text-decoration:none;">{{ activation_url }}</a>
+                  </td>
+                </tr>
+              </table>
+
+            </td>
+          </tr>
+
+          
+          <tr>
+            <td style="padding:72px 9% 64px;">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  <td height="1" style="background-color:#e5e7eb; font-size:1px; line-height:1px;">&nbsp;</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          
+          <tr>
+            <td align="center" style="padding:0 48px 64px;" class="mobile-padding">
+              <p style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:17px; line-height:1.7; color:#6b7280; text-align:center;">
+                We value your privacy. Please do not share this email or your login information with others.
+              </p>
+            </td>
+          </tr>
+
+          
+          <tr>
+            <td align="center" style="padding:0 48px 48px;" class="mobile-padding">
+              <p style="margin:0 0 8px; font-family:Arial, Helvetica, sans-serif; font-size:17px; line-height:1.6; color:#334155; text-align:center; font-weight:600;">Frida 2026 - Anonymized Data Repository</p>
+              <p style="margin:0 0 6px; font-family:Arial, Helvetica, sans-serif; font-size:16px; line-height:1.6; color:#9ca3af; text-align:center;">State University of Ceara - UECE</p>
+              <p style="margin:0 0 6px; font-family:Arial, Helvetica, sans-serif; font-size:16px; line-height:1.6; color:#9ca3af; text-align:center;">Av Silas Munguba 1700</p>
+              <p style="margin:0 0 6px; font-family:Arial, Helvetica, sans-serif; font-size:16px; line-height:1.6; color:#9ca3af; text-align:center;">CEP: 60740-000 &mdash; Fortaleza, CE</p>
+              <p style="margin:0; font-family:Arial, Helvetica, sans-serif; font-size:16px; line-height:1.6; color:#9ca3af; text-align:center;">Copyright &copy; 2026</p>
+            </td>
+          </tr>
+
+        </table>
+        
+
+      </td>
+    </tr>
+  </table>
+  
+
 </body>
 </html>
