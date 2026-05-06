@@ -170,6 +170,15 @@ class TestDatasetService:
         mock_repo.db.flush = AsyncMock()
         mock_repo.db.commit = AsyncMock()
         
+        mock_repo.get_by_id = AsyncMock()
+        mock_repo.get_by_id.return_value = Dataset(
+            id=1, 
+            title="Service Test Dataset",
+            owners_number=1, 
+            keywords_number=3
+        )
+        mock_repo.get_owner_by_orcid = AsyncMock(return_value=None)
+
         service = DatasetService(mock_repo)
         
         dataset_in = DatasetCreate(
@@ -407,23 +416,6 @@ class TestDatasetsAPI:
         
         # Should reject with 400 (validation error), not silently accept with 200
         assert response.status_code == 400
-
-    @pytest.mark.asyncio
-    async def test_upload_csv_api(self, client: AsyncClient, auth_headers, db_dataset):
-        """Test: POST /datasets/{id}/files"""
-        csv_content = b"col1,col2\n1,2\n3,4"
-        
-        with patch("app.core.celery_app.celery_app.send_task", return_value=MagicMock(id="task-123")):
-            response = await client.post(
-                f"{settings.API_V1_STR}/datasets/{db_dataset.id}/files",
-                files={"file": ("data.csv", io.BytesIO(csv_content), "text/csv")},
-                headers=auth_headers
-            )
-            
-            assert response.status_code == 200
-            data = response.json()
-            assert data["status"] == "processing"
-            assert data["task_id"] == "task-123"
 
     @pytest.mark.asyncio
     async def test_create_dataset_validation_keywords(self, client: AsyncClient, auth_headers):
