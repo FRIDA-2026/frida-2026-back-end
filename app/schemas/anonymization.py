@@ -30,5 +30,5 @@ class AnonymizationConfigRequest(BaseModel):
 
 def parse_form_columns(columns: List[str]) -> List[str]:
     if len(columns) == 1 and "," in columns[0]:
-        return [c.strip() for c in columns[0].split(",")]
-    return columns
+            return [c.strip() for c in columns[0].split(",") if c.strip()]
+    return [c.strip() for c in columns if c.strip()]

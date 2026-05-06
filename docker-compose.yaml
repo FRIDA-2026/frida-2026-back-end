@@ -85,7 +85,7 @@ services:
       - redis
 
   flower:
-    image: mher/flower
+    image: mher/flower:2.0.1
     container_name: frida-flower
     ports:
       - "5555:5555"

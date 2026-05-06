@@ -2,7 +2,6 @@ from fastapi import APIRouter
 
 from app.api.v1.dependencies.services import DatasetServiceDep
 from app.api.v1.dependencies.form_data import (
-    CsvFile,
     ValidatedImage,
     UpdateImageDep
 )
@@ -13,7 +12,6 @@ from app.core.exceptions import DatasetValidationException
 from app.schemas.dataset.response import (
     DatasetGetResponse,
     DatasetUploadImageResponse,
-    DatasetUploadedResponse
 )
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.common import GenericMessage
@@ -97,7 +95,7 @@ async def update_dataset_image(
     Supported formats: JPG, JPEG, PNG (max 5MB).
     """
     if not image_data:
-        return DatasetUploadImageResponse(image_url="")
+        raise DatasetValidationException("Image file is required for upload.")
     content, extension = image_data
     url = await dataset_service.update_dataset_image(dataset_id, current_user, content, extension)
     return DatasetUploadImageResponse(image_url=url)

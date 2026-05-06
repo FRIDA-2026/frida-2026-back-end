@@ -21,10 +21,6 @@ class AnonymizationService:
     @staticmethod
     def get_algorithms() -> list[dict]:
         return MaskingRegistry.list_all()
-
-    async def anonymize(self, dataset_id: int, columns: list[str], method: str, params: dict, user) -> dict:
-        config = MaskingConfig(method=method, params=params)
-        return await self._anonymize(dataset_id, columns, config, user)
     
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
         if not columns:

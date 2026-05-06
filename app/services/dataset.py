@@ -79,6 +79,7 @@ class DatasetService:
             **dataset_in.model_dump(exclude={"owners"}),
             uploaded_by_user_id=user_id,
             is_deleted=False,
+            keywords_number=len(dataset_in.keywords),
             image_url=None, # will be filled in the image upload endpoint
             file_path=None,  # will be filled during CSV upload
         )
@@ -106,8 +107,13 @@ class DatasetService:
             await self.repository.db.flush()  # Generate ID without committing
             dataset_id = db_dataset.id  # Capture ID
             await self.repository.db.commit()
-            logger.info(f"Dataset created with ID: {dataset_id}")
-            return db_dataset  # Return the persisted object without additional query
+
+            created_dataset = await self.repository.get_by_id(dataset_id)
+            if created_dataset is None:
+                logger.error(f"Dataset with ID {dataset_id} was created but could not be reloaded.")
+                raise InternalServerException("Could not create dataset. Please try again later.")
+            return created_dataset
+        
         except Exception as e:
             await self.repository.db.rollback()
             logger.error(f"Critical Database Error during creation: {e}")
@@ -238,6 +244,7 @@ class DatasetService:
             db_dataset.abstract = dataset_in.abstract
             db_dataset.description = dataset_in.description
             db_dataset.keywords = dataset_in.keywords
+            db_dataset.keywords_number = len(dataset_in.keywords)
 
             new_owners = []
             for owner_schema in dataset_in.owners:

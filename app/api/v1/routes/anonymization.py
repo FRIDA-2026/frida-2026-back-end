@@ -2,7 +2,6 @@ from fastapi import APIRouter, UploadFile
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
 from fastapi import File, Depends
-from app.schemas.anonymization import ProportionalRequest
 from app.schemas.anonymization import (
     ProportionalRequest,
     StructureAwareRequest,
