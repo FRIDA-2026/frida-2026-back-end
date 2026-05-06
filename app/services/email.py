@@ -29,8 +29,10 @@ class EmailService:
 
             TEMPLATE_FOLDER=BASE_DIR / 'templates',
         )
-        
-        activation_url = f"{settings.BACKEND_URL}/api/v1/users/activate?token={token}"
+
+        backend_url = settings.BACKEND_URL.rstrip("/")
+        api_v1_prefix = settings.API_V1_STR.strip("/")
+        activation_url = f"{backend_url}/{api_v1_prefix}/users/activate?token={token}"
 
         message = MessageSchema(
             subject="email verification",

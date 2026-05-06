@@ -175,14 +175,20 @@ class UserService:
 
         return GenericMessage(message="Account successfully activated.")
     
-    async def get_activation_redirect_url(self, token: str) -> str:
+    async def get_activation_redirect_url(self, token: str | None) -> str:
         """
         Activate account via email link and return the appropriate redirect URL.
         """
+        if not token or not token.strip():
+            return f"{settings.FRONTEND_URL}/login?activated=error"
+
         try:
             await self.activate_account(token)
             return f"{settings.FRONTEND_URL}/login?activated=true"
-        except Exception:
+
+        except Exception as e:
+            if "already activated" in str(e).lower():
+                return f"{settings.FRONTEND_URL}/login?activated=true"
             return f"{settings.FRONTEND_URL}/login?activated=error"
     
     async def deactivate_user(self, user_id: int, current_admin_id: int):
