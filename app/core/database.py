@@ -1,3 +1,5 @@
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker 
 from sqlalchemy.ext.asyncio import (
     create_async_engine,
     async_sessionmaker,
@@ -28,3 +30,18 @@ AsyncSessionLocal = async_sessionmaker(
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:
         yield session
+
+# Engine sync for worker tasks
+ 
+sync_uri = settings.DATABASE_URI.replace("postgresql+asyncpg://", "postgresql+psycopg://")
+
+sync_engine = create_engine(
+    sync_uri,
+    echo=settings.DEBUG,
+)
+
+SyncSessionLocal = sessionmaker(
+    bind=sync_engine,
+    autocommit=False,
+    autoflush=False,
+)
