@@ -71,25 +71,6 @@ async def upload_image(
     url = await dataset_service.upload_dataset_image(dataset_id, current_user, content, extension)
     return DatasetUploadImageResponse(image_url=url)
 
-@router.post("/{dataset_id}/files", response_model=DatasetUploadedResponse)
-async def upload_csv(
-    current_user: CurrentUser,
-    dataset_id: int,
-    dataset_service: DatasetServiceDep,
-    file: CsvFile
-):
-    """
-    Uploads a CSV file to the specified dataset. The file must have a .csv extension.
-    """
-    return await dataset_service.process_csv_upload(
-        dataset_id=dataset_id,
-        user=current_user,
-        file_reader=file,
-        filename=file.filename
-    )
-    
-
-
 @router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update dataset data (JSON)")
 async def update_dataset_data(
     current_user: CurrentUser,
