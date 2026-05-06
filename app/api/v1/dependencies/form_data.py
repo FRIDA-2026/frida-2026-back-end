@@ -33,11 +33,19 @@ async def _process_image(image_file: Optional[UploadFile]) -> Tuple[Optional[byt
     if size > MAX_FILE_SIZE:
         raise DatasetValidationException("File too large. Maximum is 5MB.")
     
+    ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png"}
+    ALLOWED_MIME_TYPES = {"image/jpeg", "image/png"}
     ext = os.path.splitext(image_file.filename)[1].lower()
-    if ext not in {".jpg", ".jpeg", ".png"}:
+    if ext not in ALLOWED_EXTENSIONS or image_file.content_type not in ALLOWED_MIME_TYPES:
         raise DatasetValidationException("Invalid file type. Only JPG and PNG are allowed.")
     
     content = await image_file.read()
+
+    if ext == ".png" and not content.startswith(b'\x89PNG'):
+        raise DatasetValidationException("Invalid image content for PNG.")
+    if ext in {".jpg", ".jpeg"} and not content.startswith(b'\xff\xd8'):
+        raise DatasetValidationException("Invalid image content for JPEG.")
+    
     return content, ext
 
 
