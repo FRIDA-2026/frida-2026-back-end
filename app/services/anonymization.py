@@ -1,13 +1,14 @@
-import polars as pl
 import anyio
 import logging
-from app.services.strategies.base import MaskingRegistry, MaskingStrategy
+import os
+from celery import chain
+from app.services.strategies.base import MaskingRegistry
 from app.schemas.anonymization import MaskingConfig
 from app.services.strategies import proportional, structure_aware
-from app.core.exceptions import DatasetValidationException, ColumnsNotFoundException, ValidationException
+from app.core.exceptions import ValidationException, InternalServerException
 from pydantic import ValidationError as PydanticValidationError
-from pathlib import Path
 import uuid
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,6 @@ class AnonymizationService:
         return await self._anonymize(dataset_id, columns, config, user)
     
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
-        # TODO: 'columns' is currently unused here as column validation might be handled exclusively by the frontend.
         if not columns:
             raise ValidationException(message="At least one column must be selected.")
         
@@ -48,50 +48,120 @@ class AnonymizationService:
 
     #CORE
 
-    async def _anonymize(self, dataset_id: int, columns: list[str], config: MaskingConfig, user) -> dict:
-        dataset = await self.dataset_service.get_dataset(dataset_id, user)
+    async def submit_anonymization(
+        self,
+        dataset_id: int,
+        file,
+        columns: list[str],
+        method: str,
+        params: dict,
+        user,
+    ) -> dict:
+        """
+        1 Validates dataset ownership.
+        2 Validates algorithm config.
+        3 Saves the uploaded file to a temp path.
+        4 Dispatches the process -> anonymize Celery chain.
+        5 Returns a dict with task_id, status and a message.
+        """
+        await self.dataset_service.get_dataset(dataset_id, user)
+        self.validate_config(columns, method, params)
+
+        temp_path, file_size_mb = await self._save_temp_file(file)
+
+        try:
+            task_id = self._dispatch_chain(
+                dataset_id=dataset_id,
+                temp_path=temp_path,
+                columns=columns,
+                method=method,
+                params=params,
+                file_size_mb=file_size_mb,
+            )
+        except Exception as e:
+            await self._remove_file(temp_path)
+            logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
+            raise InternalServerException("Could not enqueue anonymization. Please try again.")
+
+        return {
+            "status": "processing",
+            "task_id": task_id,
+            "message": f"File uploaded ({file_size_mb:.2f}MB). Anonymization queued.",
+        }
+    
+    async def _save_temp_file(self, file) -> tuple[str, float]:
+        """Streams an UploadFile to TEMP_DIR in 1MB chunks. Returns (path, size_mb)."""
+        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{file.filename}"
+        temp_path.parent.mkdir(parents=True, exist_ok=True)
  
-        if not dataset.file_path:
-            raise DatasetValidationException(message="Dataset file path is missing.")
+        file_size_bytes = 0
+        try:
+            async with await anyio.open_file(str(temp_path), "wb") as f:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    await f.write(chunk)
+                    file_size_bytes += len(chunk)
+        except Exception as e:
+            await self._remove_file(str(temp_path))
+            logger.error(f"Failed to save temp file: {e}")
+            raise InternalServerException("Could not save the uploaded file.")
  
-        output_path = self._generate_output_path(dataset.file_path)
+        return str(temp_path), file_size_bytes / (1024 * 1024)
  
-        await anyio.to_thread.run_sync(
-            self._process_csv_streaming,
-            dataset.file_path,
-            output_path,
-            columns,
-            config
+    async def _remove_file(self, path: str) -> None:
+        """Removes a file in a thread to avoid blocking the event loop."""
+        if not path:
+            return
+ 
+        def sync_remove():
+            if os.path.exists(path):
+                os.remove(path)
+ 
+        await anyio.to_thread.run_sync(sync_remove)
+
+
+    @staticmethod
+    def _get_queue_config(file_size_mb: float) -> tuple[str, str]:
+        is_large = file_size_mb >= 50
+        queue = "large_datasets" if is_large else "small_datasets"
+        routing_key = "dataset.large" if is_large else "dataset.small"
+        return queue, routing_key
+ 
+    def _dispatch_chain(
+        self,
+        dataset_id: int,
+        temp_path: str,
+        columns: list[str],
+        method: str,
+        params: dict,
+        file_size_mb: float,
+    ) -> str:
+        """Builds and dispatches the process -> anonymize chain. Returns the root task id."""
+        from app.tasks.dataset import process_dataset_task, anonymize_and_persist_task
+ 
+        queue_name, routing_key = self._get_queue_config(file_size_mb)
+ 
+        anonymization_chain = chain(
+            process_dataset_task.s(dataset_id, temp_path).set(
+                queue=queue_name,
+                routing_key=routing_key,
+            ),
+            anonymize_and_persist_task.s(
+                dataset_id=dataset_id,
+                columns=columns,
+                method=method,
+                params=params,
+            ).set(
+                queue=queue_name,
+                routing_key=routing_key,
+            ),
         )
-        #TODO
-        return {"output_path": output_path}
-
-    #streaming with polars
-
-    def _process_csv_streaming(self, input_path: str, output_path: str, columns: list[str], config: MaskingConfig):
-        lf = pl.scan_csv(input_path, infer_schema=False)
-        lf = self._apply_masking(lf, columns, config)
-        lf.sink_csv(output_path)
-
-    def _apply_masking(self, lf: pl.LazyFrame, columns: list[str], config: MaskingConfig) -> pl.LazyFrame:
-        available_columns = lf.collect_schema().names()
  
-        skipped = [col for col in columns if col not in available_columns]
-        if skipped:
-            raise ColumnsNotFoundException(skipped)
- 
-        strategy_cls = MaskingRegistry.get(config.method)
-        strategy: MaskingStrategy = strategy_cls(**config.params)
- 
-        expressions = [
-            strategy.apply_expr(pl.col(col)).alias(col)
-            for col in columns
-        ]
- 
-        return lf.with_columns(expressions)
-
-
-    def _generate_output_path(self, input_path: str) -> str:
-        path = Path(input_path)
-        unique_id = uuid.uuid4().hex[:8]
-        return str(path.with_stem(f"{path.stem}_anonymized_{unique_id}"))
+        result = anonymization_chain.apply_async()
+        logger.info(
+            f"Dataset {dataset_id}: chain dispatched "
+            f"[method={method}, queue={queue_name}, task_id={result.id}]"
+        )
+        return result.id
