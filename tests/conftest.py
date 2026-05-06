@@ -5,6 +5,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.models.dataset import Dataset
+from app.core.security import create_access_token
 
 from app.main import app
 from app.core.database import get_db
@@ -86,3 +87,13 @@ async def db_dataset(test_user):
         await session.commit()
         await session.refresh(dataset)
         return dataset
+    
+@pytest.fixture
+def normal_user_token_headers(test_user):
+    token = create_access_token(subject=str(test_user.id), role=test_user.role.value)
+    return {"Authorization": f"Bearer {token}"}
+
+@pytest.fixture
+def admin_token_headers(admin_user):
+    token = create_access_token(subject=str(admin_user.id), role=admin_user.role.value)
+    return {"Authorization": f"Bearer {token}"}

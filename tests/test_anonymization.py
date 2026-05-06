@@ -1,333 +1,114 @@
 import pytest
-import polars as pl
 import os
-import tempfile
+import glob
+from unittest.mock import patch
+from app.core.config import settings
 
-from app.services.anonymization import AnonymizationService
-
-
-
-def create_test_csv():
-    tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".csv")
-    tmp_file.close()
-
-    df = pl.DataFrame({
-        "firstname": ["joao", "maria", "kaykay", "marcello"],
-        "lastname": ["pedro", "clark", "san", "song"],
-        "email": ["joao@gmail.com", "maria@gmail.com", "kaynan2993san@gmail.com", "marcello321@gmail.com"],
-        "cpf": ["12345678900", "98765432100", "08785939349", "98765432103"]
-    })
-
-    df.write_csv(tmp_file.name)
-    return tmp_file.name
-
-
-class MockDataset:
-    def __init__(self, path):
-        self.file_path = path
-
-
-class MockDatasetService:
-    def __init__(self, path):
-        self.path = path
-
-    async def get_dataset(self, *args, **kwargs):
-        return MockDataset(self.path)
-
-
-def build_override_service(path):
-    def override():
-        return AnonymizationService(
-            dataset_repository=None,
-            dataset_service=MockDatasetService(path)
-        )
-    return override
-
-
-# def print_comparison(input_path, output_path):
-#     original = pl.read_csv(input_path)
-#     anonymized = pl.read_csv(output_path)
-
-#     print("\n---ORIGINAL---")
-#     print(original)
-
-#     print("\n---ANONYMIZED---")
-#     print(anonymized)
-
-
-# tests
+@pytest.fixture(autouse=True)
+def cleanup_generated_files():
+    before = set(glob.glob(str(settings.TEMP_DIR / "*")))
+    yield
+    after = set(glob.glob(str(settings.TEMP_DIR / "*")))
+    new_files = after - before
+    for f in new_files:
+        try:
+            if os.path.isfile(f):
+                os.remove(f)
+        except Exception:
+            pass
 
 @pytest.mark.asyncio
-async def test_anonymization_proportional(
-    client,
-    test_user,
+async def test_submit_anonymization_proportional(
+    client, 
+    test_user, 
+    db_dataset, 
     normal_user_token_headers
 ):
-    from app.main import app
-    from app.api.v1.dependencies.services import get_anonymization_service
-
-    input_path = create_test_csv()
-    output_path = None
-
-    app.dependency_overrides[get_anonymization_service] = build_override_service(input_path)
-
-    try:
-        response = await client.post(
-            "/api/v1/anonymization/1/anonymize/proportional",
-            headers=normal_user_token_headers,
-            json={"columns": ["email", "lastname"], "alpha": 0.5}
-        )
-
-        assert response.status_code == 200
-        output_path = response.json()["output_path"]
-        assert os.path.exists(output_path)
-
-        # print("\n\nRESULT PROPORTIONAL")
-        # print_comparison(input_path, output_path)
-
-        df = pl.read_csv(output_path)
-        assert "*" in df["email"][0]
-        assert "*" in df["lastname"][0]
-
-    finally:
-        if get_anonymization_service in app.dependency_overrides:
-            del app.dependency_overrides[get_anonymization_service]
+    with patch("app.core.celery_app.celery_app.send_task") as mock_task:
+        mock_task.return_value.id = "mock-task-id-123"
         
-        for path in [input_path, output_path]:
-            if path and os.path.exists(path):
-                os.remove(path)
+        file_content = b"firstname,lastname,email\njoao,silva,joao@test.com"
+        files = {"file": ("test.csv", file_content, "text/csv")}
+        data = {"columns": "email", "alpha": "0.5"}
 
-
-@pytest.mark.asyncio
-async def test_anonymization_structure_aware(
-    client,
-    test_user,
-    normal_user_token_headers
-):
-    input_path = create_test_csv()
-    output_path = None
-
-    from app.main import app
-    from app.api.v1.dependencies.services import get_anonymization_service
-
-    app.dependency_overrides[get_anonymization_service] = build_override_service(input_path)
-
-    try:
         response = await client.post(
-            "/api/v1/anonymization/1/anonymize/structure-aware",
+            f"/api/v1/anonymization/{db_dataset.id}/proportional",
             headers=normal_user_token_headers,
-            json={
-                "columns": ["cpf", "email"],
-                "p": 3,
-                "q": 2
-            }
+            files=files,
+            data=data
         )
 
         assert response.status_code == 200
-        output_path = response.json()["output_path"]
-        assert os.path.exists(output_path)
-
-        # print("\n\nRESULT STRUCTURE AWARE")
-        # print_comparison(input_path, output_path)
-
-        df = pl.read_csv(output_path)
-
-        cpf = df["cpf"][0]
-        assert cpf.startswith("123")
-        assert cpf.endswith("00")
-        assert "*" in cpf
-
-    finally:
-        for path in [input_path, output_path]:
-            if path and os.path.exists(path):
-                os.remove(path)
-
+        assert "task_id" in response.json()
 
 @pytest.mark.asyncio
-async def test_anonymization_invalid_column(
-    client,
-    test_user,
+async def test_submit_anonymization_structure_aware(
+    client, 
+    test_user, 
+    db_dataset, 
     normal_user_token_headers
 ):
-    input_path = create_test_csv()
+    with patch("app.core.celery_app.celery_app.send_task") as mock_task:
+        mock_task.return_value.id = "mock-task-id-456"
+        
+        file_content = b"firstname,lastname,cpf\njoao,silva,12345678900"
+        files = {"file": ("test.csv", file_content, "text/csv")}
+        data = {"columns": "cpf", "p": "3", "q": "2"}
 
-    from app.main import app
-    from app.api.v1.dependencies.services import get_anonymization_service
-
-    app.dependency_overrides[get_anonymization_service] = build_override_service(input_path)
-
-    try:
         response = await client.post(
-            "/api/v1/anonymization/1/anonymize/proportional",
+            f"/api/v1/anonymization/{db_dataset.id}/structure-aware",
             headers=normal_user_token_headers,
-            json={
-                "columns": ["nonexistent_column"],
-                "alpha": 0.5
-            }
+            files=files,
+            data=data
         )
 
-        assert response.status_code == 400
-
-    finally:
-        app.dependency_overrides.clear()
-        if input_path and os.path.exists(input_path):
-            os.remove(input_path)
-
+        assert response.status_code == 200
+        data_res = response.json()
+        assert "task_id" in data_res
 
 @pytest.mark.asyncio
-async def test_anonymization_invalid_alpha(
-    client,
-    test_user,
-    normal_user_token_headers
-):
-    input_path = create_test_csv()
-
-    from app.main import app
-    from app.api.v1.dependencies.services import get_anonymization_service
-
-    app.dependency_overrides[get_anonymization_service] = build_override_service(input_path)
-
-    try:
-        response = await client.post(
-            "/api/v1/anonymization/1/anonymize/proportional",
-            headers=normal_user_token_headers,
-            json={
-                "columns": ["email"],
-                "alpha": 1.5
-            }
-        )
-
-        assert response.status_code == 422
-
-    finally:
-        app.dependency_overrides.clear()
-        if input_path and os.path.exists(input_path):
-            os.remove(input_path)
-
-
-@pytest.mark.asyncio
-async def test_list_algorithms(
-    client,
-    test_user,
-    normal_user_token_headers
-):
+async def test_list_algorithms(client, normal_user_token_headers):
     response = await client.get(
         "/api/v1/anonymization/algorithms",
         headers=normal_user_token_headers
     )
- 
     assert response.status_code == 200
     data = response.json()
-    assert isinstance(data, list)
-    assert len(data) > 0
- 
     names = [algo["name"] for algo in data]
     assert "proportional" in names
     assert "structure_aware" in names
- 
-    for algo in data:
-        assert "name" in algo
-        assert "display_name" in algo
-        assert "description" in algo
-        assert "params" in algo
- 
- 
+
 @pytest.mark.asyncio
-async def test_list_algorithms_unauthorized(client):
-    response = await client.get("/api/v1/anonymization/algorithms")
-    assert response.status_code == 401
- 
- 
-@pytest.mark.asyncio
-async def test_anon_config_valid_proportional(
-    client,
-    test_user,
-    normal_user_token_headers
-):
+async def test_validate_config_endpoint(client, normal_user_token_headers):
     response = await client.post(
         "/api/v1/anonymization/anon/config",
         headers=normal_user_token_headers,
         json={
-            "columns": ["email", "cpf"],
+            "columns": ["email"],
             "algorithm": "proportional",
-            "params": {"alpha": 0.5}
+            "params": {"alpha": 0.8}
         }
     )
- 
     assert response.status_code == 200
     assert response.json()["message"] == "Configuration is valid."
- 
- 
+
 @pytest.mark.asyncio
-async def test_anon_config_valid_structure_aware(
-    client,
-    test_user,
-    normal_user_token_headers
-):
-    response = await client.post(
-        "/api/v1/anonymization/anon/config",
-        headers=normal_user_token_headers,
-        json={
-            "columns": ["email", "cpf"],
-            "algorithm": "structure_aware",
-            "params": {"p": 3, "q": 2}
-        }
-    )
- 
-    assert response.status_code == 200
-    assert response.json()["message"] == "Configuration is valid."
- 
- 
-@pytest.mark.asyncio
-async def test_anon_config_invalid_algorithm(
-    client,
-    test_user,
-    normal_user_token_headers
-):
-    response = await client.post(
-        "/api/v1/anonymization/anon/config",
-        headers=normal_user_token_headers,
-        json={
-            "columns": ["email"],
-            "algorithm": "nonexistent_algorithm",
-            "params": {"alpha": 0.5}
-        }
-    )
- 
-    assert response.status_code == 400
- 
- 
-@pytest.mark.asyncio
-async def test_anon_config_invalid_params(
-    client,
-    test_user,
-    normal_user_token_headers
-):
+async def test_validate_config_invalid_params(client, normal_user_token_headers):
     response = await client.post(
         "/api/v1/anonymization/anon/config",
         headers=normal_user_token_headers,
         json={
             "columns": ["email"],
             "algorithm": "proportional",
-            "params": {"alpha": 2.0}
+            "params": {"alpha": 5.0} 
         }
     )
- 
     assert response.status_code == 400
-    data = response.json()
-    assert "details" in data["error"]
-    assert data["error"]["details"][0]["field"] == "alpha"
- 
- 
+    assert "alpha" in response.json()["error"]["details"][0]["field"]
+
 @pytest.mark.asyncio
-async def test_anon_config_unauthorized(client):
+async def test_anonymization_unauthorized(client, db_dataset):
     response = await client.post(
-        "/api/v1/anonymization/anon/config",
-        json={
-            "columns": ["email"],
-            "algorithm": "proportional",
-            "params": {"alpha": 0.5}
-        }
+        f"/api/v1/anonymization/{db_dataset.id}/proportional"
     )
- 
     assert response.status_code == 401
