@@ -1,10 +1,8 @@
 from fastapi import APIRouter, UploadFile
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
-from fastapi import Form, File, Depends
+from fastapi import File, Depends
 from app.schemas.anonymization import ProportionalRequest
-import json
-
 from app.schemas.anonymization import (
     ProportionalRequest,
     StructureAwareRequest,
@@ -35,19 +33,13 @@ async def anonymization_config(
     service.validate_config(request.columns, request.algorithm, request.params)
     return {"message": "Configuration is valid."}
 
-def parse_proportional_json(data: str = Form(...)):
-    return ProportionalRequest(**json.loads(data))
-
-def parse_structure_aware_json(data: str = Form(...)):
-    return StructureAwareRequest(**json.loads(data))
-
-@router.post("/{dataset_id}/proportional" , summary="Upload a CSV and Anonymize using proportional")
+@router.post("/{dataset_id}/proportional", summary="Upload a CSV and Anonymize using proportional")
 async def anonymize_proportional(
     dataset_id: int,
     current_user: CurrentUser,
     service: AnonymizationServiceDep,
     file: UploadFile = File(...),
-    config: ProportionalRequest = Depends(parse_proportional_json)
+    config: ProportionalRequest = Depends(ProportionalRequest.as_form)
 ):
     """
     Upload a CSV file and initiate the Proportional anonymization pipeline via Celery.
@@ -68,10 +60,10 @@ async def anonymize_structure_aware(
     current_user: CurrentUser,
     service: AnonymizationServiceDep,
     file: UploadFile = File(...),
-    config: StructureAwareRequest = Depends(parse_structure_aware_json)
+    config: StructureAwareRequest = Depends(StructureAwareRequest.as_form)
 ):
     """
-    Upload a CSV file and initiate the Structure Aware anonymization pipeline via Celery.
+    Upload a CSV file and initiate the Structure aware anonymization pipeline via Celery.
     Upon completion, the original file is removed, and the dataset's record is updated with the secure file path.
     """
     return await service.submit_anonymization(
