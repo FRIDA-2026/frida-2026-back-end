@@ -1,11 +1,17 @@
 from fastapi import APIRouter
 
 from app.api.v1.dependencies.services import DatasetServiceDep
-from app.api.v1.dependencies.form_data import DatasetCreateDep, DatasetUpdateDep
+from app.api.v1.dependencies.form_data import (
+    ValidatedImage,
+    UpdateImageDep
+)
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
+from app.schemas.dataset.request import DatasetCreate, DatasetUpdateJson
+from app.core.exceptions import DatasetValidationException
 from app.schemas.dataset.response import (
-    DatasetGetResponse
+    DatasetGetResponse,
+    DatasetUploadImageResponse,
 )
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.common import GenericMessage
@@ -39,7 +45,7 @@ async def list_datasets(
 @router.post("/", response_model=DatasetGetResponse, summary="Create a new dataset")
 async def create_dataset(
     current_user: CurrentUser,
-    dataset_in: DatasetCreateDep, 
+    dataset_in: DatasetCreate, 
     dataset_service: DatasetServiceDep):
     """
     Creates a new dataset with optional image and at least one owner.
@@ -47,18 +53,52 @@ async def create_dataset(
     return await dataset_service.create_dataset(current_user.id, dataset_in)
 
 
-@router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update a dataset")
-async def update_dataset(
+@router.post("/{dataset_id}/image", response_model=DatasetUploadImageResponse)
+async def upload_image(
     current_user: CurrentUser,
     dataset_id: int,
-    dataset_in: DatasetUpdateDep,
+    dataset_service: DatasetServiceDep, 
+    image_data: ValidatedImage
+):
+    """
+    Uploads an image for the specified dataset.
+    """
+    if not image_data:
+        raise DatasetValidationException("Image file is required for upload.")
+    content, extension = image_data
+    url = await dataset_service.upload_dataset_image(dataset_id, current_user, content, extension)
+    return DatasetUploadImageResponse(image_url=url)
+
+@router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update dataset data (JSON)")
+async def update_dataset_data(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_in: DatasetUpdateJson,
     dataset_service: DatasetServiceDep
 ):
     """
-    Updates an existing dataset. All fields defined in the update payload are required. 
-    Owners must always be provided; sending an empty list will remove all existing owners.
+    Updates dataset data via JSON body (title, abstract, description, keywords, owners).
+    All fields are required when updating.
     """
     return await dataset_service.update_dataset(current_user, dataset_id, dataset_in)
+
+
+@router.put("/{dataset_id}/image", response_model=DatasetUploadImageResponse)
+async def update_dataset_image(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep,
+    image_data: UpdateImageDep
+):
+    """
+    Updates the image for the specified dataset. Accepts image files in form-data format.
+    Supported formats: JPG, JPEG, PNG (max 5MB).
+    """
+    if not image_data:
+        raise DatasetValidationException("Image file is required for upload.")
+    content, extension = image_data
+    url = await dataset_service.update_dataset_image(dataset_id, current_user, content, extension)
+    return DatasetUploadImageResponse(image_url=url)
 
 
 @router.post("/{dataset_id}/delete", response_model=GenericMessage, summary="Delete a dataset")

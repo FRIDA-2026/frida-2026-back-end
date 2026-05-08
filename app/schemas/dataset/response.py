@@ -33,3 +33,14 @@ class DatasetGetResponse(BaseModel):
     image_url: Optional[str] = None
     uploaded_by: UserSummaryResponse
     is_deleted: bool
+    #file_path: Optional[str] = None
+
+
+class DatasetUploadImageResponse(BaseModel):
+    image_url: str
+
+
+class DatasetUploadedResponse(BaseModel):
+    status: str
+    task_id: str
+    message: str

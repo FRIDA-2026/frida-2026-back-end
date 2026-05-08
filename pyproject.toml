@@ -7,11 +7,14 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.18.4",
     "asyncpg>=0.31.0",
+    "celery>=5.6.3",
     "fastapi-mail>=1.6.2",
     "fastapi[standard]>=0.128.8",
     "polars>=1.40.0",
+    "psycopg[binary]>=3.3.4",
     "pwdlib[argon2]>=0.3.0",
     "pyjwt>=2.11.0",
+    "redis>=7.4.0",
     "sqlalchemy>=2.0.46",
 ]
 

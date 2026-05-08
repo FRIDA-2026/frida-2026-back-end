@@ -1,0 +1,230 @@
+import polars as pl
+import os
+import logging
+
+from app.models.user import User  
+from app.models.dataset import Dataset, Owner
+from app.core.celery_app import celery_app
+from app.core.exceptions import FileNotFoundException, ColumnsNotFoundException
+from app.schemas.anonymization import MaskingConfig
+from app.services.strategies.base import MaskingRegistry, MaskingStrategy
+from app.services.strategies import proportional, structure_aware
+from app.core.database import SyncSessionLocal
+from pathlib import Path
+import uuid
+
+logger = logging.getLogger(__name__)
+
+@celery_app.task(bind=True, name="app.tasks.dataset.process_csv")
+def process_dataset_task(self, dataset_id: int, file_path: str):
+    """
+    Validates and processes a CSV dataset using Polars with chunking.
+    """
+    logger.info(f"Started processing dataset {dataset_id} from {file_path}")
+
+    try:
+        if not os.path.exists(file_path):
+            raise FileNotFoundException(f"File not found at {file_path}")
+        
+        file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
+        logger.info(f"Dataset {dataset_id}: File size {file_size_mb:.2f}MB")
+        
+        lazy_df = pl.scan_csv(file_path)
+
+        chunk_idx = 0
+        total_rows = 0
+
+        for df_chunk in lazy_df.collect_batches():
+            rows_in_this_chunk = df_chunk.height
+            total_rows += rows_in_this_chunk
+            chunk_idx += 1
+
+            self.update_state(
+                state="PROGRESS",
+                meta={
+                    "stage": "processing",
+                    "dataset_id": dataset_id,
+                    "chunk": chunk_idx,
+                    "rows_in_chunk": rows_in_this_chunk,
+                    "total_rows_processed": total_rows,
+                }
+            )
+            logger.debug(
+                f"Dataset {dataset_id}: Chunk {chunk_idx} - "
+                f"{rows_in_this_chunk} rows (total: {total_rows})"
+            )
+
+        logger.info(
+            f"Dataset {dataset_id}: Processing completed - "
+            f"{chunk_idx} chunks, {total_rows} total rows"
+        )
+
+        return {
+            "status": "processed",
+            "dataset_id": dataset_id,
+            "file_path": file_path,
+            "total_chunks": chunk_idx,
+            "total_rows": total_rows,
+            "file_size_mb": file_size_mb,
+        }
+
+    except FileNotFoundException as e:
+        logger.error(f"Dataset {dataset_id}: {str(e)}")
+        self.update_state(
+            state="FAILURE",
+            meta={"error": str(e), "error_type": "FileNotFound"}
+        )
+        _safe_remove(file_path, dataset_id)
+        raise
+        
+    except Exception as e:
+        logger.error(
+            f"Dataset {dataset_id}: Unexpected error during processing: {str(e)}",
+            exc_info=True
+        )
+        self.update_state(
+            state="FAILURE",
+            meta={"error": str(e), "error_type": type(e).__name__}
+        )
+        _safe_remove(file_path, dataset_id)
+        raise
+
+@celery_app.task(bind=True, name="app.tasks.dataset.anonymize_and_persist")
+def anonymize_and_persist_task(
+    self,
+    process_result: dict,
+    dataset_id: int,
+    columns: list[str],
+    method: str,
+    params: dict,
+):
+    """
+    Second step of the anonymization chain.
+    Receives the result from process_dataset_task, applies the masking
+    strategy via Polars streaming, persists the anonymized file path to
+    the database, and discards the original temp file.
+    """
+    file_path = process_result["file_path"]
+    logger.info(
+        f"Started anonymization of dataset {dataset_id} "
+        f"using method '{method}' on columns {columns}"
+    )
+ 
+    output_path = None
+ 
+    try:
+        self.update_state(
+            state="PROGRESS",
+            meta={
+                "stage": "anonymizing",
+                "dataset_id": dataset_id,
+                "method": method,
+                "columns": columns,
+            }
+        )
+ 
+        config = MaskingConfig(method=method, params=params)
+        output_path = _apply_masking_streaming(file_path, columns, config)
+ 
+        logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
+ 
+        # Persist the anonymized file path to the database
+        _update_dataset_file_path(dataset_id, output_path)
+ 
+        logger.info(f"Dataset {dataset_id}: file_path updated in database")
+ 
+        return {
+            "status": "completed",
+            "dataset_id": dataset_id,
+            "output_path": output_path,
+            "method": method,
+            "columns": columns,
+        }
+ 
+    except ColumnsNotFoundException as e:
+        logger.error(f"Dataset {dataset_id}: Columns not found {str(e)}")
+        self.update_state(
+            state="FAILURE",
+            meta={"error": str(e), "error_type": "ColumnsNotFound"}
+        )
+        _safe_remove(output_path, dataset_id)
+        raise
+ 
+    except Exception as e:
+        logger.error(
+            f"Dataset {dataset_id}: Unexpected error during anonymization: {str(e)}",
+            exc_info=True
+        )
+        self.update_state(
+            state="FAILURE",
+            meta={"error": str(e), "error_type": type(e).__name__}
+        )
+        _safe_remove(output_path, dataset_id)
+        raise
+ 
+    finally:
+        # Always discard the original file, success or failure
+        _safe_remove(file_path, dataset_id)
+ 
+# Helpers
+def _apply_masking_streaming(file_path: str, columns: list[str], config: MaskingConfig) -> str:
+    """Applies masking strategy via Polars lazy streaming and returns the output path."""
+ 
+    lf = pl.scan_csv(file_path, infer_schema=False)
+ 
+    available_columns = lf.collect_schema().names()
+    skipped = [col for col in columns if col not in available_columns]
+    if skipped:
+        raise ColumnsNotFoundException(skipped)
+ 
+    strategy_cls = MaskingRegistry.get(config.method)
+    strategy: MaskingStrategy = strategy_cls(**config.params)
+ 
+    expressions = [
+        strategy.apply_expr(pl.col(col)).alias(col)
+        for col in columns
+    ]
+ 
+    lf = lf.with_columns(expressions)
+ 
+    path = Path(file_path)
+    unique_id = uuid.uuid4().hex[:8]
+    output_path = str(path.with_stem(f"{path.stem}_anonymized_{unique_id}"))
+ 
+    lf.sink_csv(output_path)
+    return output_path
+ 
+ 
+def _update_dataset_file_path(dataset_id: int, new_file_path: str) -> None:
+    """
+    update the database and remove the latest anonimyzed archive if exists.
+    """
+    with SyncSessionLocal() as db:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset:
+            old_file_path = dataset.file_path
+            
+            if old_file_path and old_file_path != new_file_path:
+                try:
+                    if os.path.exists(old_file_path):
+                        os.remove(old_file_path)
+                        logger.info(f"Dataset {dataset_id}: Old File removed: {old_file_path}")
+                except OSError as e:
+                    logger.warning(f"Dataset {dataset_id}: It was not possible to remove the old file. {old_file_path}: {e}")
+
+            dataset.file_path = new_file_path
+            db.commit()
+        else:
+            logger.warning(f"Dataset {dataset_id} Path update not found.")
+ 
+ 
+def _safe_remove(path: str | None, dataset_id: int) -> None:
+    """Removes the original dataset"""
+    if not path:
+        return
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+            logger.info(f"Dataset {dataset_id}: File removed  {path}")
+    except OSError as e:
+        logger.warning(f"Dataset {dataset_id}: Failed to remove file {path}: {e}")

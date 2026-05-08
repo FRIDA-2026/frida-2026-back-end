@@ -19,6 +19,23 @@ services:
       retries: 5
       start_period: 30s
 
+  redis:
+    image: redis:7-alpine
+    container_name: frida-redis
+    networks:
+      - frida-network
+    ports:
+      - "6379:6379"
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: frida-rabbitmq
+    ports:
+      - "5672:5672" # AMQP port
+      - "15672:15672" # Management UI port
+    networks:
+      - frida-network
+
   web_app:
     container_name: frida-back-end
     build:
@@ -32,12 +49,59 @@ services:
       - APP_ENV=docker
     env_file:
       - .env.docker
+    volumes:
+      - dataset_uploads:/app/static/uploads
+      - dataset_temp:/app/.temp
     depends_on:
       postgres:
         condition: service_healthy
 
+  worker_small:
+    build: .
+    command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q small_datasets --concurrency=4 -l info
+    networks:
+      - frida-network
+    env_file:
+      - .env.docker
+    volumes:
+      - dataset_uploads:/app/static/uploads
+      - dataset_temp:/app/.temp
+    depends_on:
+      - rabbitmq
+      - redis
+
+  worker_large:
+    build: .
+    command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q large_datasets --concurrency=2 -l info
+    networks:
+      - frida-network
+    env_file:
+      - .env.docker
+    volumes:
+      - dataset_uploads:/app/static/uploads
+      - dataset_temp:/app/.temp
+    depends_on:
+      - rabbitmq
+      - redis
+
+  flower:
+    image: mher/flower:2.0.1
+    container_name: frida-flower
+    ports:
+      - "5555:5555"
+    environment:
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    networks:
+      - frida-network
+    depends_on:
+      - rabbitmq
+      - redis
+
 volumes:
   postgres_data:
+  dataset_uploads:
+  dataset_temp:
 
 networks:
   frida-network:
