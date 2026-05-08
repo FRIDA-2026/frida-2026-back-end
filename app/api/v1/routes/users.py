@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Query
 
 from app.schemas.user.response import UserGetResponse, AdminUserResponse
 from app.schemas.user.request import UserCreate, UserUpdate
@@ -9,6 +9,7 @@ from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.permissions import AdminRequired
 from app.schemas.email import ActivateAccountRequest,ResendActivationRequest
 from app.schemas.common import GenericMessage
+from fastapi.responses import RedirectResponse
 
 router = APIRouter()
 
@@ -20,6 +21,21 @@ async def get_current_user_profile(
     Retrieve the authenticated user's profile.
     """
     return current_user
+
+@router.get("/activate", summary="Activate account via email link and redirect to login page")
+async def activate_account(
+    token: str | None = Query(None),
+    user_service: UserServiceDep = UserServiceDep
+):
+    url = await user_service.get_activation_redirect_url(token)
+    return RedirectResponse(url, status_code=303)
+
+@router.post("/activate", response_model=GenericMessage, summary="Activate account via API (JSON)")
+async def activate_account_api(
+    payload: ActivateAccountRequest,
+    user_service: UserServiceDep
+):
+    return await user_service.activate_account(payload.token)
 
 @router.get("/{user_id}", response_model=AdminUserResponse, summary="Get user profile by ID (Admin only)")
 async def get_user_profile(
@@ -69,16 +85,6 @@ async def register_user(
     create an user and send email activation.
     """
     return await user_service.create_user(user_in, background_tasks)
-
-@router.post("/activate", response_model=GenericMessage, summary="activate account")
-async def activate_account(
-    payload: ActivateAccountRequest,
-    user_service: UserServiceDep
-    ):
-    """
-    Confirm email and activate account.
-    """
-    return await user_service.activate_account(payload.token)
 
 @router.post("/resend-activation", response_model=GenericMessage, summary="resend activate email")
 async def resend_activation(

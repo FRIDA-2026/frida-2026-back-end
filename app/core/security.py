@@ -95,7 +95,7 @@ def create_verification_token(email: str) -> str:
             sub=email,
             type="email_verification"
         ),
-        timedelta(minutes=15),
+        timedelta(hours=24),
         settings.EMAIL_TOKEN_SECRET_KEY
     )
 
