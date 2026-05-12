@@ -121,7 +121,7 @@ class DatasetService:
         
 
     async def upload_dataset_image(self, dataset_id: int, user: User, content: bytes, extension: str) -> str:
-        dataset = await self.get_dataset(dataset_id, user)
+        dataset = await self.get_dataset_for_update(dataset_id, user)
 
         file_name = f"{uuid.uuid4()}{extension}"
         upload_path = settings.UPLOAD_DIR
@@ -156,7 +156,7 @@ class DatasetService:
 
     async def process_csv_upload(self, dataset_id: int, user: User, file_reader: FileAsyncReader, filename: str):
         """Upload and enqueue a CSV file for processing."""
-        dataset = await self.get_dataset(dataset_id, user)
+        dataset = await self.get_dataset_for_update(dataset_id, user)
 
         temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{filename}"
         temp_path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,11 +206,17 @@ class DatasetService:
         )
 
     async def get_dataset(self, dataset_id: int, current_user: User) -> Dataset:
+        """Fetch dataset for read-only operations. Any authenticated user can view any dataset."""
         dataset = await self.repository.get_by_id(dataset_id)
         if not dataset or dataset.is_deleted:
             raise EntityNotFoundException("Dataset")
-        
-        # Any authenticated user can view any dataset
+        return dataset
+
+    async def get_dataset_for_update(self, dataset_id: int, user: User) -> Dataset:
+        """Fetch dataset for write operations. Only owner or admin can modify."""
+        dataset = await self.get_dataset(dataset_id, user)
+        if user.role != UserRole.ADMIN and dataset.uploaded_by_user_id != user.id:
+            raise AuthenticationException("Not authorized to modify this dataset.")
         return dataset
 
 
@@ -283,7 +289,7 @@ class DatasetService:
 
     async def update_dataset_image(self, dataset_id: int, user: User, content: bytes, extension: str) -> str:
         """Update or replace the image of an existing dataset."""
-        dataset = await self.get_dataset(dataset_id, user)
+        dataset = await self.get_dataset_for_update(dataset_id, user)
 
         old_image_path = None
         if dataset.image_url:
