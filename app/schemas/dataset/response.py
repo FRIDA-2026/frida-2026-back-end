@@ -19,6 +19,15 @@ class UserSummaryResponse(BaseModel):
     last_name: str
 
 
+class DatasetUploaderResponse(BaseModel):
+    """Limited user information for dataset uploader (email not exposed)."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    first_name: str
+    last_name: str
+
+
 class DatasetGetResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -31,7 +40,7 @@ class DatasetGetResponse(BaseModel):
     owners: List[OwnerResponse]
     owners_number: int
     image_url: Optional[str] = None
-    uploaded_by: UserSummaryResponse
+    uploaded_by: DatasetUploaderResponse
     is_deleted: bool
     #file_path: Optional[str] = None
 
