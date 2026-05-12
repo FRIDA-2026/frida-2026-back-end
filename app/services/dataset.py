@@ -210,16 +210,24 @@ class DatasetService:
         if not dataset or dataset.is_deleted:
             raise EntityNotFoundException("Dataset")
         
-        if current_user.role != UserRole.ADMIN and dataset.uploaded_by_user_id != current_user.id:
-            raise EntityNotFoundException("Dataset")
-        
+        # Any authenticated user can view any dataset
         return dataset
 
 
     async def list_datasets(self, options: QueryOptions, current_user: User) -> PaginatedResponse[DatasetGetResponse]:
-        if current_user.role != UserRole.ADMIN:
-            options.filters["uploaded_by_user_id"] = str(current_user.id)
+        # All authenticated users can see all datasets
+        total, items = await self.repository.list(options)
 
+        return PaginatedResponse(
+            total=total,
+            limit=options.limit,
+            offset=options.offset,
+            items=items
+        )
+
+    async def list_my_datasets(self, options: QueryOptions, current_user: User) -> PaginatedResponse[DatasetGetResponse]:
+        # Filter to show only datasets uploaded by the current user
+        options.filters["uploaded_by_user_id"] = str(current_user.id)
         total, items = await self.repository.list(options)
 
         return PaginatedResponse(

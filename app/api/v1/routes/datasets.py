@@ -19,6 +19,32 @@ from app.schemas.dataset.request import DatasetDeleteRequest
 
 router = APIRouter()
 
+@router.get("/", response_model=PaginatedResponse[DatasetGetResponse], summary="List all datasets with pagination, filtering and sorting")
+async def list_datasets(
+    current_user: CurrentUser,
+    dataset_service: DatasetServiceDep,
+    query_options: QueryParamsDep
+):
+    """
+    Lists all available datasets with pagination, filtering and sorting. By default, only non-deleted datasets are returned.
+    Any authenticated user can access this endpoint.
+    """
+    return await dataset_service.list_datasets(query_options, current_user)
+
+
+@router.get("/me", response_model=PaginatedResponse[DatasetGetResponse], summary="List my datasets with pagination, filtering and sorting")
+async def list_my_datasets(
+    current_user: CurrentUser,
+    dataset_service: DatasetServiceDep,
+    query_options: QueryParamsDep
+):
+    """
+    Lists only the datasets uploaded by the current user with pagination, filtering and sorting.
+    By default, only non-deleted datasets are returned.
+    """
+    return await dataset_service.list_my_datasets(query_options, current_user)
+
+
 @router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="Get dataset by ID")
 async def get_dataset(
     current_user: CurrentUser,
@@ -28,18 +54,6 @@ async def get_dataset(
     Retrieves a specific dataset by its ID.
     """
     return await dataset_service.get_dataset(dataset_id, current_user)
-
-
-@router.get("/", response_model=PaginatedResponse[DatasetGetResponse], summary="List datasets with pagination, filtering and sorting")
-async def list_datasets(
-    current_user: CurrentUser,
-    dataset_service: DatasetServiceDep,
-    query_options: QueryParamsDep
-):
-    """
-    Lists datasets with pagination, filtering and sorting. By default, only non-deleted datasets are returned.
-    """
-    return await dataset_service.list_datasets(query_options, current_user)
 
 
 @router.post("/", response_model=DatasetGetResponse, summary="Create a new dataset")
