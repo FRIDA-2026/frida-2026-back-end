@@ -1,4 +1,6 @@
 import jwt
+import uuid
+import uuid
 from datetime import datetime, timedelta, timezone
 from pwdlib import PasswordHash
 
@@ -20,6 +22,7 @@ def _generate_jwt(payload: TokenPayload, expires_delta: timedelta, secret_key: s
         "exp": int(expire.timestamp()),
         "sub": payload.sub,
         "type": payload.type,
+        "jti": str(uuid.uuid4()),
         **({"role": payload.role} if payload.role else {}) # include role only if it's present
     }
     encoded_jwt = jwt.encode(to_encode, secret_key, algorithm=settings.ALGORITHM)
@@ -70,7 +73,7 @@ def verify_token(token: str, secret_key: str, expected_type: str) -> TokenPayloa
             token, 
             secret_key, 
             algorithms=[settings.ALGORITHM],
-            options={"require": ["exp", "sub", "type"]}
+            options={"require": ["exp", "sub", "type", "jti"]}
         )
         if payload.get("type") != expected_type:
             raise AuthenticationException("Invalid token type")
@@ -78,7 +81,8 @@ def verify_token(token: str, secret_key: str, expected_type: str) -> TokenPayloa
         return TokenPayload(
             sub=payload["sub"],
             role=payload.get("role"),
-            type=payload["type"]
+            type=payload["type"],
+            jti=payload.get("jti")
         )
     except jwt.ExpiredSignatureError:
         label = expected_type.replace("_", " ").capitalize()
