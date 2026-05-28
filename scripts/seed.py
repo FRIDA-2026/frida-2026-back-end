@@ -55,6 +55,42 @@ async def seed():
                 db.add(client)
 
             await db.commit()
+            await db.refresh(admin)
+
+            result = await db.execute(
+                select(Owner).where(Owner.first_name == "Sample", Owner.last_name == "Owner")
+            )
+            sample_owner = result.scalar_one_or_none()
+            
+            if not sample_owner:
+                sample_owner = Owner(
+                    first_name="Sample",
+                    last_name="Owner",
+                    orcid_id="0000-0000-0000-0000",
+                    user_id=admin.id
+                )
+                db.add(sample_owner)
+
+            result = await db.execute(
+                select(Dataset).where(Dataset.title == "Sample Dataset")
+            )
+            sample_dataset = result.scalar_one_or_none()
+
+            if not sample_dataset:
+                sample_dataset = Dataset(
+                    title="Sample Dataset",
+                    abstract="This is a sample abstract with enough content for frontend testing.",
+                    description="This is a detailed description of the sample dataset created by the seed script for development and frontend testing purposes. It helps to populate the initial UI.",
+                    keywords=["sample", "development", "frontend"],
+                    keywords_number=3,
+                    owners_number=1,
+                    uploaded_by_user_id=admin.id,
+                    is_deleted=False,
+                )
+                sample_dataset.owners.append(sample_owner)
+                db.add(sample_dataset)
+
+            await db.commit()
 
             logger.warning(
                 "WARNING: Default users seeded with weak passwords. "
