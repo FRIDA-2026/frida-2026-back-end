@@ -26,6 +26,11 @@ services:
       - frida-network
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
@@ -35,6 +40,11 @@ services:
       - "15672:15672" # Management UI port
     networks:
       - frida-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   web_app:
     container_name: frida-back-end
@@ -55,6 +65,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
   worker_small:
     build: .
@@ -67,8 +81,10 @@ services:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
     depends_on:
-      - rabbitmq
-      - redis
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   worker_large:
     build: .
@@ -81,8 +97,10 @@ services:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
     depends_on:
-      - rabbitmq
-      - redis
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   flower:
     image: mher/flower:2.0.1
@@ -95,8 +113,10 @@ services:
     networks:
       - frida-network
     depends_on:
-      - rabbitmq
-      - redis
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
   postgres_data:
