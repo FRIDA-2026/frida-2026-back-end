@@ -5,6 +5,8 @@ from fastapi import Depends
 from app.schemas.auth.response import TokenResponse
 from app.schemas.auth.request import LoginRequest, RefreshTokenRequest
 from app.api.v1.dependencies.services import AuthServiceDep
+from app.api.v1.dependencies.auth import TokenDep
+from app.schemas.common import GenericMessage
 
 router = APIRouter()
 
@@ -44,3 +46,18 @@ async def refresh_token(
     Refresh the access token using a valid refresh token.
     """
     return await auth_service.refresh_access_token(refresh_token=refresh_data.refresh_token)
+
+
+@router.post("/logout", response_model=GenericMessage, summary="Logout user and revoke tokens")
+async def logout(
+    auth_service: AuthServiceDep,
+    access_token: TokenDep,
+    refresh_data: RefreshTokenRequest
+):
+    """
+    Logout the user by revoking the access and refresh tokens.
+    """
+    return await auth_service.logout(
+        access_token=access_token,
+        refresh_token=refresh_data.refresh_token
+    )

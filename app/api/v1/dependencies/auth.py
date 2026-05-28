@@ -1,11 +1,15 @@
 from typing import Annotated
+import logging
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
 from app.models.user import UserStatus, User
 from app.core.config import settings
 from app.core.security import verify_token
 from app.core.exceptions import AuthenticationException
+from app.core.redis import redis_client
 from .repositories import UserRepositoryDep
+
+logger = logging.getLogger(__name__)
 
 
 reusable_oauth2 = OAuth2PasswordBearer(
@@ -22,6 +26,17 @@ async def get_current_user(token: TokenDep, user_repository: UserRepositoryDep) 
         expected_type="access"
     )
     
+    if token_data.jti:
+        try:
+            redis = await redis_client.get_client()
+            is_blacklisted = await redis.get(f"blacklist:{token_data.jti}")
+            if is_blacklisted:
+                raise AuthenticationException("Token revoked")
+        except AuthenticationException:
+            raise
+        except Exception as e:
+            logger.error(f"Redis error during token validation: {e}")
+
     try:
         user_id = int(token_data.sub)
     except (ValueError, TypeError):

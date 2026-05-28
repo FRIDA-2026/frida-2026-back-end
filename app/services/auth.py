@@ -1,3 +1,6 @@
+import jwt
+import logging
+from datetime import datetime, timezone
 from app.repositories.user import UserRepository
 from app.schemas.auth.response import TokenResponse
 from app.core.security import (
@@ -9,6 +12,10 @@ from app.core.security import (
 from app.core.exceptions import AuthenticationException
 from app.core.config import settings
 from app.models.user import UserStatus
+from app.core.redis import redis_client
+from app.schemas.common import GenericMessage
+
+logger = logging.getLogger(__name__)
 
 class AuthService:
     def __init__(self, repository: UserRepository):
@@ -40,6 +47,33 @@ class AuthService:
             refresh_token_expires_in=settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60,
             role=user.role
         )
+
+    async def logout(self, access_token: str, refresh_token: str) -> GenericMessage:
+        now = int(datetime.now(timezone.utc).timestamp())
+
+        tokens_to_revoke = [
+            (access_token, settings.ACCESS_TOKEN_SECRET_KEY),
+            (refresh_token, settings.REFRESH_TOKEN_SECRET_KEY)
+        ]
+
+        try:
+            redis = await redis_client.get_client()
+            for token, secret in tokens_to_revoke:
+                try:
+                    payload = jwt.decode(token, secret, algorithms=[settings.ALGORITHM])
+                    jti = payload.get("jti")
+                    exp = payload.get("exp")
+                    
+                    if jti and exp:
+                        ttl = exp - now
+                        if ttl > 0:
+                            await redis.setex(f"blacklist:{jti}", ttl, "revoked")
+                except jwt.PyJWTError:
+                    continue
+        except Exception as e:
+            logger.error(f"Redis error during logout: {e}")
+
+        return GenericMessage(message="Successfully logged out")
     
     async def refresh_access_token(self, refresh_token: str) -> TokenResponse:
         # strict validation
@@ -48,6 +82,17 @@ class AuthService:
             settings.REFRESH_TOKEN_SECRET_KEY,
             expected_type="refresh"
         )
+        
+        if payload.jti:
+            try:
+                redis = await redis_client.get_client()
+                is_blacklisted = await redis.get(f"blacklist:{payload.jti}")
+                if is_blacklisted:
+                    raise AuthenticationException("Token revoked")
+            except AuthenticationException:
+                raise
+            except Exception as e:
+                logger.error(f"Redis error during refresh token validation: {e}")
 
         # user integrity check in the database
         user = await self.repository.get_by_id(int(payload.sub))
@@ -57,6 +102,14 @@ class AuthService:
         # token rotation
         new_access_token = create_access_token(subject=str(user.id), role=user.role)
         new_refresh_token = create_refresh_token(subject=str(user.id))
+        
+        if payload.jti:
+            try:
+                redis = await redis_client.get_client()
+                ttl = settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60
+                await redis.setex(f"blacklist:{payload.jti}", ttl, "revoked")
+            except Exception as e:
+                logger.error(f"Redis error during old refresh token revocation: {e}")
 
         return TokenResponse(
             access_token=new_access_token,
