@@ -13,7 +13,7 @@ async def test_send_activation_email_not_configured():
         mock_settings.MAIL_PASSWORD = None
         mock_settings.MAIL_FROM = None
 
-        result = await EmailService.send_activation_email("test@example.com", "token123")
+        result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
 
     assert result is False
 
@@ -38,7 +38,7 @@ async def test_send_activation_email_success():
             mock_fm_instance.send_message = AsyncMock(return_value=None)
             mock_fastmail.return_value = mock_fm_instance
 
-            result = await EmailService.send_activation_email("test@example.com", "token123")
+            result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
 
     assert result is True
     mock_fm_instance.send_message.assert_called_once()
@@ -64,6 +64,6 @@ async def test_send_activation_email_smtp_failure():
             mock_fm_instance.send_message = AsyncMock(side_effect=Exception("SMTP error"))
             mock_fastmail.return_value = mock_fm_instance
 
-            result = await EmailService.send_activation_email("test@example.com", "token123")
+            result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
 
     assert result is False
