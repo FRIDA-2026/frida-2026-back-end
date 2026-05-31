@@ -1,6 +1,9 @@
 import polars as pl
 import os
 import logging
+import shutil
+from pathlib import Path
+import uuid
 
 from app.models.user import User  
 from app.models.dataset import Dataset, Owner
@@ -10,8 +13,7 @@ from app.schemas.anonymization import MaskingConfig
 from app.services.strategies.base import MaskingRegistry, MaskingStrategy, DatasetMaskingStrategy
 from app.services.strategies import proportional, structure_aware, k_anonymity
 from app.core.database import SyncSessionLocal
-from pathlib import Path
-import uuid
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +176,7 @@ def anonymize_and_persist_task(
  
 # Helpers
 def _apply_masking_streaming(file_path: str, columns: list[str], config: MaskingConfig) -> str:
-    """Applies masking strategy via Polars lazy streaming and returns the output path."""
+    """Applies masking strategy via Polars lazy streaming, saves to PROCESSED_DIR, and returns the output path."""
  
     lf = pl.scan_csv(file_path, infer_schema=False)
     _validate_columns(lf.collect_schema().names(), columns)
@@ -189,6 +191,11 @@ def _apply_masking_streaming(file_path: str, columns: list[str], config: Masking
  
     output_path = _build_output_path(file_path)
     lf.sink_csv(output_path)
+    
+    # Ensure file is written to disk before returning
+    if not os.path.exists(output_path):
+        raise FileNotFoundException(f"Failed to create output file at {output_path}")
+    
     return output_path
 
 def _apply_masking_eager(
@@ -211,7 +218,10 @@ def _apply_masking_eager(
 
 def _build_output_path(file_path: str) -> str:
     path = Path(file_path)
-    return str(path.with_stem(f"{path.stem}_anonymized_{uuid.uuid4().hex[:8]}"))
+    processed_dir = settings.PROCESSED_DIR
+    processed_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{path.stem}_anonymized_{uuid.uuid4().hex[:8]}.csv"
+    return str(processed_dir / filename)
  
  
 def _validate_columns(available: list[str], requested: list[str]) -> None:
