@@ -71,6 +71,7 @@ services:
         condition: service_healthy
 
   worker_small:
+    container_name: frida-worker-small
     build: .
     command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q small_datasets --concurrency=4 -l info
     networks:
@@ -87,6 +88,7 @@ services:
         condition: service_healthy
 
   worker_large:
+    container_name: frida-worker-large
     build: .
     command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q large_datasets --concurrency=2 -l info
     networks:
