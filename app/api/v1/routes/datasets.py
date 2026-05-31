@@ -1,4 +1,5 @@
 from fastapi import APIRouter
+from fastapi.responses import FileResponse
 
 from app.api.v1.dependencies.services import DatasetServiceDep
 from app.api.v1.dependencies.form_data import (
@@ -129,4 +130,23 @@ async def delete_dataset(
         user=current_user,
         dataset_id=dataset_id,
         password=confirmation.password,
+    )
+
+
+@router.get("/{dataset_id}/download", summary="Download a processed dataset")
+async def download_dataset(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep
+):
+    """
+    Downloads a processed dataset as a CSV file.
+    The dataset must have been processed before it can be downloaded.
+    Any authenticated user can download any dataset.
+    """
+    file_path, filename = await dataset_service.download_dataset(dataset_id, current_user)
+    return FileResponse(
+        path=file_path,
+        media_type="text/csv",
+        filename=filename
     )
