@@ -358,4 +358,36 @@ class DatasetService:
             await self.repository.db.rollback()
             logger.error(f"Critical Database Error during deletion: {e}")
             raise InternalServerException("Deletion failed.")
+
+
+    async def download_dataset(self, dataset_id: int, user: User) -> tuple[str, str]:
+        """
+        Prepare a dataset file for download.
+        Returns a tuple of (file_path, filename).
+        
+        Users can only download datasets that have been processed (file_path is set).
+        Any authenticated user can download any dataset.
+        """
+        dataset = await self.get_dataset(dataset_id, user)
+        
+        if not dataset.file_path:
+            raise DatasetValidationException(
+                "This dataset has not been processed yet. Please wait for processing to complete."
+            )
+        
+        file_path = Path(dataset.file_path)
+        
+        if not file_path.exists():
+            logger.error(f"Dataset file not found at {file_path} for dataset {dataset_id}")
+            raise DatasetValidationException(
+                "The dataset file is no longer available. It may have been deleted or corrupted."
+            )
+        
+        try:
+            # Generate a descriptive filename
+            filename = f"dataset_{dataset_id}_{dataset.title.replace(' ', '_')}.csv"
+            return str(file_path), filename
+        except Exception as e:
+            logger.error(f"Failed to prepare dataset file {file_path}: {e}")
+            raise InternalServerException("Could not prepare dataset file for download.")
         
