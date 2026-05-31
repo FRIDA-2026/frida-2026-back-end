@@ -7,8 +7,8 @@ from app.models.dataset import Dataset, Owner
 from app.core.celery_app import celery_app
 from app.core.exceptions import FileNotFoundException, ColumnsNotFoundException
 from app.schemas.anonymization import MaskingConfig
-from app.services.strategies.base import MaskingRegistry, MaskingStrategy
-from app.services.strategies import proportional, structure_aware
+from app.services.strategies.base import MaskingRegistry, MaskingStrategy, DatasetMaskingStrategy
+from app.services.strategies import proportional, structure_aware, k_anonymity
 from app.core.database import SyncSessionLocal
 from pathlib import Path
 import uuid
@@ -124,7 +124,13 @@ def anonymize_and_persist_task(
         )
  
         config = MaskingConfig(method=method, params=params)
-        output_path = _apply_masking_streaming(file_path, columns, config)
+        strategy_cls = MaskingRegistry.get(config.method)
+        strategy = strategy_cls(**config.params)
+ 
+        if isinstance(strategy, DatasetMaskingStrategy):
+            output_path = _apply_masking_eager(file_path, columns, strategy)
+        else:
+            output_path = _apply_masking_streaming(file_path, columns, config)
  
         logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
  
@@ -171,28 +177,47 @@ def _apply_masking_streaming(file_path: str, columns: list[str], config: Masking
     """Applies masking strategy via Polars lazy streaming and returns the output path."""
  
     lf = pl.scan_csv(file_path, infer_schema=False)
- 
-    available_columns = lf.collect_schema().names()
-    skipped = [col for col in columns if col not in available_columns]
-    if skipped:
-        raise ColumnsNotFoundException(skipped)
+    _validate_columns(lf.collect_schema().names(), columns)
  
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
  
-    expressions = [
+    lf = lf.with_columns([
         strategy.apply_expr(pl.col(col)).alias(col)
         for col in columns
-    ]
+    ])
  
-    lf = lf.with_columns(expressions)
- 
-    path = Path(file_path)
-    unique_id = uuid.uuid4().hex[:8]
-    output_path = str(path.with_stem(f"{path.stem}_anonymized_{unique_id}"))
- 
+    output_path = _build_output_path(file_path)
     lf.sink_csv(output_path)
     return output_path
+
+def _apply_masking_eager(
+    file_path: str,
+    columns: list[str],
+    strategy: DatasetMaskingStrategy,
+) -> str:
+    """
+    Loads the full CSV into memory, applies a DatasetMaskingStrategy, writes output.
+    Required for algorithms that need global dataset context (k-Anonymity, etc.).
+    """
+    df = pl.read_csv(file_path, infer_schema=False)
+    _validate_columns(df.columns, columns)
+ 
+    df = strategy.apply_dataframe(df, columns)
+ 
+    output_path = _build_output_path(file_path)
+    df.write_csv(output_path)
+    return output_path
+
+def _build_output_path(file_path: str) -> str:
+    path = Path(file_path)
+    return str(path.with_stem(f"{path.stem}_anonymized_{uuid.uuid4().hex[:8]}"))
+ 
+ 
+def _validate_columns(available: list[str], requested: list[str]) -> None:
+    missing = [c for c in requested if c not in available]
+    if missing:
+        raise ColumnsNotFoundException(missing)
  
  
 def _update_dataset_file_path(dataset_id: int, new_file_path: str) -> None:

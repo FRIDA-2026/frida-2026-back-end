@@ -5,6 +5,11 @@ from fastapi import Form
 class MaskingConfig(BaseModel):
     method: str
     params: dict[str, Any] = Field(default_factory=dict)
+
+class AnonymizationConfigRequest(BaseModel):
+    columns: List[str]
+    algorithm: str
+    params: dict[str, Any] = Field(default_factory=dict)
  
 class ProportionalRequest(BaseModel):
     columns: List[str]
@@ -12,7 +17,11 @@ class ProportionalRequest(BaseModel):
 
     @classmethod
     def as_form(cls, columns: List[str] = Form(...), alpha: float = Form(...)):
-        return cls(columns=parse_form_columns(columns), alpha=alpha)
+        obj = cls.model_construct(
+            columns=parse_form_columns(columns),
+            alpha=alpha,
+        )
+        return obj
 
 class StructureAwareRequest(BaseModel):
     columns: List[str]
@@ -21,12 +30,26 @@ class StructureAwareRequest(BaseModel):
 
     @classmethod
     def as_form(cls, columns: List[str] = Form(...), p: int = Form(...), q: int = Form(...)):
-        return cls(columns=parse_form_columns(columns), p=p, q=q)
-
-class AnonymizationConfigRequest(BaseModel):
+        return cls.model_construct(
+            columns=parse_form_columns(columns),
+            p=p,
+            q=q,
+        )
+    
+class KAnonymityRequest(BaseModel):
     columns: List[str]
-    algorithm: str
-    params: dict[str, Any] = Field(default_factory=dict)
+    k: int = Field(ge=2)
+ 
+    @classmethod
+    def as_form(
+        cls,
+        columns: List[str] = Form(...),
+        k: int = Form(...),
+    ):
+        return cls.model_construct(
+            columns=parse_form_columns(columns),
+            k=k,
+        )
 
 def parse_form_columns(columns: List[str]) -> List[str]:
     if len(columns) == 1 and "," in columns[0]:
