@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from app.repositories.dataset import DatasetRepository
-from app.models.dataset import Dataset, Owner
+from app.models.dataset import Dataset, Owner, DatasetStatus
 from app.models.user import User, UserRole
 from app.core.exceptions import (
     DatasetValidationException,
@@ -79,6 +79,7 @@ class DatasetService:
             **dataset_in.model_dump(exclude={"owners"}),
             uploaded_by_user_id=user_id,
             is_deleted=False,
+            status=DatasetStatus.METADATA_ONLY.value,  # Initial status: only metadata
             keywords_number=len(dataset_in.keywords),
             image_url=None, # will be filled in the image upload endpoint
             file_path=None,  # will be filled during CSV upload
@@ -194,8 +195,9 @@ class DatasetService:
             logger.error(f"Failed to enqueue dataset {dataset_id}: {e}")
             raise InternalServerException("Could not enqueue file processing. Please try again later.")
 
-        # persist file_path to database after successful task enqueue
+        # persist file_path and status to database after successful task enqueue
         dataset.file_path = str(temp_path)
+        dataset.status = DatasetStatus.PROCESSING.value  # Change status to PROCESSING
         await self.repository.save(dataset)
         await self.repository.db.commit()
 
@@ -385,7 +387,7 @@ class DatasetService:
         
         try:
             # Generate a descriptive filename
-            filename = f"dataset_{dataset_id}_{dataset.title.replace(' ', '_')}.csv"
+            filename = f"{dataset.title.replace(' ', '_')}.csv"
             return str(file_path), filename
         except Exception as e:
             logger.error(f"Failed to prepare dataset file {file_path}: {e}")
