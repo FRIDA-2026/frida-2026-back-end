@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid
 
 from app.models.user import User  
-from app.models.dataset import Dataset, Owner
+from app.models.dataset import Dataset, Owner, DatasetStatus
 from app.core.celery_app import celery_app
 from app.core.exceptions import FileNotFoundException, ColumnsNotFoundException
 from app.schemas.anonymization import MaskingConfig
@@ -232,7 +232,8 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
  
 def _update_dataset_file_path(dataset_id: int, new_file_path: str) -> None:
     """
-    update the database and remove the latest anonimyzed archive if exists.
+    Update the dataset file_path and status to PROCESSED in the database.
+    Also removes the old anonymized file if it exists.
     """
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
@@ -248,6 +249,7 @@ def _update_dataset_file_path(dataset_id: int, new_file_path: str) -> None:
                     logger.warning(f"Dataset {dataset_id}: It was not possible to remove the old file. {old_file_path}: {e}")
 
             dataset.file_path = new_file_path
+            dataset.status = DatasetStatus.PROCESSED.value  # Mark as PROCESSED after anonymization
             db.commit()
         else:
             logger.warning(f"Dataset {dataset_id} Path update not found.")
