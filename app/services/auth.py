@@ -106,8 +106,18 @@ class AuthService:
         if payload.jti:
             try:
                 redis = await redis_client.get_client()
-                ttl = settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60
-                await redis.setex(f"blacklist:{payload.jti}", ttl, "revoked")
+                raw = jwt.decode(
+                    refresh_token,
+                    settings.REFRESH_TOKEN_SECRET_KEY,
+                    algorithms=[settings.ALGORITHM],
+                    options={"verify_exp": False},
+                )
+                exp = raw.get("exp")
+                now = int(datetime.now(timezone.utc).timestamp())
+                ttl = max(0, int(exp) - now) if exp else settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60
+                
+                if ttl > 0:
+                    await redis.setex(f"blacklist:{payload.jti}", ttl, "revoked")
             except Exception as e:
                 logger.error(f"Redis error during old refresh token revocation: {e}")
 

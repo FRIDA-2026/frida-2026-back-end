@@ -1,6 +1,5 @@
 import jwt
 import uuid
-import uuid
 from datetime import datetime, timedelta, timezone
 from pwdlib import PasswordHash
 

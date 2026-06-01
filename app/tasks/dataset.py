@@ -125,9 +125,9 @@ def anonymize_and_persist_task(
  
         config = MaskingConfig(method=method, params=params)
         strategy_cls = MaskingRegistry.get(config.method)
-        strategy = strategy_cls(**config.params)
  
-        if isinstance(strategy, DatasetMaskingStrategy):
+        if issubclass(strategy_cls, DatasetMaskingStrategy):
+            strategy = strategy_cls(**config.params)
             output_path = _apply_masking_eager(file_path, columns, strategy)
         else:
             output_path = _apply_masking_streaming(file_path, columns, config)

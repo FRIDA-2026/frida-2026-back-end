@@ -87,7 +87,7 @@ async def anonymize_k_anonymity(
     Upload a CSV and run true k-Anonymity via the Celery pipeline.
  
     The selected columns are treated as quasi-identifiers (QI). Every distinct
-    combination of QI values must appear in at least k rows , combinations
+    combination of QI values must appear in at least k rows; combinations
     that appear fewer times have all their QI columns suppressed.
  
     Unlike the column-level strategies, this loads the full DataFrame into

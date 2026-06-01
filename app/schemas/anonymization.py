@@ -13,7 +13,7 @@ class AnonymizationConfigRequest(BaseModel):
  
 class ProportionalRequest(BaseModel):
     columns: List[str]
-    alpha: float = Field(gt=0, lt=1)
+    alpha: float
 
     @classmethod
     def as_form(cls, columns: List[str] = Form(...), alpha: float = Form(...)):
@@ -25,8 +25,8 @@ class ProportionalRequest(BaseModel):
 
 class StructureAwareRequest(BaseModel):
     columns: List[str]
-    p: int = Field(ge=0)
-    q: int = Field(ge=0)
+    p: int
+    q: int
 
     @classmethod
     def as_form(cls, columns: List[str] = Form(...), p: int = Form(...), q: int = Form(...)):
@@ -38,7 +38,7 @@ class StructureAwareRequest(BaseModel):
     
 class KAnonymityRequest(BaseModel):
     columns: List[str]
-    k: int = Field(ge=2)
+    k: int
  
     @classmethod
     def as_form(
