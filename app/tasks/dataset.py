@@ -136,8 +136,8 @@ def anonymize_and_persist_task(
  
         logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
  
-        # Persist the anonymized file path to the database
-        _update_dataset_file_path(dataset_id, output_path)
+        # Persist the anonymized file path and algorithm to the database
+        _update_dataset_file_path_and_algorithm(dataset_id, output_path, algorithm=method)
  
         logger.info(f"Dataset {dataset_id}: file_path updated in database")
  
@@ -230,9 +230,9 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
         raise ColumnsNotFoundException(missing)
  
  
-def _update_dataset_file_path(dataset_id: int, new_file_path: str) -> None:
+def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str, algorithm: str = None) -> None:
     """
-    Update the dataset file_path and status to PROCESSED in the database.
+    Update the dataset file_path, anonymization_algorithm, and status to PROCESSED in the database.
     Also removes the old anonymized file if it exists.
     """
     with SyncSessionLocal() as db:
@@ -249,6 +249,7 @@ def _update_dataset_file_path(dataset_id: int, new_file_path: str) -> None:
                     logger.warning(f"Dataset {dataset_id}: It was not possible to remove the old file. {old_file_path}: {e}")
 
             dataset.file_path = new_file_path
+            dataset.anonymization_algorithm = algorithm
             dataset.status = DatasetStatus.PROCESSED.value  # Mark as PROCESSED after anonymization
             db.commit()
         else:
