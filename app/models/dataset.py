@@ -52,6 +52,7 @@ class Dataset(BaseModel):
     is_deleted: Mapped[bool] = mapped_column(default=False, nullable=False)
     status: Mapped[str] = mapped_column(String(50), default=DatasetStatus.METADATA_ONLY.value, nullable=False)  # Dataset lifecycle status
     file_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)  # Path to processed CSV file for auditing
+    anonymization_algorithm: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     # Relationships
     owners: Mapped[List["Owner"]] = relationship(
