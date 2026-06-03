@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     # Celery
     CELERY_BROKER_URL: str = "amqp://guest:guest@localhost:5672//"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
-    REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_URL: str = "redis://redis:6379/0"
 
     ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     REFRESH_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
