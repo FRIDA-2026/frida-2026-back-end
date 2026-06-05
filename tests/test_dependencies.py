@@ -44,7 +44,7 @@ async def test_get_db_yields_async_session():
 
 @pytest.mark.asyncio
 async def test_get_current_user_invalid_sub():
-    payload = {"sub": "not-an-integer","type": "access","role": "CLIENT","exp": 9999999999}
+    payload = {"sub": "not-an-integer","type": "access","role": "CLIENT","exp": 9999999999,"jti": "fake-uuid-123"}
     token = jwt.encode(payload, settings.ACCESS_TOKEN_SECRET_KEY, algorithm=settings.ALGORITHM)
 
     async with async_session_test() as session:

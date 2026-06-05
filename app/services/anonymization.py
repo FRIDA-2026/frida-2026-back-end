@@ -4,7 +4,7 @@ import os
 from celery import chain
 from app.services.strategies.base import MaskingRegistry
 from app.schemas.anonymization import MaskingConfig
-from app.services.strategies import proportional, structure_aware
+from app.services.strategies import proportional, structure_aware, k_anonymity
 from app.core.exceptions import ValidationException, InternalServerException
 from pydantic import ValidationError as PydanticValidationError
 import uuid

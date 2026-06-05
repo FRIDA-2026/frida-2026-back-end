@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from app.core.database import get_db
 from app.api.v1.dependencies.auth import get_current_user
+from app.core.redis import redis_client
 
 router = APIRouter()
 
@@ -16,6 +17,13 @@ async def ping():
 async def db_health(db: AsyncSession = Depends(get_db)):
     await db.execute(text("SELECT 1"))
     return {"database": "ok"}
+
+
+@router.get("/redis")
+async def redis_health():
+    redis = await redis_client.get_client()
+    await redis.ping()
+    return {"redis": "ok"}
 
 
 @router.get("/protected-health")

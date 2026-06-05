@@ -45,3 +45,15 @@ class MaskingStrategy(ABC):
 
     def apply_expr(self, col: pl.Expr) -> pl.Expr:
         return col.cast(pl.Utf8).map_elements(self.apply, return_dtype=pl.Utf8)
+    
+class DatasetMaskingStrategy(ABC):
+    """
+    Dataset-level strategy, requires the full DataFrame to work correctly.
+    """
+ 
+    metadata: dict = {}
+    params_schema = None
+ 
+    @abstractmethod
+    def apply_dataframe(self, df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
+        pass

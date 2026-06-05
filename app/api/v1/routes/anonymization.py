@@ -5,7 +5,8 @@ from fastapi import File, Depends
 from app.schemas.anonymization import (
     ProportionalRequest,
     StructureAwareRequest,
-    AnonymizationConfigRequest
+    AnonymizationConfigRequest,
+    KAnonymityRequest,
 )
 
 router = APIRouter() 
@@ -72,4 +73,32 @@ async def anonymize_structure_aware(
         method="structure_aware",
         params={"p": config.p, "q": config.q},
         user=current_user
+    )
+
+@router.post("/{dataset_id}/k-anonymity", summary="Upload a CSV and anonymize using k-Anonymity")
+async def anonymize_k_anonymity(
+    dataset_id: int,
+    current_user: CurrentUser,
+    service: AnonymizationServiceDep,
+    file: UploadFile = File(...),
+    config: KAnonymityRequest = Depends(KAnonymityRequest.as_form),
+):
+    """
+    Upload a CSV and run true k-Anonymity via the Celery pipeline.
+ 
+    The selected columns are treated as quasi-identifiers (QI). Every distinct
+    combination of QI values must appear in at least k rows; combinations
+    that appear fewer times have all their QI columns suppressed.
+ 
+    Unlike the column-level strategies, this loads the full DataFrame into
+    memory so that tuple frequencies can be computed globally. Large files are
+    automatically routed to the large_datasets Celery queue.
+    """
+    return await service.submit_anonymization(
+        dataset_id=dataset_id,
+        file=file,
+        columns=config.columns,
+        method="k_anonymity",
+        params={"k": config.k},
+        user=current_user,
     )

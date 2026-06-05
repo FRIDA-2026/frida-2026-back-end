@@ -1,4 +1,5 @@
 import pytest
+from unittest.mock import AsyncMock, patch
 from httpx import AsyncClient
 from .conftest import async_session_test
 from app.core.security import get_password_hash, create_verification_token
@@ -259,3 +260,79 @@ async def test_login_pending_user_returns_descriptive_message(client: AsyncClien
     )
     assert response.status_code == 401
     assert response.json()["error"]["message"] == "Account not activated. Please check your email."
+
+class FakeRedis:
+    def __init__(self):
+        self.storage = {}
+
+    async def setex(self, name, time, value):
+        self.storage[name] = value
+
+    async def get(self, name):
+        return self.storage.get(name)
+
+@pytest.fixture
+def mock_redis():
+    fake_redis = FakeRedis()
+    with patch("app.core.redis.redis_client.get_client", new_callable=AsyncMock) as mock_get_client:
+        mock_get_client.return_value = fake_redis
+        yield fake_redis
+
+@pytest.mark.asyncio
+async def test_redis_fail_open_allows_refresh(client: AsyncClient, test_user):
+    """Covers: If Redis throws an error during refresh token validation, Fail-Open permits the request"""
+    login_res = await client.post("/api/v1/auth/login", json={"email": "test@example.com", "password": "password123"})
+    data = login_res.json()
+
+    with patch("app.core.redis.redis_client.get_client", new_callable=AsyncMock) as mock_get_client:
+        mock_redis = AsyncMock()
+        mock_redis.get.side_effect = Exception("Redis connection refused")
+        mock_get_client.return_value = mock_redis
+
+        refresh_res = await client.post("/api/v1/auth/refresh-token", json={"refresh_token": data["refresh_token"]})
+        
+        assert refresh_res.status_code == 200
+        assert "access_token" in refresh_res.json()
+
+
+@pytest.mark.asyncio
+async def test_logout_ignores_expired_access_token_but_revokes_refresh(client: AsyncClient, test_user, mock_redis):
+    """Covers: Logout ignores already expired access tokens but still successfully revokes the refresh token"""
+    from app.core.config import settings
+    import jwt
+    from datetime import datetime, timedelta, timezone
+
+    login_res = await client.post("/api/v1/auth/login", json={"email": "test@example.com", "password": "password123"})
+    data = login_res.json()
+
+    expired_token = jwt.encode(
+        {"exp": int((datetime.now(timezone.utc) - timedelta(minutes=10)).timestamp()), "sub": str(test_user.id), "type": "access", "jti": "old-expired-uuid"},
+        settings.ACCESS_TOKEN_SECRET_KEY, algorithm=settings.ALGORITHM
+    )
+
+    logout_res = await client.post(
+        "/api/v1/auth/logout",
+        headers={"Authorization": f"Bearer {expired_token}"},
+        json={"refresh_token": data["refresh_token"]}
+    )
+    assert logout_res.status_code == 200
+
+    refresh_res = await client.post("/api/v1/auth/refresh-token", json={"refresh_token": data["refresh_token"]})
+    assert refresh_res.status_code == 401
+    assert refresh_res.json()["error"]["message"] == "Token revoked"
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_rotation_prevents_reuse(client: AsyncClient, test_user, mock_redis):
+    """Covers: Refresh Token Rotation blacklists the old refresh token, preventing reuse."""
+
+    login_res = await client.post("/api/v1/auth/login", json={"email": "test@example.com", "password": "password123"})
+    initial_refresh_token = login_res.json()["refresh_token"]
+
+    refresh_res = await client.post("/api/v1/auth/refresh-token", json={"refresh_token": initial_refresh_token})
+    assert refresh_res.status_code == 200
+    
+    reuse_res = await client.post("/api/v1/auth/refresh-token", json={"refresh_token": initial_refresh_token})
+    
+    assert reuse_res.status_code == 401
+    assert reuse_res.json()["error"]["message"] == "Token revoked"
