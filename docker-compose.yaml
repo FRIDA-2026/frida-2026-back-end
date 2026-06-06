@@ -62,6 +62,7 @@ services:
     volumes:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
+      - dataset_processed:/app/.processed
     depends_on:
       postgres:
         condition: service_healthy
@@ -71,6 +72,7 @@ services:
         condition: service_healthy
 
   worker_small:
+    container_name: frida-worker-small
     build: .
     command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q small_datasets --concurrency=4 -l info
     networks:
@@ -80,6 +82,7 @@ services:
     volumes:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
+      - dataset_processed:/app/.processed
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -87,6 +90,7 @@ services:
         condition: service_healthy
 
   worker_large:
+    container_name: frida-worker-large
     build: .
     command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q large_datasets --concurrency=2 -l info
     networks:
@@ -96,6 +100,7 @@ services:
     volumes:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
+      - dataset_processed:/app/.processed
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -122,6 +127,7 @@ volumes:
   postgres_data:
   dataset_uploads:
   dataset_temp:
+  dataset_processed:
 
 networks:
   frida-network:

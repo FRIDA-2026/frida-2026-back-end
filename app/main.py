@@ -11,10 +11,11 @@ from app.core.middleware import register_middlewares
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    def create_dir():
+    def create_dirs():
         settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        settings.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     
-    await anyio.to_thread.run_sync(create_dir)
+    await anyio.to_thread.run_sync(create_dirs)
     yield
     await http_client.close_client()
 

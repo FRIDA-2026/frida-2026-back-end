@@ -13,6 +13,7 @@ from sqlalchemy.orm import (
     relationship
 )
 from typing import Optional, List, TYPE_CHECKING
+from enum import Enum
 
 from app.models.base import BaseModel
 from app.core.database import Base
@@ -20,6 +21,13 @@ from app.core.exceptions import DatasetValidationException
 
 if TYPE_CHECKING:
     from .user import User
+
+
+class DatasetStatus(str, Enum):
+    """Dataset lifecycle statuses."""
+    METADATA_ONLY = "metadata_only"  # Only metadata, no CSV file
+    PROCESSING = "processing"  # CSV uploaded, currently being processed
+    PROCESSED = "processed"  # CSV processed and anonymized
 
 
 dataset_owners = Table(
@@ -33,7 +41,6 @@ dataset_owners = Table(
 class Dataset(BaseModel):
     __tablename__ = "datasets"
 
-
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     abstract: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -43,7 +50,9 @@ class Dataset(BaseModel):
     image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     uploaded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     is_deleted: Mapped[bool] = mapped_column(default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default=DatasetStatus.METADATA_ONLY.value, nullable=False)  # Dataset lifecycle status
     file_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)  # Path to processed CSV file for auditing
+    anonymization_algorithm: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     # Relationships
     owners: Mapped[List["Owner"]] = relationship(

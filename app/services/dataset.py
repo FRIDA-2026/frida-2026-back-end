@@ -3,11 +3,12 @@ import os
 import uuid
 import asyncio
 import anyio
+import re
 from pathlib import Path
 from typing import Protocol
 
 from app.repositories.dataset import DatasetRepository
-from app.models.dataset import Dataset, Owner
+from app.models.dataset import Dataset, Owner, DatasetStatus
 from app.models.user import User, UserRole
 from app.core.exceptions import (
     DatasetValidationException,
@@ -79,6 +80,7 @@ class DatasetService:
             **dataset_in.model_dump(exclude={"owners"}),
             uploaded_by_user_id=user_id,
             is_deleted=False,
+            status=DatasetStatus.METADATA_ONLY.value,  # Initial status: only metadata
             keywords_number=len(dataset_in.keywords),
             image_url=None, # will be filled in the image upload endpoint
             file_path=None,  # will be filled during CSV upload
@@ -194,8 +196,9 @@ class DatasetService:
             logger.error(f"Failed to enqueue dataset {dataset_id}: {e}")
             raise InternalServerException("Could not enqueue file processing. Please try again later.")
 
-        # persist file_path to database after successful task enqueue
+        # persist file_path and status to database after successful task enqueue
         dataset.file_path = str(temp_path)
+        dataset.status = DatasetStatus.PROCESSING.value  # Change status to PROCESSING
         await self.repository.save(dataset)
         await self.repository.db.commit()
 
@@ -358,4 +361,33 @@ class DatasetService:
             await self.repository.db.rollback()
             logger.error(f"Critical Database Error during deletion: {e}")
             raise InternalServerException("Deletion failed.")
+
+
+    async def download_dataset(self, dataset_id: int, user: User) -> tuple[str, str]:
+        """
+        Prepare a dataset file for download.
+        Returns a tuple of (file_path, filename).
+        
+        Users can only download datasets that have been processed (file_path is set).
+        Any authenticated user can download any dataset.
+        """
+        dataset = await self.get_dataset(dataset_id, user)
+        
+        if not dataset.file_path:
+            raise DatasetValidationException(
+                "This dataset has not been processed yet. Please wait for processing to complete."
+            )
+        
+        file_path = Path(dataset.file_path)
+        
+        if not file_path.exists():
+            logger.error(f"Dataset file not found at {file_path} for dataset {dataset_id}")
+            raise DatasetValidationException(
+                "The dataset file is no longer available. It may have been deleted or corrupted."
+            )
+        
+        # Sanitize title to create a safe filename
+        safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
+        filename = f"{safe_title}_{dataset_id}.csv"
+        return str(file_path), filename
         

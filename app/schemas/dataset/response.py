@@ -42,6 +42,8 @@ class DatasetGetResponse(BaseModel):
     image_url: Optional[str] = None
     uploaded_by: DatasetUploaderResponse
     is_deleted: bool
+    status: str  # Dataset lifecycle status: metadata_only, processing, processed
+    anonymization_algorithm: Optional[str] = None
     #file_path: Optional[str] = None
 
 

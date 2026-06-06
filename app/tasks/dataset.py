@@ -1,17 +1,19 @@
 import polars as pl
 import os
 import logging
+import shutil
+from pathlib import Path
+import uuid
 
 from app.models.user import User  
-from app.models.dataset import Dataset, Owner
+from app.models.dataset import Dataset, Owner, DatasetStatus
 from app.core.celery_app import celery_app
 from app.core.exceptions import FileNotFoundException, ColumnsNotFoundException
 from app.schemas.anonymization import MaskingConfig
 from app.services.strategies.base import MaskingRegistry, MaskingStrategy, DatasetMaskingStrategy
 from app.services.strategies import proportional, structure_aware, k_anonymity
 from app.core.database import SyncSessionLocal
-from pathlib import Path
-import uuid
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -134,8 +136,8 @@ def anonymize_and_persist_task(
  
         logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
  
-        # Persist the anonymized file path to the database
-        _update_dataset_file_path(dataset_id, output_path)
+        # Persist the anonymized file path and algorithm to the database
+        _update_dataset_file_path_and_algorithm(dataset_id, output_path, algorithm=method)
  
         logger.info(f"Dataset {dataset_id}: file_path updated in database")
  
@@ -174,7 +176,7 @@ def anonymize_and_persist_task(
  
 # Helpers
 def _apply_masking_streaming(file_path: str, columns: list[str], config: MaskingConfig) -> str:
-    """Applies masking strategy via Polars lazy streaming and returns the output path."""
+    """Applies masking strategy via Polars lazy streaming, saves to PROCESSED_DIR, and returns the output path."""
  
     lf = pl.scan_csv(file_path, infer_schema=False)
     _validate_columns(lf.collect_schema().names(), columns)
@@ -189,6 +191,11 @@ def _apply_masking_streaming(file_path: str, columns: list[str], config: Masking
  
     output_path = _build_output_path(file_path)
     lf.sink_csv(output_path)
+    
+    # Ensure file is written to disk before returning
+    if not os.path.exists(output_path):
+        raise FileNotFoundException(f"Failed to create output file at {output_path}")
+    
     return output_path
 
 def _apply_masking_eager(
@@ -211,7 +218,10 @@ def _apply_masking_eager(
 
 def _build_output_path(file_path: str) -> str:
     path = Path(file_path)
-    return str(path.with_stem(f"{path.stem}_anonymized_{uuid.uuid4().hex[:8]}"))
+    processed_dir = settings.PROCESSED_DIR
+    processed_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{path.stem}_anonymized_{uuid.uuid4().hex[:8]}.csv"
+    return str(processed_dir / filename)
  
  
 def _validate_columns(available: list[str], requested: list[str]) -> None:
@@ -220,9 +230,10 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
         raise ColumnsNotFoundException(missing)
  
  
-def _update_dataset_file_path(dataset_id: int, new_file_path: str) -> None:
+def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str, algorithm: str = None) -> None:
     """
-    update the database and remove the latest anonimyzed archive if exists.
+    Update the dataset file_path, anonymization_algorithm, and status to PROCESSED in the database.
+    Also removes the old anonymized file if it exists.
     """
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
@@ -238,6 +249,8 @@ def _update_dataset_file_path(dataset_id: int, new_file_path: str) -> None:
                     logger.warning(f"Dataset {dataset_id}: It was not possible to remove the old file. {old_file_path}: {e}")
 
             dataset.file_path = new_file_path
+            dataset.anonymization_algorithm = algorithm
+            dataset.status = DatasetStatus.PROCESSED.value  # Mark as PROCESSED after anonymization
             db.commit()
         else:
             logger.warning(f"Dataset {dataset_id} Path update not found.")
