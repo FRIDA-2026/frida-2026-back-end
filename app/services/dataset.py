@@ -3,6 +3,7 @@ import os
 import uuid
 import asyncio
 import anyio
+import re
 from pathlib import Path
 from typing import Protocol
 
@@ -385,11 +386,8 @@ class DatasetService:
                 "The dataset file is no longer available. It may have been deleted or corrupted."
             )
         
-        try:
-            # Generate a descriptive filename
-            filename = f"{dataset.title.replace(' ', '_')}.csv"
-            return str(file_path), filename
-        except Exception as e:
-            logger.error(f"Failed to prepare dataset file {file_path}: {e}")
-            raise InternalServerException("Could not prepare dataset file for download.")
+        # Sanitize title to create a safe filename
+        safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
+        filename = f"{safe_title}_{dataset_id}.csv"
+        return str(file_path), filename
         
