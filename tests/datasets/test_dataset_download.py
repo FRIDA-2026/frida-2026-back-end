@@ -199,7 +199,7 @@ class TestDatasetDownloadService:
                 
                 assert " " not in filename
                 assert "_" in filename
-                assert filename == "Dataset_With_Multiple_Spaces.csv"
+                assert filename == f"Dataset_With_Multiple_Spaces_{dataset.id}.csv"
 
 
 class TestDatasetDownloadAPI:
