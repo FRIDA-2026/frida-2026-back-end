@@ -352,7 +352,7 @@ class TestKAnonymityEndpoint:
         assert response.status_code == 200
         body = response.json()
         assert body["task_id"] == "mock-task-k-anon-001"
-        assert body["status"] == "processing"
+        assert body["status"] == "PROCESSING"
 
     @pytest.mark.asyncio
     async def test_submit_k_anonymity_invalid_k(

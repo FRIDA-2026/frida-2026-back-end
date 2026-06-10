@@ -10,10 +10,8 @@ from httpx import AsyncClient
 
 from app.core.config import settings
 from app.models.dataset import Dataset, DatasetStatus
-from app.repositories.dataset import DatasetRepository
-from app.services.dataset import DatasetService
 from app.core.exceptions import DatasetValidationException, EntityNotFoundException
-from tests.conftest import async_session_test
+from tests.conftest import async_session_test, make_dataset_service
 
 
 class TestDatasetDownloadService:
@@ -43,8 +41,7 @@ class TestDatasetDownloadService:
             # Mock the Path.exists() method to return True
             from unittest.mock import patch
             with patch("pathlib.Path.exists", return_value=True):
-                repo = DatasetRepository(session)
-                service = DatasetService(repo)
+                service = make_dataset_service(session)
                 
                 file_path, filename = await service.download_dataset(dataset.id, test_user)
                 
@@ -71,8 +68,7 @@ class TestDatasetDownloadService:
             session.add(dataset)
             await session.commit()
             
-            repo = DatasetRepository(session)
-            service = DatasetService(repo)
+            service = make_dataset_service(session)
             
             with pytest.raises(DatasetValidationException) as exc:
                 await service.download_dataset(dataset.id, test_user)
@@ -98,8 +94,7 @@ class TestDatasetDownloadService:
             session.add(dataset)
             await session.commit()
             
-            repo = DatasetRepository(session)
-            service = DatasetService(repo)
+            service = make_dataset_service(session)
             
             with pytest.raises(DatasetValidationException) as exc:
                 await service.download_dataset(dataset.id, test_user)
@@ -128,8 +123,7 @@ class TestDatasetDownloadService:
             # Mock Path.exists() to return False
             from unittest.mock import patch
             with patch("pathlib.Path.exists", return_value=False):
-                repo = DatasetRepository(session)
-                service = DatasetService(repo)
+                service = make_dataset_service(session)
                 
                 with pytest.raises(DatasetValidationException) as exc:
                     await service.download_dataset(dataset.id, test_user)
@@ -140,8 +134,7 @@ class TestDatasetDownloadService:
     async def test_download_dataset_not_found(self, test_user):
         """Test: 404 when dataset doesn't exist"""
         async with async_session_test() as session:
-            repo = DatasetRepository(session)
-            service = DatasetService(repo)
+            service = make_dataset_service(session)
             
             with pytest.raises(EntityNotFoundException):
                 await service.download_dataset(99999, test_user)
@@ -165,8 +158,7 @@ class TestDatasetDownloadService:
             session.add(dataset)
             await session.commit()
             
-            repo = DatasetRepository(session)
-            service = DatasetService(repo)
+            service = make_dataset_service(session)
             
             with pytest.raises(EntityNotFoundException):
                 await service.download_dataset(dataset.id, test_user)
@@ -192,8 +184,7 @@ class TestDatasetDownloadService:
             
             from unittest.mock import patch
             with patch("pathlib.Path.exists", return_value=True):
-                repo = DatasetRepository(session)
-                service = DatasetService(repo)
+                service = make_dataset_service(session)
                 
                 file_path, filename = await service.download_dataset(dataset.id, test_user)
                 

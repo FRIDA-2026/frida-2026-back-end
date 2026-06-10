@@ -5,7 +5,6 @@ from app.core.security import get_password_hash, create_verification_token, crea
 from app.models.user import UserRole, User, UserStatus
 from app.api.v1.dependencies.auth import get_current_user
 from app.core.exceptions import AuthenticationException
-from app.repositories.user import UserRepository
 
 # Integration tests for the /users routes. Each test exercises a complete
 # request cycle including authentication, permission checks, and response format.
@@ -177,10 +176,9 @@ async def test_get_current_user_deleted_raises_exception(test_user):
         user.status = UserStatus.DELETED
         await session.commit()
 
-        repo = UserRepository(session)
         token = create_access_token(subject=str(test_user.id), role=test_user.role)
         with pytest.raises(AuthenticationException) as exc:
-            await get_current_user(token=token, user_repository=repo)
+            await get_current_user(token=token, session=session)
 
     assert exc.value.message == "Could not validate credentials"
     assert exc.value.code == "unauthorized"
@@ -358,9 +356,8 @@ async def test_reactivate_nonexistent_user(client: AsyncClient, test_user):
 @pytest.mark.asyncio
 async def test_get_current_user_success(test_user):
     async with async_session_test() as session:
-        repo = UserRepository(session)
         token = create_access_token(subject=str(test_user.id), role=test_user.role)
-        result = await get_current_user(token=token, user_repository=repo)
+        result = await get_current_user(token=token, session=session)
 
     assert result.id == test_user.id
     assert result.email == test_user.email

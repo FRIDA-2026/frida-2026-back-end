@@ -13,6 +13,9 @@ from app.models.user import UserRole, User, UserStatus
 from app.core.security import get_password_hash
 import shutil
 from pathlib import Path
+from app.repositories.background_task import BackgroundTaskRepository
+from app.repositories.dataset import DatasetRepository
+from app.services.dataset import DatasetService
 
 # SQLite database in memory for quick tests
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
@@ -41,6 +44,12 @@ async def setup_db():
 async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
     async with async_session_test() as session:
         yield session
+
+def make_dataset_service(session):
+    return DatasetService(
+        DatasetRepository(session),
+        BackgroundTaskRepository(session)
+    )
 
 app.dependency_overrides[get_db] = override_get_db
 
