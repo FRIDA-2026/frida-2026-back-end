@@ -1,13 +1,15 @@
 import anyio
 import logging
 import os
-from celery import chain
-from app.services.strategies.base import MaskingRegistry
-from app.schemas.anonymization import MaskingConfig
-from app.services.strategies import proportional, structure_aware, k_anonymity
-from app.core.exceptions import ValidationException, InternalServerException
-from pydantic import ValidationError as PydanticValidationError
 import uuid
+from celery import chain
+from pydantic import ValidationError as PydanticValidationError
+
+from app.models.background_task import BackgroundTask, TaskStatus, TaskType
+from app.services.strategies.base import MaskingRegistry
+from app.services.strategies import proportional, structure_aware, k_anonymity
+from app.schemas.anonymization import MaskingConfig
+from app.core.exceptions import ValidationException, InternalServerException
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -40,9 +42,6 @@ class AnonymizationService:
                     for error in e.errors()
                 ]
             ) from e
-
-
-    #CORE
 
     async def submit_anonymization(
         self,
@@ -79,8 +78,27 @@ class AnonymizationService:
             logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
             raise InternalServerException("Could not enqueue anonymization. Please try again.")
 
+        try:
+            await self.dataset_service.task_repository.create(
+                BackgroundTask(
+                    task_id=task_id,
+                    task_type=TaskType.ANONYMIZATION.value,
+                    status=TaskStatus.PENDING.value,
+                    meta_data={
+                        "dataset_id": dataset_id,
+                        "user_id": user.id,
+                        "method": method,
+                        "columns": columns,
+                        "file_size_mb": round(file_size_mb, 2),
+                    }
+                )
+            )
+            await self.dataset_service.repository.db.commit()
+        except Exception as e:
+            logger.error(f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}", exc_info=True)
+
         return {
-            "status": "processing",
+            "status": TaskStatus.PROCESSING.value,
             "task_id": task_id,
             "message": f"File uploaded ({file_size_mb:.2f}MB). Anonymization queued.",
         }
@@ -116,7 +134,6 @@ class AnonymizationService:
                 os.remove(path)
  
         await anyio.to_thread.run_sync(sync_remove)
-
 
     @staticmethod
     def _get_queue_config(file_size_mb: float) -> tuple[str, str]:
