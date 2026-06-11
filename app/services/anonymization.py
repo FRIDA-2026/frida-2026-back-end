@@ -2,8 +2,10 @@ import anyio
 import logging
 import os
 import uuid
+import struct
 from celery import chain
 from pydantic import ValidationError as PydanticValidationError
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.services.strategies.base import MaskingRegistry
@@ -11,6 +13,12 @@ from app.services.strategies import proportional, structure_aware, k_anonymity
 from app.schemas.anonymization import MaskingConfig
 from app.core.exceptions import ValidationException, InternalServerException
 from app.core.config import settings
+from app.core.encryption import (
+    generate_and_store_key,
+    destroy_key,
+    encrypt_chunk,
+    CHUNK_SIZE
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +70,10 @@ class AnonymizationService:
         await self.dataset_service.get_dataset(dataset_id, user)
         self.validate_config(columns, method, params)
 
-        temp_path, file_size_mb = await self._save_temp_file(file)
+        encryption_token = str(uuid.uuid4())
+        key = await generate_and_store_key(encryption_token)
+
+        temp_path, file_size_mb = await self._save_temp_file(file, key)
 
         try:
             task_id = self._dispatch_chain(
@@ -72,9 +83,11 @@ class AnonymizationService:
                 method=method,
                 params=params,
                 file_size_mb=file_size_mb,
+                encryption_token=encryption_token,
             )
         except Exception as e:
             await self._remove_file(temp_path)
+            await destroy_key(encryption_token)
             logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
             raise InternalServerException("Could not enqueue anonymization. Please try again.")
 
@@ -103,23 +116,28 @@ class AnonymizationService:
             "message": f"File uploaded ({file_size_mb:.2f}MB). Anonymization queued.",
         }
     
-    async def _save_temp_file(self, file) -> tuple[str, float]:
-        """Streams an UploadFile to TEMP_DIR in 1MB chunks. Returns (path, size_mb)."""
-        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{file.filename}"
+    async def _save_temp_file(self, file, key: bytes) -> tuple[str, float]:
+        """
+        Streams file from upload, encrypts chunk by chunk, saves .enc to disk.
+        Returns the temp file path and size in MB.
+        """
+        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{file.filename}.enc"
         temp_path.parent.mkdir(parents=True, exist_ok=True)
- 
+
+        aesgcm = AESGCM(key)
         file_size_bytes = 0
+
         try:
-            async with await anyio.open_file(str(temp_path), "wb") as f:
+            async with await anyio.open_file(str(temp_path), "wb") as enc_file:
                 while True:
-                    chunk = await file.read(1024 * 1024)
+                    chunk = await file.read(CHUNK_SIZE)
                     if not chunk:
                         break
-                    await f.write(chunk)
                     file_size_bytes += len(chunk)
+                    await enc_file.write(encrypt_chunk(aesgcm, chunk))
         except Exception as e:
             await self._remove_file(str(temp_path))
-            logger.error(f"Failed to save temp file: {e}")
+            logger.error(f"Failed to save encrypted temp file: {e}")
             raise InternalServerException("Could not save the uploaded file.")
  
         return str(temp_path), file_size_bytes / (1024 * 1024)
@@ -150,6 +168,7 @@ class AnonymizationService:
         method: str,
         params: dict,
         file_size_mb: float,
+        encryption_token: str,
     ) -> str:
         """Builds and dispatches the process -> anonymize chain. Returns the root task id."""
         from app.tasks.dataset import process_dataset_task, anonymize_and_persist_task
@@ -157,7 +176,7 @@ class AnonymizationService:
         queue_name, routing_key = self._get_queue_config(file_size_mb)
  
         anonymization_chain = chain(
-            process_dataset_task.s(dataset_id, temp_path).set(
+            process_dataset_task.s(dataset_id, temp_path, encryption_token).set(
                 queue=queue_name,
                 routing_key=routing_key,
             ),
@@ -166,6 +185,7 @@ class AnonymizationService:
                 columns=columns,
                 method=method,
                 params=params,
+                encryption_token=encryption_token,
             ).set(
                 queue=queue_name,
                 routing_key=routing_key,
