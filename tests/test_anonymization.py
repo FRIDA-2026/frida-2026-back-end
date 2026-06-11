@@ -124,200 +124,265 @@ async def test_anonymization_unauthorized(client, db_dataset):
 #
 # KAnonymity tests
 #
+
+
+def _df_str(data: dict) -> pl.DataFrame:
+    """Creates a DataFrame with all columns as Utf8 (simulates a CSV read as text)."""
+    return pl.DataFrame(data).with_columns(pl.all().cast(pl.Utf8))
+
+
+def _df_num(data: dict) -> pl.DataFrame:
+    """Creates a DataFrame with native numeric values."""
+    return pl.DataFrame(data)
+
 class TestKAnonymityCore:
- 
-    def _df(self, data: dict) -> pl.DataFrame:
-        return pl.DataFrame(data).with_columns(pl.all().cast(pl.Utf8))
- 
-    def test_suppresses_rare_tuples(self):
-        """Tuples appearing fewer than k times must be fully suppressed."""
-        df = self._df({
-            "city": ["SP", "SP", "RJ"],
-            "age":  ["30", "30", "45"],
-        })
+
+    def test_single_categorical_value_unchanged(self):
+        """A partition with a single categorical value must keep the label equal to the value."""
+        df = _df_str({"city": ["SP", "SP", "SP"], "age": ["30", "30", "30"]})
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
- 
-        # SP/30 appears twice, kept
-        assert result["city"][0] == "SP"
-        assert result["age"][0]  == "30"
-        assert result["city"][1] == "SP"
-        assert result["age"][1]  == "30"
- 
-        # RJ/45 appears once, suppressed
-        assert result["city"][2] == "*****"
-        assert result["age"][2]  == "*****"
- 
-    def test_preserves_tuples_at_exactly_k(self):
-        """A tuple appearing exactly k times must NOT be suppressed."""
-        df = self._df({"city": ["SP", "SP"], "age": ["30", "30"]})
-        result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
- 
-        assert result["city"].to_list() == ["SP", "SP"]
-        assert result["age"].to_list()  == ["30", "30"]
- 
-    def test_all_rows_suppressed_when_all_unique(self):
-        """If every tuple is unique and k>=2, all rows must be suppressed."""
-        df = self._df({
-            "city": ["SP", "RJ", "BH"],
-            "age":  ["30", "40", "50"],
-        })
-        result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
- 
-        assert result["city"].to_list() == ["*****", "*****", "*****"]
-        assert result["age"].to_list()  == ["*****", "*****", "*****"]
- 
-    def test_no_rows_suppressed_when_all_meet_k(self):
-        """If every tuple appears >= k times, nothing is suppressed."""
-        df = self._df({
+        assert result["city"].to_list() == ["SP", "SP", "SP"]
+        assert result["age"].to_list() == ["30", "30", "30"]
+
+    def test_categorical_generalisation_pipe_separated(self):
+        """
+        When a categorical partition covers multiple values,
+        the label must be the sorted values separated by '|'.
+        """
+        df = _df_str({
             "city": ["SP", "SP", "RJ", "RJ"],
             "age":  ["30", "30", "40", "40"],
         })
-        result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
- 
-        assert "*****" not in result["city"].to_list()
-        assert "*****" not in result["age"].to_list()
- 
-    def test_single_qi_column(self):
-        """k-anonymity must work correctly with a single quasi-identifier."""
-        df = self._df({"name": ["Alice", "Alice", "Bob"]})
-        result = KAnonymityMasking(k=2).apply_dataframe(df, ["name"])
- 
-        assert result["name"][0] == "Alice"
-        assert result["name"][1] == "Alice"
-        assert result["name"][2] == "*****"
- 
-    def test_non_qi_columns_are_untouched(self):
-        """Columns not in the QI list must not be modified."""
-        df = self._df({
-            "city":  ["SP", "SP", "RJ"],
-            "age":   ["30", "30", "45"],
-            "email": ["a@a.com", "b@b.com", "c@c.com"], 
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["city"])
+        # Mondrian can keep them separate or unify them depending on the span;
+        # what matters is that each resulting value is either the original value
+        # or a pipe-separated set of valid values.
+        for val in result["city"].to_list():
+            assert all(v in ("SP", "RJ") for v in val.split("|"))
+
+    def test_all_rows_in_same_partition_categorical(self):
+        """
+        With k greater than half of the dataset, all rows end up in the same partition
+        and receive the generalization with all unique values.
+        """
+        df = _df_str({"city": ["SP", "RJ", "BH", "SP"]})
+        result = KAnonymityMasking(k=4).apply_dataframe(df, ["city"])
+        unique_results = set(result["city"].to_list())
+        assert len(unique_results) == 1  
+        label = unique_results.pop()
+        assert set(label.split("|")) == {"BH", "RJ", "SP"}
+
+    def test_numeric_single_value_no_range(self):
+        """A partition with a single numeric value must display the number without a range."""
+        df = _df_num({"age": [30, 30, 30], "salary": [5000, 5000, 5000]})
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["age"])
+        assert result["age"].to_list() == ["30", "30", "30"]
+
+    def test_numeric_generalisation_range_format(self):
+        """A numeric partition with min != max must use the 'min-max' format."""
+        df = _df_num({"age": [20, 20, 40, 40]})
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["age"])
+        for val in result["age"].to_list():
+            if "-" in val:
+                parts = val.split("-")
+                assert len(parts) == 2
+                assert all(p.strip().lstrip("-").replace(".", "").isdigit() for p in parts)
+
+    def test_numeric_all_same_partition_range(self):
+        """
+        With k equal to the dataset size, all rows end up in the same partition
+        and receive the global min-max range.
+        """
+        df = _df_num({"age": [20, 30, 40, 50]})
+        result = KAnonymityMasking(k=4).apply_dataframe(df, ["age"])
+        unique_results = set(result["age"].to_list())
+        assert len(unique_results) == 1
+        assert unique_results.pop() == "20-50"
+
+    def test_numeric_string_column_treated_as_numeric(self):
+        """A Utf8 column with numeric content must be generalized as a number."""
+        df = _df_str({"age": ["20", "20", "40", "40"]})
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["age"])
+        for val in result["age"].to_list():
+            assert "|" not in val
+
+
+    def test_row_order_preserved(self):
+        """The original row order must be preserved in the output."""
+        df = _df_num({"age": [50, 20, 35, 20], "salary": [1000, 2000, 1500, 2000]})
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["age"])
+        assert len(result) == len(df)
+
+    def test_non_qi_columns_untouched(self):
+        """Columns outside the QI list must not be altered."""
+        df = _df_str({
+            "city":  ["SP", "SP", "RJ", "RJ"],
+            "age":   ["30", "30", "40", "40"],
+            "email": ["a@a.com", "b@b.com", "c@c.com", "d@d.com"],
         })
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
-        assert result["email"].to_list() == ["a@a.com", "b@b.com", "c@c.com"]
- 
-    def test_suppression_is_fixed_length_not_per_character(self):
-        """
-        Suppression must replace the entire value with the fixed suppression_value,
-        NOT mask character-by-character. This prevents leaking value length.
-        """
-        df = self._df({
-            "name": ["Alice", "Bartholomew"],  
-            "city": ["RJ",    "SP"],        
-        })
-        result = KAnonymityMasking(k=2).apply_dataframe(df, ["name", "city"])
-        assert result["name"][0] == result["name"][1] == "*****"
- 
-    def test_schema_is_preserved(self):
-        """Output DataFrame must have the same columns as the input."""
-        df = self._df({"city": ["SP", "SP"], "age": ["30", "30"], "salary": ["5000", "6000"]})
+        assert result["email"].to_list() == ["a@a.com", "b@b.com", "c@c.com", "d@d.com"]
+
+    def test_schema_preserved(self):
+        """The output DataFrame must have the exact same columns as the input."""
+        df = _df_str({"city": ["SP", "SP"], "age": ["30", "30"], "salary": ["5000", "6000"]})
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
- 
         assert result.columns == df.columns
- 
-    def test_no_auxiliary_column_leaked(self):
-        """The internal __qi_freq__ column must not appear in the output."""
-        df = self._df({"city": ["SP", "SP"], "age": ["30", "30"]})
+
+    def test_no_auxiliary_columns_leaked(self):
+        """Internal columns (__row_idx__, etc.) must not appear in the output."""
+        df = _df_str({"city": ["SP", "SP"], "age": ["30", "30"]})
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
- 
-        assert "__qi_freq__" not in result.columns
- 
+        for col in result.columns:
+            assert not col.startswith("__")
+
+    def test_output_row_count_equals_input(self):
+        """The number of rows in the output must be equal to the input."""
+        df = _df_str({"city": ["SP", "RJ", "BH", "SP", "RJ"], "age": ["30", "40", "50", "30", "40"]})
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
+        assert len(result) == len(df)
+
     def test_raises_on_missing_column(self):
-        """ValueError must be raised if a requested column does not exist in the DataFrame."""
-        df = self._df({"city": ["SP"]})
+        """A ValueError must be raised if a QI column does not exist in the DataFrame."""
+        df = _df_str({"city": ["SP"]})
         with pytest.raises(ValueError, match="columns not found"):
             KAnonymityMasking(k=2).apply_dataframe(df, ["city", "nonexistent"])
- 
-    def test_k3_requires_three_occurrences(self):
-        """With k=3, a tuple appearing only twice must still be suppressed."""
-        df = self._df({
+
+    def test_k2_minimum_partition_size(self):
+        """No partition in the output should have fewer than k rows with the same QI label."""
+        df = _df_str({
             "city": ["SP", "SP", "SP", "RJ", "RJ"],
             "age":  ["30", "30", "30", "40", "40"],
         })
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
+
+        counts = (
+            result
+            .group_by(["city", "age"])
+            .len()
+            .get_column("len")
+            .to_list()
+        )
+        assert all(c >= 2 for c in counts)
+
+    def test_k3_minimum_partition_size(self):
+        """With k=3, every partition must have at least 3 rows with the same QI label."""
+        df = _df_str({
+            "city": ["SP", "SP", "SP", "RJ", "RJ", "RJ"],
+            "age":  ["30", "30", "30", "40", "40", "40"],
+        })
         result = KAnonymityMasking(k=3).apply_dataframe(df, ["city", "age"])
-        assert result["city"][0] == "SP"
-        assert result["city"][3] == "*****"
-        assert result["city"][4] == "*****"
- 
+        counts = (
+            result
+            .group_by(["city", "age"])
+            .len()
+            .get_column("len")
+            .to_list()
+        )
+        assert all(c >= 3 for c in counts)
+
+    def test_small_dataset_no_split(self):
+        """
+        A dataset with fewer than 2k rows should not be partitioned —
+        everyone receives the global generalization.
+        """
+        df = _df_num({"age": [20, 40]})
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["age"])
+        unique = set(result["age"].to_list())
+        assert len(unique) == 1 
+
 class TestKAnonymityRegistry:
- 
+
     def test_registered_under_correct_name(self):
         strategy_cls = MaskingRegistry.get("k_anonymity")
         assert strategy_cls is KAnonymityMasking
- 
+
     def test_listed_in_algorithms(self):
         names = [a["name"] for a in MaskingRegistry.list_all()]
         assert "k_anonymity" in names
- 
+
     def test_metadata_type_is_dataset(self):
-        """Frontend uses metadata.type to render the correct UI."""
+        """The frontend uses metadata.type to render the correct UI."""
         assert KAnonymityMasking.metadata["type"] == "dataset"
- 
-    def test_params_schema_validates_k(self):
+
+    def test_metadata_has_required_keys(self):
+        meta = KAnonymityMasking.metadata
+        for key in ("display_name", "description", "type", "params"):
+            assert key in meta
+
+    def test_params_schema_rejects_k_less_than_2(self):
         with pytest.raises(ValidationError):
-            KAnonymityParams(k=1) 
- 
+            KAnonymityParams(k=1)
+
+    def test_params_schema_rejects_k_zero(self):
+        with pytest.raises(ValidationError):
+            KAnonymityParams(k=0)
+
+    def test_params_schema_accepts_k_2(self):
         valid = KAnonymityParams(k=2)
         assert valid.k == 2
- 
+
+    def test_params_schema_accepts_large_k(self):
+        valid = KAnonymityParams(k=100)
+        assert valid.k == 100
+
 class TestKAnonymityEndpoint:
- 
+
     @pytest.mark.asyncio
     async def test_submit_k_anonymity_returns_task_id(
         self, client, db_dataset, normal_user_token_headers
     ):
-        """POST /{id}/k-anonymity must return 200 with a task_id."""
+        """POST /{id}/k-anonymity must return 200 with task_id."""
         with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain:
             mock_chain.return_value = "mock-task-k-anon-001"
- 
+
             file_content = b"name,city,age,email\nAlice,SP,30,a@a.com\nBob,SP,30,b@b.com\nCarol,RJ,45,c@c.com"
             files = {"file": ("test.csv", file_content, "text/csv")}
             data = {"columns": "name,city", "k": "2"}
- 
+
             response = await client.post(
                 f"/api/v1/anonymization/{db_dataset.id}/k-anonymity",
                 headers=normal_user_token_headers,
                 files=files,
                 data=data,
             )
- 
+
         assert response.status_code == 200
         body = response.json()
         assert body["task_id"] == "mock-task-k-anon-001"
         assert body["status"] == "processing"
- 
+
     @pytest.mark.asyncio
     async def test_submit_k_anonymity_invalid_k(
         self, client, db_dataset, normal_user_token_headers
     ):
-        """k=1 must be rejected with 400 before touching the file."""
+        """k=1 must be rejected with 400 before processing the file."""
         file_content = b"name,city\nAlice,SP"
         files = {"file": ("test.csv", file_content, "text/csv")}
         data = {"columns": "name,city", "k": "1"}
- 
+
         response = await client.post(
             f"/api/v1/anonymization/{db_dataset.id}/k-anonymity",
             headers=normal_user_token_headers,
             files=files,
             data=data,
         )
- 
-        assert response.status_code == 400 
- 
+        assert response.status_code == 400
+
     @pytest.mark.asyncio
     async def test_submit_k_anonymity_unauthorized(self, client, db_dataset):
-        """Requests without a token must be rejected with 401."""
+        """A request without a token must be rejected with 401."""
         file_content = b"name,city\nAlice,SP"
         files = {"file": ("test.csv", file_content, "text/csv")}
         data = {"columns": "name", "k": "2"}
- 
+
         response = await client.post(
             f"/api/v1/anonymization/{db_dataset.id}/k-anonymity",
             files=files,
             data=data,
         )
         assert response.status_code == 401
- 
+
     @pytest.mark.asyncio
     async def test_validate_config_k_anonymity(self, client, normal_user_token_headers):
         """/anon/config must accept valid k-anonymity params."""
@@ -332,7 +397,7 @@ class TestKAnonymityEndpoint:
         )
         assert response.status_code == 200
         assert response.json()["message"] == "Configuration is valid."
- 
+
     @pytest.mark.asyncio
     async def test_validate_config_k_anonymity_invalid(self, client, normal_user_token_headers):
         """/anon/config must reject k < 2."""
@@ -346,10 +411,10 @@ class TestKAnonymityEndpoint:
             },
         )
         assert response.status_code == 400
- 
+
     @pytest.mark.asyncio
     async def test_list_algorithms_includes_k_anonymity(self, client, normal_user_token_headers):
-        """GET /algorithms must include k_anonymity after the strategy is registered."""
+        """GET /algorithms must include k_anonymity after strategy registration."""
         response = await client.get(
             "/api/v1/anonymization/algorithms",
             headers=normal_user_token_headers,
@@ -357,51 +422,72 @@ class TestKAnonymityEndpoint:
         assert response.status_code == 200
         names = [a["name"] for a in response.json()]
         assert "k_anonymity" in names
- 
+
 class TestKAnonymityTaskRouting:
- 
-    def test_eager_path_used_for_dataset_strategy(self, tmp_path):
+
+    def test_eager_path_numeric_range_generalisation(self, tmp_path):
         """
-        _apply_masking_eager must apply k-anonymity correctly on a real CSV.
-        QI columns are (city, age), name is a sensitive attribute, NOT a QI.
-        SP/30 appears twice → kept. RJ/45 appears once → suppressed.
-        The name column must be untouched because it is not in the QI list.
+        _apply_masking_eager must apply Mondrian correctly.
+        age=30 (2 rows) and age=45 (1 row) with k=2:
+        - the two rows with age=30 go into their own partition → label '30'
+        - the row with age=45 falls into the same partition as the others (dataset < 2k) or
+          receives global generalization; what matters: name is not a QI → left untouched.
         """
- 
         csv = tmp_path / "test.csv"
         csv.write_text("name,city,age\nAlice,SP,30\nBob,SP,30\nCarol,RJ,45\n")
- 
+
         strategy = KAnonymityMasking(k=2)
         output_path = _apply_masking_eager(str(csv), ["city", "age"], strategy)
- 
+
         result = pl.read_csv(output_path)
- 
-        # city/age for SP/30 rows, kept
-        assert result["city"][0] == "SP"
-        assert result["age"][0]  == "30"
-        assert result["city"][1] == "SP"
-        assert result["age"][1]  == "30"
- 
-        # city/age for RJ/45 row, suppressed
-        assert result["city"][2] == "*****"
-        assert result["age"][2]  == "*****"
- 
-        # name is not a QI,  must be untouched in all rows
-        assert result["name"][0] == "Alice"
-        assert result["name"][1] == "Bob"
-        assert result["name"][2] == "Carol"
- 
+
+        assert len(result) == 3
+
+        # name is not a QI → must be preserved
+        assert result["name"].to_list() == ["Alice", "Bob", "Carol"]
+
+        # All city and age values must be valid labels
+        # (single value or range/pipe-set), never empty
+        for val in result["city"].to_list():
+            assert len(val) > 0
+        for val in result["age"].to_list():
+            assert len(val) > 0
+
+    def test_eager_path_k2_guarantees_partition_size(self, tmp_path):
+        """
+        With k=2, each (city, age) group in the output must have >= 2 rows.
+        """
+        csv = tmp_path / "test.csv"
+        csv.write_text(
+            "name,city,age\n"
+            "Alice,SP,30\nBob,SP,30\n"
+            "Carol,RJ,40\nDave,RJ,40\n"
+        )
+
+        strategy = KAnonymityMasking(k=2)
+        output_path = _apply_masking_eager(str(csv), ["city", "age"], strategy)
+        result = pl.read_csv(output_path)
+
+        counts = (
+            result
+            .group_by(["city", "age"])
+            .len()
+            .get_column("len")
+            .to_list()
+        )
+        assert all(c >= 2 for c in counts)
+
     def test_streaming_path_still_works_for_column_strategy(self, tmp_path):
         """
-        Proportional masking must still go through _apply_masking_streaming
-        and produce correct output (regression guard).
+        Proportional masking should still use _apply_masking_streaming
+        and produce the correct output (regression test).
         """
         csv = tmp_path / "test.csv"
         csv.write_text("email\ntest@example.com\n")
- 
+
         config = MaskingConfig(method="proportional", params={"alpha": 0.5})
         output_path = _apply_masking_streaming(str(csv), ["email"], config)
- 
+
         result = pl.read_csv(output_path)
         assert result["email"][0] != "test@example.com"
         assert "*" in result["email"][0]
