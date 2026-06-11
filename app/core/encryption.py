@@ -1,8 +1,10 @@
 import os
 import struct
+import redis as sync_redis
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.core.redis import redis_client
+from app.core.config import settings
 
 CHUNK_SIZE = 1024 * 1024  # 1MB
 NONCE_SIZE = 12
@@ -54,8 +56,6 @@ async def destroy_key(token: str) -> None:
 
 
 def get_key_sync(token: str) -> bytes:
-    import redis as sync_redis
-    from app.core.config import settings
     r = sync_redis.from_url(settings.REDIS_URL)
     key = r.get(f"{ENCRYPTION_KEY_PREFIX}{token}")
     if not key:
@@ -64,8 +64,6 @@ def get_key_sync(token: str) -> bytes:
 
 
 def destroy_key_sync(token: str) -> None:
-    import redis as sync_redis
-    from app.core.config import settings
     try:
         r = sync_redis.from_url(settings.REDIS_URL)
         r.delete(f"{ENCRYPTION_KEY_PREFIX}{token}")

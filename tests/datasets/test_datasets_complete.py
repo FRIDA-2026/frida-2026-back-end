@@ -223,7 +223,7 @@ class TestDatasetService:
             await session.commit()
             await session.refresh(dataset)
             
-            service = make_dataset_service(session)  # ← aqui
+            service = make_dataset_service(session)  
             result = await service.get_dataset(dataset.id, test_user)
             
             assert result.title == "Service Get Test"
@@ -232,7 +232,7 @@ class TestDatasetService:
     async def test_service_get_dataset_not_found(self, test_user):
         """Test: 404 when retrieving non-existent dataset"""
         async with async_session_test() as session:
-            service = make_dataset_service(session)  # ← aqui
+            service = make_dataset_service(session) 
             with pytest.raises(EntityNotFoundException):
                 await service.get_dataset(99999, test_user)
 
