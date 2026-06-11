@@ -30,6 +30,14 @@ if [ "$IF_SEED" = "true" ]; then
   
 fi
 
-echo "Starting API..."
+IF_RELOAD=$(echo "$RELOAD" | tr '[:upper:]' '[:lower:]')
 
-exec /app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+if [ "$IF_RELOAD" = "true" ] || [ "$IF_RELOAD" = "1" ]; then
+  echo "Starting API in Development Mode (with --reload)..."
+  EXTRA_ARGS="--reload --reload-dir /app/app"
+else
+  echo "Starting API in Production Mode..."
+  EXTRA_ARGS=""
+fi
+
+exec /app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 $EXTRA_ARGS
