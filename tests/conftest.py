@@ -55,7 +55,7 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
 @pytest.fixture(autouse=True)
 def cleanup_processed_dir():
     yield
-    processed_path = Path(".processed")
+    processed_path = Path(__file__).resolve().parents[1] / ".processed"
     if processed_path.exists() and processed_path.is_dir():
         shutil.rmtree(processed_path)
 

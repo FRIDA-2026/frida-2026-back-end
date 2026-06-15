@@ -1,7 +1,7 @@
 import polars as pl
 from app.services.strategies.base import DatasetMaskingStrategy, register_strategy
 from pydantic import BaseModel, Field
-
+from typing import Any
 
 class KAnonymityParams(BaseModel):
     k: int = Field(ge=2)
@@ -52,8 +52,13 @@ class KAnonymityMasking(DatasetMaskingStrategy):
             if df[col].dtype in NUMERIC_DTYPES:
                 return True
             if df[col].dtype in (pl.Utf8, pl.String):
+                non_null = df[col].drop_nulls()
+
+                if len(non_null) == 0:
+                    return False
+
                 try:
-                    df[col].drop_nulls().cast(pl.Float64)
+                    non_null.cast(pl.Float64)
                     return True
                 except Exception:
                     return False
@@ -76,7 +81,7 @@ class KAnonymityMasking(DatasetMaskingStrategy):
             self._generalise(part, columns, num_cols) for part in partitions
         ]
 
-        result = pl.concat(generalised_parts, how="diagonal").sort("__row_idx__")
+        result = pl.concat(generalised_parts, how="vertical").sort("__row_idx__")
         return result.drop("__row_idx__")
 
     def _compute_global_stats(
@@ -101,24 +106,51 @@ class KAnonymityMasking(DatasetMaskingStrategy):
         num_cols: list[str],
         global_stats: dict,
     ) -> list[pl.DataFrame]:
-        """Recursively split *partition* until no split yields two halves >= k."""
+        """Recursively split *partition* until no valid split yields two halves >= k."""
+
         if len(partition) < 2 * self.k:
             return [partition]
 
-        spans = self._normalised_spans(partition, qi_cols, num_cols, global_stats)
-        best_col = max(spans, key=spans.__getitem__)
+        spans = self._normalised_spans(
+            partition,
+            qi_cols,
+            num_cols,
+            global_stats,
+        )
 
-        if spans[best_col] == 0.0:
-            return [partition]
+        candidate_cols = sorted(
+            spans.keys(),
+            key=spans.__getitem__,
+            reverse=True,
+        )
 
-        left, right = self._split(partition, best_col, num_cols)
+        for col in candidate_cols:
 
-        if len(left) < self.k or len(right) < self.k:
-            return [partition]
+            if spans[col] == 0.0:
+                continue
 
-        return self._mondrian_partition(
-            left, qi_cols, num_cols, global_stats
-        ) + self._mondrian_partition(right, qi_cols, num_cols, global_stats)
+            left, right = self._split(
+                partition,
+                col,
+                num_cols,
+            )
+
+            if len(left) < self.k or len(right) < self.k:
+                continue
+
+            return self._mondrian_partition(
+                left,
+                qi_cols,
+                num_cols,
+                global_stats,
+            ) + self._mondrian_partition(
+                right,
+                qi_cols,
+                num_cols,
+                global_stats,
+            )
+
+        return [partition]
 
     def _normalised_spans(
         self,
@@ -127,20 +159,38 @@ class KAnonymityMasking(DatasetMaskingStrategy):
         num_cols: list[str],
         global_stats: dict,
     ) -> dict[str, float]:
+
         spans: dict[str, float] = {}
+
         for col in qi_cols:
             if col in num_cols:
+
                 g_min = global_stats[col]["min"]
                 g_max = global_stats[col]["max"]
+
+                if g_min is None or g_max is None:
+                    spans[col] = 0.0
+                    continue
+
+                local_min = partition[col].min()
+                local_max = partition[col].max()
+
+                if local_min is None or local_max is None:
+                    spans[col] = 0.0
+                    continue
+
                 global_range = (g_max - g_min) if g_max != g_min else 0.0
+
                 if global_range == 0.0:
                     spans[col] = 0.0
                 else:
-                    local_range = partition[col].max() - partition[col].min()
+                    local_range = local_max - local_min
                     spans[col] = float(local_range) / float(global_range)
+
             else:
                 g_n_unique = max(global_stats[col]["n_unique"], 1)
                 spans[col] = partition[col].n_unique() / g_n_unique
+
         return spans
 
     def _split(
@@ -149,15 +199,45 @@ class KAnonymityMasking(DatasetMaskingStrategy):
         col: str,
         num_cols: list[str],
     ) -> tuple[pl.DataFrame, pl.DataFrame]:
+
         if col in num_cols:
+
             median = partition[col].median()
-            left = partition.filter(pl.col(col) <= median)
-            right = partition.filter(pl.col(col) > median)
+
+            if median is None:
+                return partition, pl.DataFrame(schema=partition.schema)
+
+            left = partition.filter(
+                (pl.col(col) <= median) |
+                pl.col(col).is_null()
+            )
+
+            right = partition.filter(
+                pl.col(col) > median
+            )
+
         else:
-            vals = sorted(partition[col].unique().to_list())
+            vals = self._sorted_unique_values(partition[col])
+
             mid = len(vals) // 2
-            left = partition.filter(pl.col(col).is_in(vals[:mid]))
-            right = partition.filter(pl.col(col).is_in(vals[mid:]))
+
+            left_vals = vals[:mid]
+            right_vals = vals[mid:]
+
+            left_non_null = [v for v in left_vals if v is not None]
+            right_non_null = [v for v in right_vals if v is not None]
+
+            left_expr = pl.col(col).is_in(left_non_null)
+            right_expr = pl.col(col).is_in(right_non_null)
+
+            if None in left_vals:
+                left_expr = left_expr | pl.col(col).is_null()
+
+            if None in right_vals:
+                right_expr = right_expr | pl.col(col).is_null()
+
+            left = partition.filter(left_expr)
+            right = partition.filter(right_expr)
 
         return left, right
 
@@ -168,21 +248,51 @@ class KAnonymityMasking(DatasetMaskingStrategy):
         num_cols: list[str],
     ) -> pl.DataFrame:
         """Replace each QI column in *partition* with its generalised value."""
+
         exprs = []
+
         for col in qi_cols:
             if col in num_cols:
                 lo = partition[col].min()
                 hi = partition[col].max()
+
                 lo_s = _fmt_number(lo)
                 hi_s = _fmt_number(hi)
+
                 label = lo_s if lo == hi else f"{lo_s}-{hi_s}"
+
                 exprs.append(pl.lit(label).alias(col))
+
             else:
-                vals = sorted(partition[col].unique().to_list())
-                label = vals[0] if len(vals) == 1 else "|".join(str(v) for v in vals)
+                vals = self._sorted_unique_values(partition[col])
+
+                label_values = [
+                    "None" if v is None else str(v)
+                    for v in vals
+                ]
+
+                label = (
+                    label_values[0]
+                    if len(label_values) == 1
+                    else "|".join(label_values)
+                )
+
                 exprs.append(pl.lit(label).alias(col))
 
         return partition.with_columns(exprs)
+    
+    def _sorted_unique_values(
+        self,
+        series: pl.Series,
+    ) -> list[Any]:
+        vals = series.unique().to_list()
+
+        non_null = sorted(v for v in vals if v is not None)
+
+        if any(v is None for v in vals):
+            return [None] + non_null
+
+        return non_null
 
 def _fmt_number(v: float | int) -> str:
     """Format a number dropping unnecessary decimal places."""
