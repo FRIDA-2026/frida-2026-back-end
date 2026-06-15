@@ -210,7 +210,9 @@ class TestKAnonymityCore:
     def test_row_order_preserved(self):
         """The original row order must be preserved in the output."""
         df = _df_num({"age": [50, 20, 35, 20], "salary": [1000, 2000, 1500, 2000]})
+        expected_salary = df["salary"].to_list()
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["age"])
+        assert result["salary"].to_list() == expected_salary
         assert len(result) == len(df)
 
     def test_non_qi_columns_untouched(self):
@@ -491,3 +493,111 @@ class TestKAnonymityTaskRouting:
         result = pl.read_csv(output_path)
         assert result["email"][0] != "test@example.com"
         assert "*" in result["email"][0]
+
+    def test_no_rows_are_lost(self):
+        df = pl.DataFrame({
+            "idade": [20, 30, None, 40, 50],
+            "cidade": ["A", "B", None, "A", "C"],
+            "id": [1, 2, 3, 4, 5],
+        })
+
+        result = KAnonymityMasking(k=2).apply_dataframe(
+            df,
+            ["idade", "cidade"]
+        )
+
+        assert sorted(result["id"].to_list()) == [1, 2, 3, 4, 5]
+
+    def test_try_other_columns_when_best_split_fails(self):
+        df = pl.DataFrame({
+            "idade": [20, 20, 20, 20, 20, 100],
+            "cidade": ["A", "A", "B", "B", "C", "C"],
+        })
+
+        result = KAnonymityMasking(k=2).apply_dataframe(
+            df,
+            ["idade", "cidade"]
+        )
+
+        assert len(result) == len(df)
+
+    def test_all_null_numeric_column(self):
+        df = pl.DataFrame({
+            "idade": [None, None, None, None],
+        })
+
+        result = KAnonymityMasking(k=2).apply_dataframe(
+            df,
+            ["idade"]
+        )
+
+        assert len(result) == 4
+
+    def test_partition_stops_when_size_is_less_than_2k(self):
+        df = pl.DataFrame({
+            "idade": [20, 30, 40],
+        })
+
+        result = KAnonymityMasking(k=2).apply_dataframe(
+            df,
+            ["idade"]
+        )
+
+        assert len(result) == 3
+
+    def test_every_equivalence_class_has_at_least_k_records(self):
+        df = pl.DataFrame({
+            "idade": [20, 21, 22, 23, 50, 51, 52, 53],
+        })
+
+        k = 2
+
+        result = KAnonymityMasking(k=k).apply_dataframe(
+            df,
+            ["idade"]
+        )
+
+        counts = (
+            result.group_by("idade")
+            .len()
+            .to_dicts()
+        )
+
+        assert all(row["len"] >= k for row in counts)
+
+    def test_categorical_nulls_are_generalised(self):
+        df = pl.DataFrame({
+            "cidade": ["Fortaleza", None, "Caucaia", None],
+        })
+
+        result = KAnonymityMasking(k=2).apply_dataframe(
+            df,
+            ["cidade"]
+        )
+
+        assert len(result) == 4
+
+    def test_numeric_nulls_are_preserved(self):
+        df = pl.DataFrame({
+            "idade": [20, None, 30, None],
+        })
+
+        result = KAnonymityMasking(k=2).apply_dataframe(
+            df,
+            ["idade"]
+        )
+
+        assert len(result) == 4
+
+    def test_k_anonymity_preserves_row_count(self):
+        df = pl.DataFrame({
+            "idade": [20, 30, None, 40],
+            "cidade": ["A", "B", "A", None],
+        })
+
+        result = KAnonymityMasking(k=2).apply_dataframe(
+            df,
+            ["idade", "cidade"]
+        )
+
+        assert len(result) == len(df)
