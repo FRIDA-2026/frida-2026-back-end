@@ -34,7 +34,7 @@ async def test_submit_anonymization_proportional(
     db_dataset, 
     normal_user_token_headers
 ):
-    with patch("app.core.celery_app.celery_app.send_task") as mock_chain, \
+    with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
          patch("app.services.anonymization.generate_and_store_key") as mock_key:
 
         mock_chain.return_value = "mock-task-id-123"
