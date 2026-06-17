@@ -2,7 +2,6 @@ import anyio
 import logging
 import os
 import uuid
-import struct
 from celery import chain
 from pydantic import ValidationError as PydanticValidationError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -170,7 +169,7 @@ class AnonymizationService:
         file_size_mb: float,
         encryption_token: str,
     ) -> str:
-        """Builds and dispatches the process -> anonymize chain. Returns the root task id."""
+        """Builds and dispatches the process -> anonymize chain. Returns the last task id in the chain."""
         from app.tasks.dataset import process_dataset_task, anonymize_and_persist_task
  
         queue_name, routing_key = self._get_queue_config(file_size_mb)

@@ -3,7 +3,6 @@ import polars as pl
 import os
 import logging
 import uuid
-from pathlib import Path
 
 from app.core.celery_app import celery_app
 from app.core.exceptions import FileNotFoundException, ColumnsNotFoundException
@@ -14,7 +13,6 @@ from app.core.database import SyncSessionLocal
 from app.core.config import settings
 from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream
 from app.models.dataset import Dataset, DatasetStatus
-from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
