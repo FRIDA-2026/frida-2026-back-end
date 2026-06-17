@@ -25,6 +25,12 @@ class TaskService:
         result = AsyncResult(task_id, app=celery_app)
         current_status = result.status if result.status != "PENDING" else db_task.status
 
+        if current_status != db_task.status:
+            db_task.status = current_status
+            if result.failed():
+                db_task.error_message = str(result.result)
+            await self.repository.db.commit()
+
         return {
             "task_id": task_id,
             "type": db_task.task_type,
