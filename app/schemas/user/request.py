@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, Field, model_validator, field_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator, field_validator, ValidationInfo
 from typing import Optional
 import re
 
@@ -34,11 +34,13 @@ class UserCreate(BaseModel):
     def validate_password(cls, v: str) -> str:
         return validate_password_strength(v)
     
-    @model_validator(mode="after")
-    def verify_password_match(self):
-        if self.password != self.password_confirmation:
+    @field_validator("password_confirmation")
+    @classmethod
+    def validate_password_confirmation(cls, v: str, info: ValidationInfo) -> str:
+        password = info.data.get("password")
+        if password is not None and v != password:
             raise ValueError("Passwords do not match")
-        return self
+        return v
 
 class UserUpdate(BaseModel):
     model_config = {
@@ -59,8 +61,10 @@ class ChangePasswordRequest(BaseModel):
     def validate_password(cls, v: str) -> str:
         return validate_password_strength(v)
     
-    @model_validator(mode="after")
-    def verify_password_match(self):
-        if self.new_password != self.new_password_confirmation:
+    @field_validator("new_password_confirmation")
+    @classmethod
+    def validate_password_confirmation(cls, v: str, info: ValidationInfo) -> str:
+        new_password = info.data.get("new_password")
+        if new_password is not None and v != new_password:
             raise ValueError("Passwords do not match")
-        return self
+        return v
