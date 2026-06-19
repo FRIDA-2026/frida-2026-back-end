@@ -590,3 +590,67 @@ async def test_admin_list_users_filter_by_pending(client: AsyncClient, test_user
     assert response.status_code == 200
     statuses = [u["status"] for u in response.json()["items"]]
     assert all(s == "PENDING" for s in statuses)
+
+@pytest.mark.asyncio
+async def test_change_password_success(client: AsyncClient):
+    """Covers: successfully changing password and logging in with the new one"""
+    async with async_session_test() as session:
+        await create_user(session, "changepw@test.com", UserStatus.ACTIVE)
+
+    headers = await get_auth_headers(client, email="changepw@test.com", password="password123")
+    response = await client.post(
+        "/api/v1/users/change-password",
+        json={
+            "old_password": "password123",
+            "new_password": "NewStrongPassword@123",
+            "new_password_confirmation": "NewStrongPassword@123"
+        },
+        headers=headers
+    )
+    
+    assert response.status_code == 200
+    assert response.json()["message"] == "Password changed successfully."
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "changepw@test.com", "password": "NewStrongPassword@123"}
+    )
+    assert login_res.status_code == 200
+
+@pytest.mark.asyncio
+async def test_change_password_incorrect_old_password(client: AsyncClient):
+    """Covers: submitting incorrect old password returns 403 Forbidden"""
+    async with async_session_test() as session:
+        await create_user(session, "wrongoldpw@test.com", UserStatus.ACTIVE)
+
+    headers = await get_auth_headers(client, email="wrongoldpw@test.com", password="password123")
+    response = await client.post(
+        "/api/v1/users/change-password",
+        json={
+            "old_password": "wrong_password",
+            "new_password": "NewStrongPassword@123",
+            "new_password_confirmation": "NewStrongPassword@123"
+        },
+        headers=headers
+    )
+    
+    assert response.status_code == 403
+
+@pytest.mark.asyncio
+async def test_change_password_validation_errors(client: AsyncClient, test_user):
+    """Covers: schema validations (weak password, mismatched confirmation)"""
+    headers = await get_auth_headers(client)
+    
+    res_mismatch = await client.post(
+        "/api/v1/users/change-password",
+        json={"old_password": "password123", "new_password": "NewPassword@123", "new_password_confirmation": "Different@123"},
+        headers=headers
+    )
+    assert res_mismatch.status_code == 422
+    
+    res_weak = await client.post(
+        "/api/v1/users/change-password",
+        json={"old_password": "password123", "new_password": "weak", "new_password_confirmation": "weak"},
+        headers=headers
+    )
+    assert res_weak.status_code == 422

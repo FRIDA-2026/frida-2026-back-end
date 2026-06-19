@@ -8,11 +8,11 @@ from app.core.exceptions import (
     InvalidActivationToken,
     ConflictException
 )
-from app.schemas.user.request import UserUpdate, UserCreate
+from app.schemas.user.request import UserUpdate, UserCreate, ChangePasswordRequest
 from app.models.user import User, UserRole, UserStatus
 from fastapi import BackgroundTasks
 from sqlalchemy.exc import IntegrityError
-from app.core.security import get_password_hash, create_verification_token, verify_activation_token_email
+from app.core.security import get_password_hash, create_verification_token, verify_activation_token_email, verify_password
 from app.services.email import EmailService
 import logging
 
@@ -68,6 +68,22 @@ class UserService:
         await self.repository.db.refresh(updated_user)
 
         return updated_user
+    
+    async def change_password(self, user_id: int, passwords_data: ChangePasswordRequest):
+        """
+        Change user password.
+        """
+        user = await self.repository.get_by_id(user_id)
+        if not user:
+            raise EntityNotFoundException("User")
+
+        if not verify_password(passwords_data.old_password, user.hashed_password):
+            raise PermissionDeniedException("Incorrect old password.")
+
+        user.hashed_password = get_password_hash(passwords_data.new_password)
+        await self.repository.db.commit()
+        
+        return GenericMessage(message="Password changed successfully.")
     
     def _build_user_data(self, user_in: UserCreate, role: UserRole) -> dict:
         """

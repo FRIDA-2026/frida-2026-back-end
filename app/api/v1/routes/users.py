@@ -1,7 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks
 
 from app.schemas.user.response import UserGetResponse, AdminUserResponse
-from app.schemas.user.request import UserCreate, UserUpdate
+from app.schemas.user.request import UserCreate, UserUpdate, ChangePasswordRequest
 from app.schemas.pagination import PaginatedResponse
 from app.api.v1.dependencies.services import UserServiceDep
 from app.api.v1.dependencies.auth import CurrentUser
@@ -65,6 +65,17 @@ async def update_user_profile(
     Update a user's profile.
     """
     return await user_service.update_user(user_id, user_data, current_user)
+
+@router.post("/change-password", response_model=GenericMessage, summary="Change user password")
+async def change_password(
+    payload: ChangePasswordRequest,
+    current_user: CurrentUser,
+    user_service: UserServiceDep
+):
+    """
+    Change the authenticated user's password.
+    """
+    return await user_service.change_password(current_user.id, payload)
 
 @router.post("/register", response_model=GenericMessage, summary="User Registration")
 async def register_user(
