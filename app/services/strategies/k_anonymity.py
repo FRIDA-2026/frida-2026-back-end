@@ -41,6 +41,12 @@ class KAnonymityMasking(DatasetMaskingStrategy):
             raise ValueError(
                 f"k-Anonymity: columns not found in DataFrame: {missing}"
             )
+ 
+        if df.height < self.k:
+            raise ValueError(
+                f"k-Anonymity: Dataset size ({df.height}) is smaller than the "
+                f"required k ({self.k}). Cannot guarantee k-anonymity."
+            )
 
         NUMERIC_DTYPES = (
             pl.Int8, pl.Int16, pl.Int32, pl.Int64,
