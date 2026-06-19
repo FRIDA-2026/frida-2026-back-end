@@ -6,12 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sess
 from sqlalchemy.pool import StaticPool
 from app.models.dataset import Dataset
 from app.core.security import create_access_token
-
 from app.main import app
 from app.core.database import get_db
 from app.models.base import BaseModel
 from app.models.user import UserRole, User, UserStatus
 from app.core.security import get_password_hash
+import shutil
+from pathlib import Path
 
 # SQLite database in memory for quick tests
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
@@ -50,6 +51,13 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
         base_url="http://test"
     ) as ac:
         yield ac
+
+@pytest.fixture(autouse=True)
+def cleanup_processed_dir():
+    yield
+    processed_path = Path(__file__).resolve().parents[1] / ".processed"
+    if processed_path.exists() and processed_path.is_dir():
+        shutil.rmtree(processed_path)
 
 @pytest.fixture
 async def test_user(setup_db):

@@ -60,6 +60,7 @@ services:
     env_file:
       - .env.docker
     volumes:
+      - ./app:/app/app
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
       - dataset_processed:/app/.processed

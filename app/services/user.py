@@ -15,8 +15,6 @@ from sqlalchemy.exc import IntegrityError
 from app.core.security import get_password_hash, create_verification_token, verify_activation_token_email
 from app.services.email import EmailService
 import logging
-from app.core.config import settings
-
 
 logger = logging.getLogger(__name__)
 
@@ -174,22 +172,6 @@ class UserService:
         await self.repository.db.refresh(user)
 
         return GenericMessage(message="Account successfully activated.")
-    
-    async def get_activation_redirect_url(self, token: str | None) -> str:
-        """
-        Activate account via email link and return the appropriate redirect URL.
-        """
-        if not token or not token.strip():
-            return f"{settings.FRONTEND_URL}/login?activated=error"
-
-        try:
-            await self.activate_account(token)
-            return f"{settings.FRONTEND_URL}/login?activated=true"
-
-        except Exception as e:
-            if "already activated" in str(e).lower():
-                return f"{settings.FRONTEND_URL}/login?activated=true"
-            return f"{settings.FRONTEND_URL}/login?activated=error"
     
     async def deactivate_user(self, user_id: int, current_admin_id: int):
         """

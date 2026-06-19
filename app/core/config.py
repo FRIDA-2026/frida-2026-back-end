@@ -45,6 +45,7 @@ class Settings(BaseSettings):
 
     FRONTEND_URL: str = "http://localhost:3000"
     BACKEND_URL: str = "http://localhost:8000"
+    RELOAD: bool = False
 
     # Database
     DB: str

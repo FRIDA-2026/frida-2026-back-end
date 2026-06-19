@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Query
+from fastapi import APIRouter, BackgroundTasks
 
 from app.schemas.user.response import UserGetResponse, AdminUserResponse
 from app.schemas.user.request import UserCreate, UserUpdate
@@ -9,7 +9,6 @@ from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.permissions import AdminRequired
 from app.schemas.email import ActivateAccountRequest,ResendActivationRequest
 from app.schemas.common import GenericMessage
-from fastapi.responses import RedirectResponse
 
 router = APIRouter()
 
@@ -21,14 +20,6 @@ async def get_current_user_profile(
     Retrieve the authenticated user's profile.
     """
     return current_user
-
-@router.get("/activate", summary="Activate account via email link and redirect to login page")
-async def activate_account(
-    token: str | None = Query(None),
-    user_service: UserServiceDep = UserServiceDep
-):
-    url = await user_service.get_activation_redirect_url(token)
-    return RedirectResponse(url, status_code=303)
 
 @router.post("/activate", response_model=GenericMessage, summary="Activate account via API (JSON)")
 async def activate_account_api(
