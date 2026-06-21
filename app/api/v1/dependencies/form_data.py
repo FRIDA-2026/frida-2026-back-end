@@ -7,10 +7,7 @@ import json
 from app.schemas.dataset.request import DatasetCreate, DatasetUpdate
 from app.api.v1.dependencies.auth import CurrentUser
 from app.schemas.dataset.request import OwnerCreate
-from app.core.exceptions import (
-    DatasetValidationException,
-    DatasetFileTypeException
-)
+from app.core.exceptions import DatasetValidationException
 
 def _parse_owners_json(owners_json: str) -> List[OwnerCreate]:
     try:
@@ -47,12 +44,6 @@ async def _process_image(image_file: Optional[UploadFile]) -> Tuple[Optional[byt
         raise DatasetValidationException("Invalid image content for JPEG.")
     
     return content, ext
-
-
-async def valid_csv_file(file: UploadFile = File(...)) -> UploadFile:
-    if not file.filename.endswith(".csv"):
-        raise DatasetFileTypeException("Only CSV files are allowed.")
-    return file
 
 
 async def get_validated_image(image_file: Optional[UploadFile] = File(None)) -> Optional[Tuple[bytes, str]]:
@@ -123,4 +114,3 @@ DatasetCreateDep = Annotated[DatasetCreate, Depends(get_dataset_form_data)]
 DatasetUpdateDep = Annotated[DatasetUpdate, Depends(get_dataset_update_form_data)]
 UpdateImageDep = Annotated[Optional[Tuple[bytes, str]], Depends(get_dataset_update_image)]
 ValidatedImage = Annotated[Optional[Tuple[bytes, str]], Depends(get_validated_image)]
-CsvFile = Annotated[UploadFile, Depends(valid_csv_file)]
