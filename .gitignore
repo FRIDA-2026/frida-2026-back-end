@@ -43,3 +43,7 @@ htmlcov/
 
 # Static files
 static/
+
+# encrypted uploads & anonymized outputs
+.temp/
+.processed/
