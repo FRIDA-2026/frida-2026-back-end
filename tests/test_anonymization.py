@@ -1,7 +1,7 @@
-import io
 import pytest
 import os
 import glob
+import uuid
 import polars as pl
 from unittest.mock import patch
 from pydantic import ValidationError
@@ -345,7 +345,6 @@ class TestKAnonymityEndpoint:
         with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
              patch("app.services.anonymization.generate_and_store_key") as mock_key:
 
-            mock_chain.return_value = "mock-task-k-anon-001"
             mock_key.return_value = os.urandom(32)
 
             file_content = b"name,city,age,email\nAlice,SP,30,a@a.com\nBob,SP,30,b@b.com\nCarol,RJ,45,c@c.com"
@@ -361,7 +360,9 @@ class TestKAnonymityEndpoint:
 
         assert response.status_code == 200
         body = response.json()
-        assert body["task_id"] == "mock-task-k-anon-001"
+        assert uuid.UUID(body["task_id"])
+        mock_chain.assert_called_once()
+        assert mock_chain.call_args.kwargs["task_id"] == body["task_id"]
         assert body["status"] == "PROCESSING"
 
     @pytest.mark.asyncio

@@ -82,22 +82,11 @@ class AnonymizationService:
 
         temp_path, file_size_mb = await self._save_temp_file(file, key)
 
-        try:
-            task_id = self._dispatch_chain(
-                dataset_id=dataset_id,
-                temp_path=temp_path,
-                columns=columns,
-                method=method,
-                params=params,
-                file_size_mb=file_size_mb,
-                encryption_token=encryption_token,
-            )
-        except Exception as e:
-            await self._remove_file(temp_path)
-            await destroy_key(encryption_token)
-            logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
-            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
-
+        # The task_id is our own correlation id (not Celery's). The workers locate
+        # this BackgroundTask row by it to record PROCESSING/SUCCESS/FAILURE, so it
+        # must be threaded into the chain. The row is created BEFORE dispatch so a
+        # fast worker can never run before the row it needs to update exists.
+        task_id = str(uuid.uuid4())
         try:
             await self.dataset_service.task_repository.create(
                 BackgroundTask(
@@ -115,13 +104,45 @@ class AnonymizationService:
             )
             await self.dataset_service.repository.db.commit()
         except Exception as e:
+            await self._remove_file(temp_path)
+            await destroy_key(encryption_token)
             logger.error(f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}", exc_info=True)
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
+
+        try:
+            self._dispatch_chain(
+                dataset_id=dataset_id,
+                temp_path=temp_path,
+                columns=columns,
+                method=method,
+                params=params,
+                file_size_mb=file_size_mb,
+                encryption_token=encryption_token,
+                task_id=task_id,
+            )
+        except Exception as e:
+            await self._remove_file(temp_path)
+            await destroy_key(encryption_token)
+            await self._mark_task_failed(task_id, "Could not enqueue anonymization.")
+            logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
 
         return {
             "status": TaskStatus.PROCESSING.value,
             "task_id": task_id,
             "message": f"File uploaded ({file_size_mb:.2f}MB). Anonymization queued.",
         }
+
+    async def _mark_task_failed(self, task_id: str, message: str) -> None:
+        """Marks an already-persisted BackgroundTask as failed."""
+        try:
+            task = await self.dataset_service.task_repository.get_by_task_id(task_id)
+            if task:
+                task.status = TaskStatus.FAILURE.value
+                task.error_message = message
+                await self.dataset_service.repository.db.commit()
+        except Exception as e:
+            logger.error(f"Failed to mark task {task_id} as failed: {e}", exc_info=True)
     
     async def _save_temp_file(self, file, key: bytes) -> tuple[str, float]:
         """
@@ -180,14 +201,15 @@ class AnonymizationService:
         params: dict,
         file_size_mb: float,
         encryption_token: str,
-    ) -> str:
-        """Builds and dispatches the process -> anonymize chain. Returns the last task id in the chain."""
+        task_id: str,
+    ) -> None:
+        """Builds and dispatches the process -> anonymize chain, threading task_id to both steps."""
         from app.tasks.dataset import process_dataset_task, anonymize_and_persist_task
- 
+
         queue_name, routing_key = self._get_queue_config(file_size_mb)
- 
+
         anonymization_chain = chain(
-            process_dataset_task.s(dataset_id, temp_path, encryption_token).set(
+            process_dataset_task.s(dataset_id, temp_path, encryption_token, task_id).set(
                 queue=queue_name,
                 routing_key=routing_key,
             ),
@@ -197,15 +219,15 @@ class AnonymizationService:
                 method=method,
                 params=params,
                 encryption_token=encryption_token,
+                task_id=task_id,
             ).set(
                 queue=queue_name,
                 routing_key=routing_key,
             ),
         )
- 
+
         result = anonymization_chain.apply_async()
         logger.info(
             f"Dataset {dataset_id}: chain dispatched "
-            f"[method={method}, queue={queue_name}, task_id={result.id}]"
+            f"[method={method}, queue={queue_name}, task_id={task_id}, celery_id={result.id}]"
         )
-        return result.id

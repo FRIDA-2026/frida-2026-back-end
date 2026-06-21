@@ -18,12 +18,14 @@ from app.core.database import SyncSessionLocal
 from app.core.config import settings
 from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream, DecryptedReader
 from app.models.dataset import Dataset, DatasetStatus
+from app.models.background_task import BackgroundTask, TaskStatus
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
 
 @celery_app.task(bind=True, name="app.tasks.dataset.process_csv")
-def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token: str):
+def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token: str, task_id: str | None = None):
     """
     Validates an encrypted CSV dataset without fully decrypting it.
     Decrypts in memory only — plaintext never touches disk.
@@ -35,6 +37,8 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
     logger.info(f"Started processing dataset {dataset_id} from {file_path}")
 
     try:
+        _update_task_status(task_id, TaskStatus.PROCESSING.value)
+
         if not os.path.exists(file_path):
             raise FileNotFoundException(f"File not found at {file_path}")
 
@@ -68,12 +72,14 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
 
     except FileNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: {str(e)}")
+        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         destroy_key_sync(encryption_token)
         _safe_remove(file_path, dataset_id)
         raise
 
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during processing: {str(e)}", exc_info=True)
+        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         destroy_key_sync(encryption_token)
         _safe_remove(file_path, dataset_id)
         raise
@@ -88,6 +94,7 @@ def anonymize_and_persist_task(
     method: str,
     params: dict,
     encryption_token: str,
+    task_id: str | None = None,
 ):
     """
     Second step of the anonymization chain.
@@ -147,21 +154,25 @@ def anonymize_and_persist_task(
 
         logger.info(f"Dataset {dataset_id}: file_path updated in database")
 
-        return {
+        result = {
             "status": "completed",
             "dataset_id": dataset_id,
             "output_path": output_path,
             "method": method,
             "columns": columns,
         }
+        _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result)
+        return result
 
     except ColumnsNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: Columns not found {str(e)}")
+        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _safe_remove(output_path, dataset_id)
         raise
 
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during anonymization: {str(e)}", exc_info=True)
+        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _safe_remove(output_path, dataset_id)
         raise
 
@@ -334,6 +345,42 @@ def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str,
             db.commit()
         else:
             logger.warning(f"Dataset {dataset_id} not found for path update.")
+
+
+def _update_task_status(
+    task_id: str | None,
+    status: str,
+    error_message: str | None = None,
+    result: dict | None = None,
+) -> None:
+    """
+    Records the task's outcome on its BackgroundTask row so the status endpoint
+    can report it. This makes the database the source of truth: when the first
+    task in the chain fails, the second never runs and Celery reports its id as
+    PENDING forever, so polling Celery alone would never surface the failure.
+    """
+    if not task_id:
+        return
+    try:
+        with SyncSessionLocal() as db:
+            task = db.execute(
+                select(BackgroundTask).where(BackgroundTask.task_id == task_id)
+            ).scalar_one_or_none()
+            if task is None:
+                logger.warning(f"BackgroundTask {task_id} not found for status update")
+                return
+
+            task.status = status
+            if error_message is not None:
+                task.error_message = error_message
+            if result is not None:
+                # JSON column: reassign a new dict so SQLAlchemy detects the change.
+                meta = dict(task.meta_data or {})
+                meta["result"] = result
+                task.meta_data = meta
+            db.commit()
+    except Exception as e:
+        logger.warning(f"Failed to update BackgroundTask {task_id} status to {status}: {e}")
 
 
 def _safe_remove(path: str | None, dataset_id: int) -> None:
