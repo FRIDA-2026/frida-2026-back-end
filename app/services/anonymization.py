@@ -10,7 +10,7 @@ from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.services.strategies.base import MaskingRegistry
 from app.services.strategies import proportional, structure_aware, k_anonymity
 from app.schemas.anonymization import MaskingConfig
-from app.core.exceptions import ValidationException, InternalServerException
+from app.core.exceptions import ValidationException, InternalServerException, DatasetFileTypeException
 from app.core.config import settings
 from app.core.encryption import (
     generate_and_store_key,
@@ -31,6 +31,13 @@ class AnonymizationService:
     def get_algorithms() -> list[dict]:
         return MaskingRegistry.list_all()
     
+    @staticmethod
+    def _validate_csv_file(file) -> None:
+        """Type-only gate: only .csv datasets are accepted."""
+        filename = getattr(file, "filename", None) or ""
+        if not filename.lower().endswith(".csv"):
+            raise DatasetFileTypeException("Only CSV files are allowed.")
+
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
         if not columns:
             raise ValidationException(message="At least one column must be selected.")
@@ -67,6 +74,7 @@ class AnonymizationService:
         5 Returns a dict with task_id, status and a message.
         """
         await self.dataset_service.get_dataset(dataset_id, user)
+        self._validate_csv_file(file)
         self.validate_config(columns, method, params)
 
         encryption_token = str(uuid.uuid4())
@@ -88,7 +96,7 @@ class AnonymizationService:
             await self._remove_file(temp_path)
             await destroy_key(encryption_token)
             logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
-            raise InternalServerException("Could not enqueue anonymization. Please try again.")
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
 
         try:
             await self.dataset_service.task_repository.create(
@@ -128,16 +136,20 @@ class AnonymizationService:
 
         try:
             async with await anyio.open_file(str(temp_path), "wb") as enc_file:
+                seq = 0
                 while True:
                     chunk = await file.read(CHUNK_SIZE)
                     if not chunk:
                         break
                     file_size_bytes += len(chunk)
-                    await enc_file.write(encrypt_chunk(aesgcm, chunk))
+                    await enc_file.write(encrypt_chunk(aesgcm, chunk, seq, is_last=False))
+                    seq += 1
+                # Empty sentinel marks a complete stream so truncation is detectable.
+                await enc_file.write(encrypt_chunk(aesgcm, b"", seq, is_last=True))
         except Exception as e:
             await self._remove_file(str(temp_path))
             logger.error(f"Failed to save encrypted temp file: {e}")
-            raise InternalServerException("Could not save the uploaded file.")
+            raise InternalServerException("Could not save the uploaded file.") from e
  
         return str(temp_path), file_size_bytes / (1024 * 1024)
  
@@ -154,7 +166,7 @@ class AnonymizationService:
 
     @staticmethod
     def _get_queue_config(file_size_mb: float) -> tuple[str, str]:
-        is_large = file_size_mb >= 50
+        is_large = file_size_mb >= settings.LARGE_DATASET_THRESHOLD_MB
         queue = "large_datasets" if is_large else "small_datasets"
         routing_key = "dataset.large" if is_large else "dataset.small"
         return queue, routing_key
