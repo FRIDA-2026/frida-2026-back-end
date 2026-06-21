@@ -1,4 +1,4 @@
-from sqlalchemy import String, JSON
+from sqlalchemy import String, JSON, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from typing import Optional, Any, Dict
 from enum import Enum
@@ -27,4 +27,4 @@ class BackgroundTask(BaseModel):
     task_type: Mapped[str] = mapped_column(String(50), nullable=False) # e.g., "anonymization", "email_sending"
     status: Mapped[str] = mapped_column(String(50), default=TaskStatus.PENDING.value, nullable=False)
     meta_data: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True) # additional info like dataset_id, user_id
-    error_message: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
