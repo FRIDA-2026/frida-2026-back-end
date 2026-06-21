@@ -8,9 +8,9 @@ from pydantic import ValidationError
 
 from app.services.strategies.k_anonymity import KAnonymityMasking
 from app.services.strategies.base import MaskingRegistry
-from app.tasks.dataset import _apply_masking_streaming_from_buffer
+from app.tasks.dataset import _apply_masking_columnwise
 from app.schemas.anonymization import MaskingConfig
-from app.tasks.dataset import _apply_masking_eager_from_buffer
+from app.tasks.dataset import _apply_masking_eager
 from app.services.strategies.k_anonymity import KAnonymityParams
 from app.core.config import settings
 
@@ -439,7 +439,7 @@ class TestKAnonymityTaskRouting:
 
     def test_eager_path_numeric_range_generalisation(self, tmp_path):
         """
-        _apply_masking_eager_from_buffer must apply k-anonymity correctly on a real CSV.
+        _apply_masking_eager must apply k-anonymity correctly on a real CSV.
         QI columns are (city, age), name is a sensitive attribute, NOT a QI.
         SP/30 appears twice → kept. RJ/45 appears once → suppressed.
         The name column must be untouched because it is not in the QI list.
@@ -448,7 +448,8 @@ class TestKAnonymityTaskRouting:
         csv.write_text("name,city,age\nAlice,SP,30\nBob,SP,30\nCarol,RJ,45\n")
 
         strategy = KAnonymityMasking(k=2)
-        output_path = _apply_masking_eager_from_buffer(io.BytesIO(csv.read_bytes()), ["city", "age"], strategy)
+        df = pl.read_csv(csv, infer_schema=False)
+        output_path = _apply_masking_eager(df, ["city", "age"], strategy)
  
         result = pl.read_csv(output_path)
 
@@ -490,14 +491,15 @@ class TestKAnonymityTaskRouting:
 
     def test_streaming_path_still_works_for_column_strategy(self, tmp_path):
         """
-        Proportional masking must still go through _apply_masking_streaming_from_buffer
+        Proportional masking must still go through _apply_masking_columnwise
         and produce correct output (regression guard).
         """
         csv = tmp_path / "test.csv"
         csv.write_text("email\ntest@example.com\n")
 
         config = MaskingConfig(method="proportional", params={"alpha": 0.5})
-        output_path = _apply_masking_streaming_from_buffer(io.BytesIO(csv.read_bytes()), ["email"], config)
+        df = pl.read_csv(csv, infer_schema=False)
+        output_path = _apply_masking_columnwise(df, ["email"], config)
  
         result = pl.read_csv(output_path)
         assert result["email"][0] != "test@example.com"

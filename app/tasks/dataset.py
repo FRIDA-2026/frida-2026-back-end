@@ -1,17 +1,22 @@
 import io
+import csv
 import polars as pl
 import os
 import logging
 import uuid
 
 from app.core.celery_app import celery_app
-from app.core.exceptions import FileNotFoundException, ColumnsNotFoundException
+from app.core.exceptions import (
+    FileNotFoundException,
+    ColumnsNotFoundException,
+    MalformedDatasetException,
+)
 from app.schemas.anonymization import MaskingConfig
 from app.services.strategies.base import MaskingRegistry, MaskingStrategy, DatasetMaskingStrategy
 from app.services.strategies import proportional, structure_aware, k_anonymity
 from app.core.database import SyncSessionLocal
 from app.core.config import settings
-from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream
+from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream, DecryptedReader
 from app.models.dataset import Dataset, DatasetStatus
 
 logger = logging.getLogger(__name__)
@@ -20,8 +25,12 @@ logger = logging.getLogger(__name__)
 @celery_app.task(bind=True, name="app.tasks.dataset.process_csv")
 def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token: str):
     """
-    Validates and processes an encrypted CSV dataset.
+    Validates an encrypted CSV dataset without fully decrypting it.
     Decrypts in memory only — plaintext never touches disk.
+
+    Only the header is decrypted/parsed here (the key works and the file is a
+    valid CSV). The full decryption happens once, in anonymize_and_persist_task,
+    to avoid paying the decrypt cost twice.
     """
     logger.info(f"Started processing dataset {dataset_id} from {file_path}")
 
@@ -32,63 +41,39 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
         file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
         logger.info(f"Dataset {dataset_id}: File size {file_size_mb:.2f}MB")
 
-        key = get_key_sync(encryption_token)
-        with open(file_path, "rb") as f:
-            plaintext = decrypt_stream(f, key)
-
-        buf = io.BytesIO(plaintext)
-        del plaintext  # free memory immediately
-
-        lazy_df = pl.read_csv(buf, infer_schema=False).lazy()
-
-        chunk_idx = 0
-        total_rows = 0
-
-        for df_chunk in lazy_df.collect_batches():
-            rows_in_this_chunk = df_chunk.height
-            total_rows += rows_in_this_chunk
-            chunk_idx += 1
-
-            self.update_state(
-                state="PROGRESS",
-                meta={
-                    "stage": "processing",
-                    "dataset_id": dataset_id,
-                    "chunk": chunk_idx,
-                    "rows_in_chunk": rows_in_this_chunk,
-                    "total_rows_processed": total_rows,
-                }
-            )
-            logger.debug(
-                f"Dataset {dataset_id}: Chunk {chunk_idx} - "
-                f"{rows_in_this_chunk} rows (total: {total_rows})"
-            )
-
-        logger.info(
-            f"Dataset {dataset_id}: Processing completed - "
-            f"{chunk_idx} chunks, {total_rows} total rows"
+        self.update_state(
+            state="PROGRESS",
+            meta={"stage": "validating", "dataset_id": dataset_id},
         )
 
+        # Read just the header + first row: validates the key and that the file
+        # is parseable as CSV. n_rows=1 stops the reader early, so the generator
+        # only pulls the first chunk(s) instead of the whole file.
+        key = get_key_sync(encryption_token)
+        with open(file_path, "rb") as f:
+            reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
+            header_df = _read_csv_strict(reader, dataset_id, n_rows=1)
+
+        columns = header_df.columns
+        logger.info(f"Dataset {dataset_id}: Validated CSV with columns {columns}")
+
         return {
-            "status": "processed",
+            "status": "validated",
             "dataset_id": dataset_id,
             "file_path": file_path,
             "encryption_token": encryption_token, # pass the token on to the next task
-            "total_chunks": chunk_idx,
-            "total_rows": total_rows,
+            "columns": columns,
             "file_size_mb": file_size_mb,
         }
 
     except FileNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: {str(e)}")
-        self.update_state(state="FAILURE", meta={"error": str(e), "error_type": "FileNotFound"})
         destroy_key_sync(encryption_token)
         _safe_remove(file_path, dataset_id)
         raise
 
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during processing: {str(e)}", exc_info=True)
-        self.update_state(state="FAILURE", meta={"error": str(e), "error_type": type(e).__name__})
         destroy_key_sync(encryption_token)
         _safe_remove(file_path, dataset_id)
         raise
@@ -125,21 +110,36 @@ def anonymize_and_persist_task(
             }
         )
 
-        key = get_key_sync(encryption_token)
-        with open(file_path, "rb") as f:
-            plaintext = decrypt_stream(f, key)
-
-        buf = io.BytesIO(plaintext)
-        del plaintext  # free memory immediately
-
         config = MaskingConfig(method=method, params=params)
         strategy_cls = MaskingRegistry.get(config.method)
 
-        if issubclass(strategy_cls, DatasetMaskingStrategy):
-            strategy = strategy_cls(**config.params)
-            output_path = _apply_masking_eager_from_buffer(buf, columns, strategy)
+        # Dataset-level strategies (e.g. k-anonymity) need the whole dataset in
+        # memory, they can't be streamed. Column-level strategies are row-
+        # independent, so large files are masked batch-by-batch to bound memory.
+        is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
+        file_size_mb = process_result.get("file_size_mb", 0)
+        use_streaming = (
+            not is_dataset_level
+            and file_size_mb >= settings.LARGE_DATASET_THRESHOLD_MB
+        )
+
+        key = get_key_sync(encryption_token)
+
+        if use_streaming:
+            logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
+            output_path = _apply_masking_streaming(file_path, key, columns, config, dataset_id)
         else:
-            output_path = _apply_masking_streaming_from_buffer(buf, columns, config)
+            # Single full decryption, streamed straight into Polars via the
+            # file-like reader.
+            with open(file_path, "rb") as f:
+                reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
+                df = _read_csv_strict(reader, dataset_id)
+
+            if is_dataset_level:
+                strategy = strategy_cls(**config.params)
+                output_path = _apply_masking_eager(df, columns, strategy)
+            else:
+                output_path = _apply_masking_columnwise(df, columns, config)
 
         logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
 
@@ -157,13 +157,11 @@ def anonymize_and_persist_task(
 
     except ColumnsNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: Columns not found {str(e)}")
-        self.update_state(state="FAILURE", meta={"error": str(e), "error_type": "ColumnsNotFound"})
         _safe_remove(output_path, dataset_id)
         raise
 
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during anonymization: {str(e)}", exc_info=True)
-        self.update_state(state="FAILURE", meta={"error": str(e), "error_type": type(e).__name__})
         _safe_remove(output_path, dataset_id)
         raise
 
@@ -174,9 +172,105 @@ def anonymize_and_persist_task(
 
 # Helpers
 
-def _apply_masking_streaming_from_buffer(buf: io.BytesIO, columns: list[str], config: MaskingConfig) -> str:
-    """Applies column-level masking strategy from an in-memory buffer."""
-    df = pl.read_csv(buf, infer_schema=False)
+def _read_csv_strict(reader, dataset_id: int, n_rows: int | None = None) -> pl.DataFrame:
+    """
+    Reads a CSV with Polars, converting its vague parser errors into a clear,
+    domain-level MalformedDatasetException.
+    """
+    try:
+        return pl.read_csv(reader, infer_schema=False, n_rows=n_rows)
+    except pl.exceptions.ComputeError as e:
+        logger.error(f"Dataset {dataset_id}: Malformed CSV rejected: {str(e)}")
+        raise MalformedDatasetException(
+            "The file is not a valid, consistent CSV: some rows have a different "
+            "number of columns than the header. Please re-export the file with a "
+            "fixed schema (same columns and order on every row)."
+        ) from e
+
+
+def _apply_masking_streaming(
+    file_path: str,
+    key: bytes,
+    columns: list[str],
+    config: MaskingConfig,
+    dataset_id: int,
+) -> str:
+    """
+    Masks a column-level strategy in a memory-bounded streaming pass.
+
+    Reads the decrypted CSV record by record (quote-safe, via the csv module),
+    masks it in batches of ``settings.STREAM_BATCH_SIZE`` rows, and appends each
+    masked batch to the output file. Only one batch is ever held in memory, so a
+    multi-GB upload doesn't require multi-GB of RAM.
+
+    Plaintext is never written to disk: decryption stays in memory and only the
+    already-anonymized output is persisted.
+    """
+    strategy_cls = MaskingRegistry.get(config.method)
+    strategy: MaskingStrategy = strategy_cls(**config.params)
+    output_path = _build_output_path("anonymized")
+
+    with open(file_path, "rb") as f:
+        reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
+        text = io.TextIOWrapper(reader, encoding="utf-8", newline="")
+        csv_reader = csv.reader(text)
+
+        try:
+            header = next(csv_reader)
+        except StopIteration:
+            raise MalformedDatasetException("The file is empty.")
+
+        _validate_columns(header, columns)
+        schema = {name: pl.Utf8 for name in header}
+
+        with open(output_path, "wb") as out:
+            wrote_header = False
+            batch: list[list[str]] = []
+
+            for line_no, row in enumerate(csv_reader, start=2):
+                if len(row) != len(header):
+                    raise MalformedDatasetException(
+                        f"Row {line_no} has {len(row)} columns, expected {len(header)}. "
+                        "The file is not a valid, consistent CSV."
+                    )
+                batch.append(row)
+                if len(batch) >= settings.STREAM_BATCH_SIZE:
+                    _flush_masked_batch(batch, schema, columns, strategy, out, not wrote_header)
+                    wrote_header = True
+                    batch.clear()
+
+            if batch:
+                _flush_masked_batch(batch, schema, columns, strategy, out, not wrote_header)
+                wrote_header = True
+
+            if not wrote_header:
+                pl.DataFrame(schema=schema).write_csv(out, include_header=True)
+
+    if not os.path.exists(output_path):
+        raise FileNotFoundException(f"Failed to create output file at {output_path}")
+
+    return output_path
+
+
+def _flush_masked_batch(
+    batch: list[list[str]],
+    schema: dict,
+    columns: list[str],
+    strategy: MaskingStrategy,
+    out,
+    include_header: bool,
+) -> None:
+    """Masks one batch of rows and appends it to the open output file handle."""
+    df = pl.DataFrame(batch, schema=schema, orient="row")
+    df = df.with_columns([
+        strategy.apply_expr(pl.col(col)).alias(col)
+        for col in columns
+    ])
+    df.write_csv(out, include_header=include_header)
+
+
+def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: MaskingConfig) -> str:
+    """Applies a column-level masking strategy to an in-memory DataFrame."""
     _validate_columns(df.columns, columns)
 
     strategy_cls = MaskingRegistry.get(config.method)
@@ -196,9 +290,8 @@ def _apply_masking_streaming_from_buffer(buf: io.BytesIO, columns: list[str], co
     return output_path
 
 
-def _apply_masking_eager_from_buffer(buf: io.BytesIO, columns: list[str], strategy: DatasetMaskingStrategy) -> str:
-    """Loads full CSV from buffer, applies DatasetMaskingStrategy, writes output."""
-    df = pl.read_csv(buf, infer_schema=False)
+def _apply_masking_eager(df: pl.DataFrame, columns: list[str], strategy: DatasetMaskingStrategy) -> str:
+    """Applies a dataset-level DatasetMaskingStrategy to a full in-memory DataFrame."""
     _validate_columns(df.columns, columns)
 
     df = strategy.apply_dataframe(df, columns)
@@ -221,7 +314,7 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
         raise ColumnsNotFoundException(missing)
 
 
-def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str, algorithm: str = None) -> None:
+def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str, algorithm: str | None = None) -> None:
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
         if dataset:
