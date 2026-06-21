@@ -13,4 +13,4 @@ async def get_task(
     """
     Retrieves a specific task by its ID.
     """
-    return await task_service.get_task_status(task_id)
+    return await task_service.get_task_status(task_id, current_user)
