@@ -1,5 +1,9 @@
 import logging
+from functools import lru_cache
+
+import redis as sync_redis
 import redis.asyncio as redis
+
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -25,3 +29,15 @@ class RedisClient:
         return self.client
 
 redis_client = RedisClient()
+
+
+@lru_cache(maxsize=1)
+def get_sync_redis() -> sync_redis.Redis:
+    """Process-wide synchronous Redis client for Celery workers.
+
+    Cached so each task reuses one connection pool instead of opening (and
+    leaking) a new one. Unlike the async ``RedisClient``, this is created
+    *without* ``decode_responses`` because workers read raw binary values (e.g.
+    AES encryption keys) that must come back as ``bytes``, not decoded ``str``.
+    """
+    return sync_redis.from_url(settings.REDIS_URL)
