@@ -128,7 +128,7 @@ async def test_deleted_user_cannot_activate_account(client: AsyncClient):
     assert response.status_code == 401
 
 @pytest.mark.asyncio
-async def test_deleted_user_cannot_resend_activation(client: AsyncClient):
+async def test_deleted_user_cannot_resend_activation(client: AsyncClient, mock_redis):
     from datetime import datetime, timezone
     email = "deleted_resend@test.com"
 
