@@ -478,7 +478,8 @@ class TestKAnonymityTaskRouting:
         )
 
         strategy = KAnonymityMasking(k=2)
-        output_path = _apply_masking_eager(str(csv), ["city", "age"], strategy)
+        df = pl.read_csv(csv, infer_schema=False)
+        output_path = _apply_masking_eager(df, ["city", "age"], strategy)
         result = pl.read_csv(output_path)
 
         counts = (
