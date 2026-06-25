@@ -9,6 +9,10 @@ from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.permissions import AdminRequired
 from app.schemas.email import ActivateAccountRequest,ResendActivationRequest
 from app.schemas.common import GenericMessage
+from app.schemas.user.request import PasswordResetRequest, PasswordResetConfirm
+from app.schemas.auth.response import TokenResponse
+from app.api.v1.dependencies.auth import TokenDep
+from app.schemas.auth.request import RefreshTokenRequest
 
 router = APIRouter()
 
@@ -66,16 +70,45 @@ async def update_user_profile(
     """
     return await user_service.update_user(user_id, user_data, current_user)
 
-@router.post("/change-password", response_model=GenericMessage, summary="Change user password")
+@router.post("/change-password", response_model=TokenResponse, summary="Change user password")
 async def change_password(
     payload: ChangePasswordRequest,
     current_user: CurrentUser,
-    user_service: UserServiceDep
+    user_service: UserServiceDep,
 ):
     """
     Change the authenticated user's password.
+    Invalidates all existing sessions and returns a fresh token pair.
     """
-    return await user_service.change_password(current_user.id, payload)
+    return await user_service.change_password(
+        current_user.id,
+        payload,
+    )
+ 
+@router.post("/forgot-password", response_model=GenericMessage, summary="Request password reset email")
+async def forgot_password(
+    payload: PasswordResetRequest,
+    background_tasks: BackgroundTasks,
+    user_service: UserServiceDep,
+):
+    """
+    Send a password reset link to the provided email address.
+    Always returns a generic response to prevent user enumeration.
+    """
+    return await user_service.request_password_reset(payload.email, background_tasks)
+ 
+ 
+@router.post("/reset-password", response_model=GenericMessage, summary="Reset password using token")
+async def reset_password(
+    payload: PasswordResetConfirm,
+    user_service: UserServiceDep,
+):
+    """
+    Reset the user's password using a valid reset token received by email.
+    The new password must be confirmed by providing it twice.
+    All existing sessions are invalidated upon success.
+    """
+    return await user_service.reset_password(payload)
 
 @router.post("/register", response_model=GenericMessage, summary="User Registration")
 async def register_user(
