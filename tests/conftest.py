@@ -16,6 +16,7 @@ from pathlib import Path
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
 from app.services.dataset import DatasetService
+from app.core.redis import redis_client
 
 # SQLite database in memory for quick tests
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
@@ -114,3 +115,26 @@ def normal_user_token_headers(test_user):
 def admin_token_headers(admin_user):
     token = create_access_token(subject=str(admin_user.id), role=admin_user.role.value)
     return {"Authorization": f"Bearer {token}"}
+
+class FakeRedis:
+    def __init__(self):
+        self.storage: dict = {}
+ 
+    async def setex(self, name, time, value):
+        self.storage[name] = value
+ 
+    async def get(self, name):
+        return self.storage.get(name)
+ 
+ 
+@pytest.fixture
+async def mock_redis():
+    fake_redis = FakeRedis()
+ 
+    async def fake_get_client():
+        return fake_redis
+ 
+    original_get_client = redis_client.get_client
+    redis_client.get_client = fake_get_client
+    yield fake_redis
+    redis_client.get_client = original_get_client
