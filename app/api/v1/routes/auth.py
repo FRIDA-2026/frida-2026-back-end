@@ -52,12 +52,8 @@ async def refresh_token(
 async def logout(
     auth_service: AuthServiceDep,
     access_token: TokenDep,
-    refresh_data: RefreshTokenRequest
 ):
     """
     Logout the user by revoking the access and refresh tokens.
     """
-    return await auth_service.logout(
-        access_token=access_token,
-        refresh_token=refresh_data.refresh_token
-    )
+    return await auth_service.logout(access_token)
