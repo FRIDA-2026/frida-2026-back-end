@@ -12,9 +12,24 @@ from app.schemas.user.request import UserUpdate, UserCreate, ChangePasswordReque
 from app.models.user import User, UserRole, UserStatus
 from fastapi import BackgroundTasks
 from sqlalchemy.exc import IntegrityError
-from app.core.security import get_password_hash, create_verification_token, verify_activation_token_email, verify_password
+from app.core.security import (
+    get_password_hash,
+    verify_password,
+    create_verification_token,
+    verify_activation_token_email,
+    create_password_reset_token,
+    verify_password_reset_token,
+    invalidate_user_tokens,
+    create_access_token,
+    create_refresh_token,
+   )
 from app.services.email import EmailService
 import logging
+from app.core.exceptions import InvalidPasswordResetToken
+from app.schemas.user.request import PasswordResetConfirm
+from app.schemas.auth.response import TokenResponse
+from app.core.config import settings
+from app.core.redis import redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -69,21 +84,91 @@ class UserService:
 
         return updated_user
     
-    async def change_password(self, user_id: int, passwords_data: ChangePasswordRequest):
+    async def change_password(
+        self,
+        user_id: int,
+        passwords_data: ChangePasswordRequest,
+    ) -> TokenResponse:
         """
-        Change user password.
+        Change the authenticated user's password.
+ 
+        Invalidates ALL existing sessions for this user, then issues a
+        fresh token pair so the client stays logged in without re-login.
         """
         user = await self.repository.get_by_id(user_id)
         if not user:
             raise EntityNotFoundException("User")
-
+ 
         if not verify_password(passwords_data.old_password, user.hashed_password):
             raise PermissionDeniedException("Incorrect old password.")
-
+ 
         user.hashed_password = get_password_hash(passwords_data.new_password)
         await self.repository.db.commit()
+ 
+        await invalidate_user_tokens(user_id)
+ 
+        new_access_token = create_access_token(subject=str(user.id), role=user.role)
+        new_refresh_token = create_refresh_token(subject=str(user.id))
+ 
+        return TokenResponse(
+            access_token=new_access_token,
+            refresh_token=new_refresh_token,
+            token_type="bearer",
+            access_token_expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            refresh_token_expires_in=settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60,
+            role=user.role,
+        )
+ 
+    async def request_password_reset(
+        self, email: str, background_tasks: BackgroundTasks
+    ) -> GenericMessage:
+        """
+        Initiate a password reset flow for the given email address.
+        """
+        email = email.strip().lower()
+        success_message = "If an account with that email exists and is active, a password reset link has been sent, you can try again in 1 minute."
         
-        return GenericMessage(message="Password changed successfully.")
+        if await redis_client.is_rate_limited("pwd_reset", email):
+            return GenericMessage(message=success_message)
+
+        user = await self.repository.get_by_email(email)
+ 
+        if user and user.status == UserStatus.ACTIVE:
+            token = create_password_reset_token(user.email)
+            background_tasks.add_task(
+                EmailService.send_password_reset_email,
+                user.email,
+                token,
+                user.first_name,
+                user.last_name,
+            )
+ 
+        return GenericMessage(message=success_message)
+ 
+    async def reset_password(self, payload: PasswordResetConfirm) -> GenericMessage:
+        """
+        Validate the reset token and update the user's password.
+ 
+        Invalidates ALL existing sessions upon success, the user must
+        log in again with the new password.
+        Only ACTIVE accounts are allowed to complete the reset.
+        """
+        email = verify_password_reset_token(payload.token)
+        email = email.strip().lower()
+ 
+        user = await self.repository.get_by_email(email)
+        if not user or user.status != UserStatus.ACTIVE:
+            raise InvalidPasswordResetToken("Invalid or expired password reset token.")
+ 
+        user.hashed_password = get_password_hash(payload.new_password)
+        await self.repository.db.commit()
+ 
+        # Invalidate all existing sessions
+        await invalidate_user_tokens(user.id)
+ 
+        return GenericMessage(
+            message="Password reset successfully. Please log in with your new password."
+        )
     
     def _build_user_data(self, user_in: UserCreate, role: UserRole) -> dict:
         """
@@ -140,18 +225,20 @@ class UserService:
         return GenericMessage(message="Account created. Activation email sent.")
     
     async def resend_activation(self, email: str, background_tasks: BackgroundTasks)-> GenericMessage:
-        """
-        Resend activation email if account exists and is not active.
-        """
         email = email.strip().lower()
+        success_message = "If the account exists and is not active, a new activation email has been sent, you can try again in 1 minute."
+        
+        if await redis_client.is_rate_limited("resend_act", email):
+            return GenericMessage(message=success_message)
+
         user = await self.repository.get_by_email(email)
 
         if not user or user.status != UserStatus.PENDING:
-            return GenericMessage(message="If the account exists and is not active, a new activation email has been sent.")
+            return GenericMessage(message=success_message)
 
         await self._send_activation_email(user, background_tasks)
 
-        return GenericMessage(message="If the account exists and is not active, a new activation email has been sent.")
+        return GenericMessage(message=success_message)
 
     async def _send_activation_email( self, user: User, background_tasks: BackgroundTasks)-> None:
         """
