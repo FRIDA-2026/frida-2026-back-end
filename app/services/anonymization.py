@@ -1,14 +1,23 @@
 import anyio
 import logging
 import os
-from celery import chain
-from app.services.strategies.base import MaskingRegistry
-from app.schemas.anonymization import MaskingConfig
-from app.services.strategies import proportional, structure_aware, k_anonymity
-from app.core.exceptions import ValidationException, InternalServerException
-from pydantic import ValidationError as PydanticValidationError
 import uuid
+from celery import chain
+from pydantic import ValidationError as PydanticValidationError
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from app.models.background_task import BackgroundTask, TaskStatus, TaskType
+from app.services.strategies.base import MaskingRegistry
+from app.services.strategies import proportional, structure_aware, k_anonymity
+from app.schemas.anonymization import MaskingConfig
+from app.core.exceptions import ValidationException, InternalServerException, DatasetFileTypeException
 from app.core.config import settings
+from app.core.encryption import (
+    generate_and_store_key,
+    destroy_key,
+    encrypt_chunk,
+    CHUNK_SIZE
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +31,13 @@ class AnonymizationService:
     def get_algorithms() -> list[dict]:
         return MaskingRegistry.list_all()
     
+    @staticmethod
+    def _validate_csv_file(file) -> None:
+        """Type-only gate: only .csv datasets are accepted."""
+        filename = getattr(file, "filename", None) or ""
+        if not filename.lower().endswith(".csv"):
+            raise DatasetFileTypeException("Only CSV files are allowed.")
+
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
         if not columns:
             raise ValidationException(message="At least one column must be selected.")
@@ -41,9 +57,6 @@ class AnonymizationService:
                 ]
             ) from e
 
-
-    #CORE
-
     async def submit_anonymization(
         self,
         dataset_id: int,
@@ -61,48 +74,103 @@ class AnonymizationService:
         5 Returns a dict with task_id, status and a message.
         """
         await self.dataset_service.get_dataset(dataset_id, user)
+        self._validate_csv_file(file)
         self.validate_config(columns, method, params)
 
-        temp_path, file_size_mb = await self._save_temp_file(file)
+        encryption_token = str(uuid.uuid4())
+        key = await generate_and_store_key(encryption_token)
+
+        temp_path, file_size_mb = await self._save_temp_file(file, key)
+
+        # The task_id is our own correlation id (not Celery's). The workers locate
+        # this BackgroundTask row by it to record PROCESSING/SUCCESS/FAILURE, so it
+        # must be threaded into the chain. The row is created BEFORE dispatch so a
+        # fast worker can never run before the row it needs to update exists.
+        task_id = str(uuid.uuid4())
+        try:
+            await self.dataset_service.task_repository.create(
+                BackgroundTask(
+                    task_id=task_id,
+                    task_type=TaskType.ANONYMIZATION.value,
+                    status=TaskStatus.PENDING.value,
+                    meta_data={
+                        "dataset_id": dataset_id,
+                        "user_id": user.id,
+                        "method": method,
+                        "columns": columns,
+                        "file_size_mb": round(file_size_mb, 2),
+                    }
+                )
+            )
+            await self.dataset_service.repository.db.commit()
+        except Exception as e:
+            await self._remove_file(temp_path)
+            await destroy_key(encryption_token)
+            logger.error(f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}", exc_info=True)
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
 
         try:
-            task_id = self._dispatch_chain(
+            self._dispatch_chain(
                 dataset_id=dataset_id,
                 temp_path=temp_path,
                 columns=columns,
                 method=method,
                 params=params,
                 file_size_mb=file_size_mb,
+                encryption_token=encryption_token,
+                task_id=task_id,
             )
         except Exception as e:
             await self._remove_file(temp_path)
+            await destroy_key(encryption_token)
+            await self._mark_task_failed(task_id, "Could not enqueue anonymization.")
             logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
-            raise InternalServerException("Could not enqueue anonymization. Please try again.")
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
 
         return {
-            "status": "processing",
+            "status": TaskStatus.PROCESSING.value,
             "task_id": task_id,
             "message": f"File uploaded ({file_size_mb:.2f}MB). Anonymization queued.",
         }
-    
-    async def _save_temp_file(self, file) -> tuple[str, float]:
-        """Streams an UploadFile to TEMP_DIR in 1MB chunks. Returns (path, size_mb)."""
-        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{file.filename}"
-        temp_path.parent.mkdir(parents=True, exist_ok=True)
- 
-        file_size_bytes = 0
+
+    async def _mark_task_failed(self, task_id: str, message: str) -> None:
+        """Marks an already-persisted BackgroundTask as failed."""
         try:
-            async with await anyio.open_file(str(temp_path), "wb") as f:
+            task = await self.dataset_service.task_repository.get_by_task_id(task_id)
+            if task:
+                task.status = TaskStatus.FAILURE.value
+                task.error_message = message
+                await self.dataset_service.repository.db.commit()
+        except Exception as e:
+            logger.error(f"Failed to mark task {task_id} as failed: {e}", exc_info=True)
+    
+    async def _save_temp_file(self, file, key: bytes) -> tuple[str, float]:
+        """
+        Streams file from upload, encrypts chunk by chunk, saves .enc to disk.
+        Returns the temp file path and size in MB.
+        """
+        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{file.filename}.enc"
+        temp_path.parent.mkdir(parents=True, exist_ok=True)
+
+        aesgcm = AESGCM(key)
+        file_size_bytes = 0
+
+        try:
+            async with await anyio.open_file(str(temp_path), "wb") as enc_file:
+                seq = 0
                 while True:
-                    chunk = await file.read(1024 * 1024)
+                    chunk = await file.read(CHUNK_SIZE)
                     if not chunk:
                         break
-                    await f.write(chunk)
                     file_size_bytes += len(chunk)
+                    await enc_file.write(encrypt_chunk(aesgcm, chunk, seq, is_last=False))
+                    seq += 1
+                # Empty sentinel marks a complete stream so truncation is detectable.
+                await enc_file.write(encrypt_chunk(aesgcm, b"", seq, is_last=True))
         except Exception as e:
             await self._remove_file(str(temp_path))
-            logger.error(f"Failed to save temp file: {e}")
-            raise InternalServerException("Could not save the uploaded file.")
+            logger.error(f"Failed to save encrypted temp file: {e}")
+            raise InternalServerException("Could not save the uploaded file.") from e
  
         return str(temp_path), file_size_bytes / (1024 * 1024)
  
@@ -117,10 +185,9 @@ class AnonymizationService:
  
         await anyio.to_thread.run_sync(sync_remove)
 
-
     @staticmethod
     def _get_queue_config(file_size_mb: float) -> tuple[str, str]:
-        is_large = file_size_mb >= 50
+        is_large = file_size_mb >= settings.LARGE_DATASET_THRESHOLD_MB
         queue = "large_datasets" if is_large else "small_datasets"
         routing_key = "dataset.large" if is_large else "dataset.small"
         return queue, routing_key
@@ -133,14 +200,16 @@ class AnonymizationService:
         method: str,
         params: dict,
         file_size_mb: float,
-    ) -> str:
-        """Builds and dispatches the process -> anonymize chain. Returns the root task id."""
+        encryption_token: str,
+        task_id: str,
+    ) -> None:
+        """Builds and dispatches the process -> anonymize chain, threading task_id to both steps."""
         from app.tasks.dataset import process_dataset_task, anonymize_and_persist_task
- 
+
         queue_name, routing_key = self._get_queue_config(file_size_mb)
- 
+
         anonymization_chain = chain(
-            process_dataset_task.s(dataset_id, temp_path).set(
+            process_dataset_task.s(dataset_id, temp_path, encryption_token, task_id).set(
                 queue=queue_name,
                 routing_key=routing_key,
             ),
@@ -149,15 +218,16 @@ class AnonymizationService:
                 columns=columns,
                 method=method,
                 params=params,
+                encryption_token=encryption_token,
+                task_id=task_id,
             ).set(
                 queue=queue_name,
                 routing_key=routing_key,
             ),
         )
- 
+
         result = anonymization_chain.apply_async()
         logger.info(
             f"Dataset {dataset_id}: chain dispatched "
-            f"[method={method}, queue={queue_name}, task_id={result.id}]"
+            f"[method={method}, queue={queue_name}, task_id={task_id}, celery_id={result.id}]"
         )
-        return result.id

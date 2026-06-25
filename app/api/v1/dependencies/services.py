@@ -1,33 +1,37 @@
 from typing import Annotated
 from fastapi import Depends
-
-from .repositories import UserRepositoryDep
-from .repositories import DatasetRepositoryDep
+from .database import SessionDep
+from app.repositories.user import UserRepository
+from app.repositories.dataset import DatasetRepository
+from app.repositories.background_task import BackgroundTaskRepository
 from app.services.auth import AuthService
 from app.services.user import UserService
 from app.services.dataset import DatasetService
 from app.services.anonymization import AnonymizationService
+from app.services.background_task import TaskService
 
 
-def get_auth_service(user_repository: UserRepositoryDep) -> AuthService:
-    return AuthService(user_repository)
+def get_auth_service(session: SessionDep) -> AuthService:
+    return AuthService(UserRepository(session))
 
+def get_user_service(session: SessionDep) -> UserService:
+    return UserService(UserRepository(session))
 
-def get_user_service(user_repository: UserRepositoryDep) -> UserService:
-    return UserService(user_repository)
-
-
-def get_dataset_service(dataset_repository: DatasetRepositoryDep) -> DatasetService:
-    return DatasetService(dataset_repository)
+def get_dataset_service(session: SessionDep) -> DatasetService:
+    return DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
 
 def get_anonymization_service(
-    dataset_repository: DatasetRepositoryDep,
+    session: SessionDep,
     dataset_service: Annotated[DatasetService, Depends(get_dataset_service)]
 ) -> AnonymizationService:
-    return AnonymizationService(dataset_repository, dataset_service)
+    return AnonymizationService(DatasetRepository(session), dataset_service)
+
+def get_task_service(session: SessionDep) -> TaskService:
+    return TaskService(BackgroundTaskRepository(session))
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 DatasetServiceDep = Annotated[DatasetService, Depends(get_dataset_service)]
 AnonymizationServiceDep = Annotated[AnonymizationService, Depends(get_anonymization_service)]
+TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]

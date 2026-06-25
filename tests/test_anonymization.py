@@ -1,16 +1,18 @@
 import pytest
 import os
 import glob
-from unittest.mock import patch
-from app.core.config import settings
+import uuid
 import polars as pl
+from unittest.mock import patch
+from pydantic import ValidationError
+
 from app.services.strategies.k_anonymity import KAnonymityMasking
 from app.services.strategies.base import MaskingRegistry
-from app.tasks.dataset import _apply_masking_streaming
+from app.tasks.dataset import _apply_masking_columnwise
 from app.schemas.anonymization import MaskingConfig
 from app.tasks.dataset import _apply_masking_eager
 from app.services.strategies.k_anonymity import KAnonymityParams
-from pydantic import ValidationError
+from app.core.config import settings
 
 @pytest.fixture(autouse=True)
 def cleanup_generated_files():
@@ -32,9 +34,12 @@ async def test_submit_anonymization_proportional(
     db_dataset, 
     normal_user_token_headers
 ):
-    with patch("app.core.celery_app.celery_app.send_task") as mock_task:
-        mock_task.return_value.id = "mock-task-id-123"
-        
+    with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
+         patch("app.services.anonymization.generate_and_store_key") as mock_key:
+
+        mock_chain.return_value = "mock-task-id-123"
+        mock_key.return_value = os.urandom(32)  # simulate AES key
+
         file_content = b"firstname,lastname,email\njoao,silva,joao@test.com"
         files = {"file": ("test.csv", file_content, "text/csv")}
         data = {"columns": "email", "alpha": "0.5"}
@@ -56,9 +61,12 @@ async def test_submit_anonymization_structure_aware(
     db_dataset, 
     normal_user_token_headers
 ):
-    with patch("app.core.celery_app.celery_app.send_task") as mock_task:
-        mock_task.return_value.id = "mock-task-id-456"
-        
+    with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
+         patch("app.services.anonymization.generate_and_store_key") as mock_key:
+
+        mock_chain.return_value = "mock-task-id-456"
+        mock_key.return_value = os.urandom(32)
+
         file_content = b"firstname,lastname,cpf\njoao,silva,12345678900"
         files = {"file": ("test.csv", file_content, "text/csv")}
         data = {"columns": "cpf", "p": "3", "q": "2"}
@@ -71,8 +79,7 @@ async def test_submit_anonymization_structure_aware(
         )
 
         assert response.status_code == 200
-        data_res = response.json()
-        assert "task_id" in data_res
+        assert "task_id" in response.json()
 
 @pytest.mark.asyncio
 async def test_list_algorithms(client, normal_user_token_headers):
@@ -334,9 +341,11 @@ class TestKAnonymityEndpoint:
     async def test_submit_k_anonymity_returns_task_id(
         self, client, db_dataset, normal_user_token_headers
     ):
-        """POST /{id}/k-anonymity must return 200 with task_id."""
-        with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain:
-            mock_chain.return_value = "mock-task-k-anon-001"
+        """POST /{id}/k-anonymity must return 200 with a task_id."""
+        with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
+             patch("app.services.anonymization.generate_and_store_key") as mock_key:
+
+            mock_key.return_value = os.urandom(32)
 
             file_content = b"name,city,age,email\nAlice,SP,30,a@a.com\nBob,SP,30,b@b.com\nCarol,RJ,45,c@c.com"
             files = {"file": ("test.csv", file_content, "text/csv")}
@@ -351,8 +360,10 @@ class TestKAnonymityEndpoint:
 
         assert response.status_code == 200
         body = response.json()
-        assert body["task_id"] == "mock-task-k-anon-001"
-        assert body["status"] == "processing"
+        assert uuid.UUID(body["task_id"])
+        mock_chain.assert_called_once()
+        assert mock_chain.call_args.kwargs["task_id"] == body["task_id"]
+        assert body["status"] == "PROCESSING"
 
     @pytest.mark.asyncio
     async def test_submit_k_anonymity_invalid_k(
@@ -429,18 +440,18 @@ class TestKAnonymityTaskRouting:
 
     def test_eager_path_numeric_range_generalisation(self, tmp_path):
         """
-        _apply_masking_eager must apply Mondrian correctly.
-        age=30 (2 rows) and age=45 (1 row) with k=2:
-        - the two rows with age=30 go into their own partition → label '30'
-        - the row with age=45 falls into the same partition as the others (dataset < 2k) or
-          receives global generalization; what matters: name is not a QI → left untouched.
+        _apply_masking_eager must apply k-anonymity correctly on a real CSV.
+        QI columns are (city, age), name is a sensitive attribute, NOT a QI.
+        SP/30 appears twice → kept. RJ/45 appears once → suppressed.
+        The name column must be untouched because it is not in the QI list.
         """
         csv = tmp_path / "test.csv"
         csv.write_text("name,city,age\nAlice,SP,30\nBob,SP,30\nCarol,RJ,45\n")
 
         strategy = KAnonymityMasking(k=2)
-        output_path = _apply_masking_eager(str(csv), ["city", "age"], strategy)
-
+        df = pl.read_csv(csv, infer_schema=False)
+        output_path = _apply_masking_eager(df, ["city", "age"], strategy)
+ 
         result = pl.read_csv(output_path)
 
         assert len(result) == 3
@@ -467,7 +478,8 @@ class TestKAnonymityTaskRouting:
         )
 
         strategy = KAnonymityMasking(k=2)
-        output_path = _apply_masking_eager(str(csv), ["city", "age"], strategy)
+        df = pl.read_csv(csv, infer_schema=False)
+        output_path = _apply_masking_eager(df, ["city", "age"], strategy)
         result = pl.read_csv(output_path)
 
         counts = (
@@ -481,15 +493,16 @@ class TestKAnonymityTaskRouting:
 
     def test_streaming_path_still_works_for_column_strategy(self, tmp_path):
         """
-        Proportional masking should still use _apply_masking_streaming
-        and produce the correct output (regression test).
+        Proportional masking must still go through _apply_masking_columnwise
+        and produce correct output (regression guard).
         """
         csv = tmp_path / "test.csv"
         csv.write_text("email\ntest@example.com\n")
 
         config = MaskingConfig(method="proportional", params={"alpha": 0.5})
-        output_path = _apply_masking_streaming(str(csv), ["email"], config)
-
+        df = pl.read_csv(csv, infer_schema=False)
+        output_path = _apply_masking_columnwise(df, ["email"], config)
+ 
         result = pl.read_csv(output_path)
         assert result["email"][0] != "test@example.com"
         assert "*" in result["email"][0]

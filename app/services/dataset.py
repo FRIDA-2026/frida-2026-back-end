@@ -8,8 +8,12 @@ from pathlib import Path
 from typing import Protocol
 
 from app.repositories.dataset import DatasetRepository
+from app.repositories.background_task import BackgroundTaskRepository
 from app.models.dataset import Dataset, Owner, DatasetStatus
 from app.models.user import User, UserRole
+from app.schemas.dataset.response import DatasetGetResponse
+from app.schemas.pagination import QueryOptions, PaginatedResponse
+from app.schemas.common import GenericMessage
 from app.core.exceptions import (
     DatasetValidationException,
     EntityNotFoundException,
@@ -17,13 +21,8 @@ from app.core.exceptions import (
     AuthenticationException
 )
 from app.core.config import settings
-from app.schemas.pagination import QueryOptions
-from app.schemas.pagination import PaginatedResponse
-from app.schemas.dataset.response import DatasetGetResponse, DatasetUploadedResponse
-from app.schemas.common import GenericMessage
 from app.core.security import verify_password
 from app.core.orcid import validate_orcid_exists
-from app.core.celery_app import celery_app
 
 
 logger = logging.getLogger(__name__)
@@ -33,8 +32,9 @@ class FileAsyncReader(Protocol):
     async def read(self, size:int) -> bytes: ...
 
 class DatasetService:
-    def __init__(self, repository: DatasetRepository):
+    def __init__(self, repository: DatasetRepository, task_repository: BackgroundTaskRepository ):
         self.repository = repository
+        self.task_repository = task_repository
 
 
     async def _validate_all_orcids(self, owners):
@@ -155,58 +155,7 @@ class DatasetService:
         queue = "large_datasets" if is_large else "small_datasets"
         routing_key = "dataset.large" if is_large else "dataset.small"
         return queue, routing_key
-
-    async def process_csv_upload(self, dataset_id: int, user: User, file_reader: FileAsyncReader, filename: str):
-        """Upload and enqueue a CSV file for processing."""
-        dataset = await self.get_dataset_for_update(dataset_id, user)
-
-        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{filename}"
-        temp_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Writing file in disk in chunks to avoid memory issues
-        file_size_bytes = 0
-        async with await anyio.open_file(str(temp_path), "wb") as f:
-            while True:
-                chunk = await file_reader.read(1024 * 1024) # Read in 1MB chunks
-                if not chunk:
-                    break
-                await f.write(chunk)
-                file_size_bytes += len(chunk)
-        
-        file_size_mb = file_size_bytes / (1024 * 1024)
-        queue_name, routing_key = self._get_queue_config(file_size_mb)
-
-        logger.info(
-            f"Enqueuing dataset {dataset_id}: {file_size_mb:.2f}MB to {queue_name}"
-        )
-
-        # Enqueue task before persisting to database
-        # If broker is unavailable, we fail before commit and avoid orphaned file_path
-        try:
-            task = celery_app.send_task(
-                "app.tasks.dataset.process_csv",
-                args=[dataset_id, str(temp_path)],
-                queue=queue_name,
-                routing_key=routing_key
-            )
-            logger.info(f"Dataset {dataset_id} task enqueued with ID: {task.id}")
-        except Exception as e:
-            # Clean up file if task enqueue failed
-            await self._remove_file(str(temp_path))
-            logger.error(f"Failed to enqueue dataset {dataset_id}: {e}")
-            raise InternalServerException("Could not enqueue file processing. Please try again later.")
-
-        # persist file_path and status to database after successful task enqueue
-        dataset.file_path = str(temp_path)
-        dataset.status = DatasetStatus.PROCESSING.value  # Change status to PROCESSING
-        await self.repository.save(dataset)
-        await self.repository.db.commit()
-
-        return DatasetUploadedResponse(
-            status="processing",
-            task_id=task.id,
-            message=f"File uploaded to {queue_name} queue. Size: {file_size_mb:.2f}MB"
-        )
+    
 
     async def get_dataset(self, dataset_id: int, current_user: User) -> Dataset:
         """Fetch dataset for read-only operations. Any authenticated user can view any dataset."""
@@ -214,6 +163,7 @@ class DatasetService:
         if not dataset or dataset.is_deleted:
             raise EntityNotFoundException("Dataset")
         return dataset
+    
 
     async def get_dataset_for_update(self, dataset_id: int, user: User) -> Dataset:
         """Fetch dataset for write operations. Only owner or admin can modify."""

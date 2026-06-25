@@ -1,6 +1,4 @@
 import pytest
-import io
-import json
 from httpx import AsyncClient
 from unittest.mock import patch, MagicMock, AsyncMock
 from app.core.config import settings
@@ -10,7 +8,7 @@ from app.services.dataset import DatasetService
 from app.schemas.pagination import QueryOptions
 from app.schemas.dataset.request import DatasetCreate, OwnerCreate
 from app.core.exceptions import DatasetValidationException, EntityNotFoundException
-from tests.conftest import async_session_test
+from tests.conftest import async_session_test, make_dataset_service
 
 
 # ==================== REPOSITORY TESTS ====================
@@ -169,17 +167,15 @@ class TestDatasetService:
         mock_repo.db = AsyncMock()
         mock_repo.db.flush = AsyncMock()
         mock_repo.db.commit = AsyncMock()
-        
-        mock_repo.get_by_id = AsyncMock()
-        mock_repo.get_by_id.return_value = Dataset(
-            id=1, 
-            title="Service Test Dataset",
-            owners_number=1, 
-            keywords_number=3
-        )
+        mock_repo.get_by_id = AsyncMock(return_value=Dataset(
+            id=1, title="Service Test Dataset", owners_number=1, keywords_number=3
+        ))
         mock_repo.get_owner_by_orcid = AsyncMock(return_value=None)
 
-        service = DatasetService(mock_repo)
+        mock_task_repo = MagicMock()
+        mock_task_repo.create = AsyncMock()
+
+        service = DatasetService(mock_repo, mock_task_repo)
         
         dataset_in = DatasetCreate(
             title="Service Test Dataset",
@@ -200,7 +196,8 @@ class TestDatasetService:
     async def test_service_validate_orcids(self):
         """Test: Validate ORCID"""
         mock_repo = MagicMock()
-        service = DatasetService(mock_repo)
+        mock_task_repo = MagicMock()
+        service = DatasetService(mock_repo, mock_task_repo)
         
         owners = [OwnerCreate(first_name="Jane", last_name="Doe", orcid_id="0000-0001-2345-6789")]
         
@@ -226,9 +223,7 @@ class TestDatasetService:
             await session.commit()
             await session.refresh(dataset)
             
-            repo = DatasetRepository(session)
-            service = DatasetService(repo)
-            
+            service = make_dataset_service(session)  
             result = await service.get_dataset(dataset.id, test_user)
             
             assert result.title == "Service Get Test"
@@ -237,9 +232,7 @@ class TestDatasetService:
     async def test_service_get_dataset_not_found(self, test_user):
         """Test: 404 when retrieving non-existent dataset"""
         async with async_session_test() as session:
-            repo = DatasetRepository(session)
-            service = DatasetService(repo)
-            
+            service = make_dataset_service(session) 
             with pytest.raises(EntityNotFoundException):
                 await service.get_dataset(99999, test_user)
 
@@ -261,8 +254,7 @@ class TestDatasetService:
                 session.add(dataset)
             await session.commit()
             
-            repo = DatasetRepository(session)
-            service = DatasetService(repo)
+            service = make_dataset_service(session)
             
             options = QueryOptions(limit=10, offset=0)
             result = await service.list_datasets(options, test_user)

@@ -61,6 +61,9 @@ class DatasetFileTypeException(ValidationException):
     status_code = 400
     default_code = "dataset_file_type_error"
 
+class MalformedDatasetException(ValidationException):
+    default_code = "malformed_dataset"
+
 class FileNotFoundException(NotFoundException):
     default_code = "file_not_found"
 

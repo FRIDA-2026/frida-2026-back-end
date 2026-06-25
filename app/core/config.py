@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
     REDIS_URL: str = "redis://redis:6379/0"
 
+    # Encryption
+    ENCRYPTION_KEY_TTL_SECONDS: int = 60 * 15
+
+    # Dataset processing.
+    LARGE_DATASET_THRESHOLD_MB: int = 50
+    STREAM_BATCH_SIZE: int = 50_000
+
     ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     REFRESH_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     EMAIL_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
