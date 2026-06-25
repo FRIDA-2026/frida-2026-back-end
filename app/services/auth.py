@@ -7,7 +7,9 @@ from app.core.security import (
     verify_password, 
     create_access_token, 
     create_refresh_token,
-    verify_token
+    verify_token,
+    invalidate_user_tokens,
+    assert_token_not_invalidated
 )
 from app.core.exceptions import AuthenticationException
 from app.core.config import settings
@@ -48,30 +50,47 @@ class AuthService:
             role=user.role
         )
 
-    async def logout(self, access_token: str, refresh_token: str) -> GenericMessage:
+    async def logout(self, access_token: str) -> GenericMessage:
+        """
+        Invalidate all active sessions for the user by updating the
+        'tokens_valid_after' timestamp in Redis.
+        """
         now = int(datetime.now(timezone.utc).timestamp())
+        user_id: int | None = None
+        
+        try:
+            raw = jwt.decode(
+                access_token,
+                settings.ACCESS_TOKEN_SECRET_KEY,
+                algorithms=[settings.ALGORITHM],
+                options={"verify_exp": False},
+            )
+            user_id = int(raw["sub"])
+        except Exception:
+            pass 
 
-        tokens_to_revoke = [
-            (access_token, settings.ACCESS_TOKEN_SECRET_KEY),
-            (refresh_token, settings.REFRESH_TOKEN_SECRET_KEY)
-        ]
+        if user_id is not None:
+            await invalidate_user_tokens(user_id)
 
         try:
             redis = await redis_client.get_client()
-            for token, secret in tokens_to_revoke:
-                try:
-                    payload = jwt.decode(token, secret, algorithms=[settings.ALGORITHM])
-                    jti = payload.get("jti")
-                    exp = payload.get("exp")
-                    
-                    if jti and exp:
-                        ttl = exp - now
-                        if ttl > 0:
-                            await redis.setex(f"blacklist:{jti}", ttl, "revoked")
-                except jwt.PyJWTError:
-                    continue
+            try:
+                payload = jwt.decode(
+                    access_token, 
+                    settings.ACCESS_TOKEN_SECRET_KEY, 
+                    algorithms=[settings.ALGORITHM],
+                    options={"verify_exp": False},
+                )
+                jti = payload.get("jti")
+                exp = payload.get("exp")
+                if jti and exp:
+                    ttl = exp - now
+                    if ttl > 0:
+                        await redis.setex(f"blacklist:{jti}", ttl, "revoked")
+            except jwt.PyJWTError:
+                pass
         except Exception as e:
-            logger.error(f"Redis error during logout: {e}")
+            logger.error(f"Redis error during logout jti blacklist: {e}")
 
         return GenericMessage(message="Successfully logged out")
     
@@ -98,6 +117,9 @@ class AuthService:
         user = await self.repository.get_by_id(int(payload.sub))
         if not user or user.status != UserStatus.ACTIVE:
             raise AuthenticationException("Could not validate credentials")
+        
+        if payload.iat:
+            await assert_token_not_invalidated(user.id, payload.iat)
         
         # token rotation
         new_access_token = create_access_token(subject=str(user.id), role=user.role)
