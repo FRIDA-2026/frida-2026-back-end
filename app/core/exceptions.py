@@ -87,3 +87,6 @@ class AlgorithmNotFoundException(ValidationException):
 
     def __init__(self, algorithm: str):
         super().__init__(f"Algorithm '{algorithm}' not found.")
+
+class InvalidPasswordResetToken(AuthenticationException):
+    default_code = "invalid_password_reset_token"
