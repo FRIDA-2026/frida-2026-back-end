@@ -13,7 +13,7 @@ from app.core.exceptions import (
 )
 from app.schemas.anonymization import MaskingConfig
 from app.services.strategies.base import MaskingRegistry, MaskingStrategy, DatasetMaskingStrategy
-from app.services.strategies import proportional, structure_aware, k_anonymity
+from app.services.strategies import proportional, structure_aware, k_anonymity, differential_privacy
 from app.core.database import SyncSessionLocal
 from app.core.config import settings
 from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream, DecryptedReader

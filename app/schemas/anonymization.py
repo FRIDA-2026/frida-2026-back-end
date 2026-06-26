@@ -51,6 +51,21 @@ class KAnonymityRequest(BaseModel):
             k=k,
         )
 
+class DifferentialPrivacyRequest(BaseModel):
+    columns: List[str]
+    epsilon: float
+
+    @classmethod
+    def as_form(
+        cls,
+        columns: List[str] = Form(...),
+        epsilon: float = Form(...),
+    ):
+        return cls.model_construct(
+            columns=parse_form_columns(columns),
+            epsilon=epsilon,
+        )
+
 def parse_form_columns(columns: List[str]) -> List[str]:
     if len(columns) == 1 and "," in columns[0]:
             return [c.strip() for c in columns[0].split(",") if c.strip()]
