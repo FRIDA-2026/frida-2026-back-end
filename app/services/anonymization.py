@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.services.strategies.base import MaskingRegistry
-from app.services.strategies import proportional, structure_aware, k_anonymity
+from app.services.strategies import proportional, structure_aware, k_anonymity, differential_privacy
 from app.schemas.anonymization import MaskingConfig
 from app.core.exceptions import ValidationException, InternalServerException, DatasetFileTypeException
 from app.core.config import settings
