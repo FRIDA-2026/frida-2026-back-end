@@ -1,0 +1,337 @@
+import os
+import glob
+import uuid
+import random
+import pytest
+import polars as pl
+from unittest.mock import patch
+from pydantic import ValidationError
+
+from app.services.strategies.differential_privacy import (
+    DifferentialPrivacyMasking,
+    DifferentialPrivacyParams,
+)
+from app.services.strategies.base import MaskingRegistry
+from app.schemas.anonymization import MaskingConfig
+from app.tasks.dataset import _apply_masking_eager
+from app.core.config import settings
+
+
+@pytest.fixture(autouse=True)
+def cleanup_generated_files():
+    before = set(glob.glob(str(settings.TEMP_DIR / "*")))
+    before |= set(glob.glob(str(settings.PROCESSED_DIR / "*")))
+    yield
+    after = set(glob.glob(str(settings.TEMP_DIR / "*")))
+    after |= set(glob.glob(str(settings.PROCESSED_DIR / "*")))
+    for f in after - before:
+        try:
+            if os.path.isfile(f):
+                os.remove(f)
+        except Exception:
+            pass
+
+
+@pytest.fixture(autouse=True)
+def seeded_random():
+    """Make the randomised mechanisms deterministic per test."""
+    random.seed(12345)
+    yield
+
+
+def _df_str(data: dict) -> pl.DataFrame:
+    """DataFrame with all columns as Utf8 (simulates a CSV read as text)."""
+    return pl.DataFrame(data).with_columns(pl.all().cast(pl.Utf8))
+
+
+def _df_num(data: dict) -> pl.DataFrame:
+    """DataFrame with native numeric values."""
+    return pl.DataFrame(data)
+
+
+class TestDifferentialPrivacyNumeric:
+
+    def test_noisy_values_stay_within_column_range(self):
+        """Laplace noise must be clipped back into the original [min, max]."""
+        df = _df_num({"salary": [1000, 2000, 3000, 4000, 5000]})
+        result = DifferentialPrivacyMasking(epsilon=0.5).apply_dataframe(df, ["salary"])
+        out = result["salary"].to_list()
+        assert all(1000 <= v <= 5000 for v in out)
+
+    def test_numeric_output_is_float(self):
+        """Perturbed numeric columns are returned as Float64."""
+        df = _df_num({"age": [20, 30, 40, 50]})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
+        assert result["age"].dtype == pl.Float64
+
+    def test_numeric_values_rounded_to_two_decimals(self):
+        """Noisy numeric values are rounded to 2 decimal places."""
+        df = _df_num({"score": [10.0, 20.0, 30.0, 40.0, 50.0]})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["score"])
+        for v in result["score"].to_list():
+            assert round(v, 2) == v
+
+    def test_single_distinct_value_unchanged(self):
+        """A column with no range (hi <= lo) cannot be perturbed and is left as-is."""
+        df = _df_num({"const": [42, 42, 42, 42]})
+        result = DifferentialPrivacyMasking(epsilon=0.1).apply_dataframe(df, ["const"])
+        assert result["const"].to_list() == [42.0, 42.0, 42.0, 42.0]
+
+    def test_all_null_numeric_unchanged(self):
+        """An all-null numeric column has no min/max and is returned unchanged."""
+        df = pl.DataFrame({"age": [None, None, None]}, schema={"age": pl.Float64})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
+        assert result["age"].to_list() == [None, None, None]
+
+    def test_numeric_string_column_treated_as_numeric(self):
+        """A Utf8 column whose values parse as numbers is perturbed numerically."""
+        df = _df_str({"age": ["20", "30", "40", "50"]})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
+        out = result["age"].to_list()
+        assert all(20.0 <= v <= 50.0 for v in out)
+
+    def test_lower_epsilon_adds_more_noise(self):
+        """Stronger privacy (smaller epsilon) should perturb values more on average."""
+        values = list(range(0, 1000))
+        df = _df_num({"x": values})
+
+        random.seed(7)
+        low_priv = DifferentialPrivacyMasking(epsilon=5.0).apply_dataframe(df, ["x"])
+        random.seed(7)
+        high_priv = DifferentialPrivacyMasking(epsilon=0.1).apply_dataframe(df, ["x"])
+
+        orig = df["x"].cast(pl.Float64)
+        dist_low = (low_priv["x"] - orig).abs().mean()
+        dist_high = (high_priv["x"] - orig).abs().mean()
+        assert dist_high > dist_low
+
+
+class TestDifferentialPrivacyCategorical:
+
+    def test_output_values_drawn_from_original_domain(self):
+        """Randomised response can only emit values already present in the column."""
+        df = _df_str({"city": ["SP", "RJ", "BH", "SP", "RJ", "BH"] * 5})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["city"])
+        domain = {"SP", "RJ", "BH"}
+        assert set(result["city"].to_list()) <= domain
+
+    def test_single_unique_value_unchanged(self):
+        """A categorical column with <2 distinct values has nothing to randomise."""
+        df = _df_str({"city": ["SP", "SP", "SP"]})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["city"])
+        assert result["city"].to_list() == ["SP", "SP", "SP"]
+
+    def test_high_epsilon_keeps_most_values(self):
+        """With a very large epsilon, randomised response keeps the true value with high probability."""
+        cities = ["SP", "RJ", "BH", "POA", "REC"] * 200
+        df = _df_str({"city": cities})
+        result = DifferentialPrivacyMasking(epsilon=20.0).apply_dataframe(df, ["city"])
+        kept = sum(a == b for a, b in zip(cities, result["city"].to_list()))
+        assert kept / len(cities) > 0.9
+
+    def test_categorical_dtype_preserved(self):
+        """Randomised response keeps the original column dtype."""
+        df = _df_str({"city": ["SP", "RJ", "BH", "SP"]})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["city"])
+        assert result["city"].dtype == df["city"].dtype
+
+
+class TestDifferentialPrivacyDataFrame:
+
+    def test_raises_on_missing_column(self):
+        df = _df_num({"age": [20, 30]})
+        with pytest.raises(ValueError, match="columns not found"):
+            DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age", "nonexistent"])
+
+    def test_row_count_preserved(self):
+        df = _df_num({"age": [20, 30, 40, 50, 60]})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
+        assert len(result) == len(df)
+
+    def test_schema_preserved(self):
+        df = _df_num({"age": [20, 30, 40], "salary": [1000, 2000, 3000]})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
+        assert result.columns == df.columns
+
+    def test_non_target_columns_untouched(self):
+        """Columns outside the selected list must be left exactly as they were."""
+        df = _df_str({
+            "age": ["20", "30", "40", "50"],
+            "email": ["a@a.com", "b@b.com", "c@c.com", "d@d.com"],
+        })
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
+        assert result["email"].to_list() == ["a@a.com", "b@b.com", "c@c.com", "d@d.com"]
+
+    def test_mixed_numeric_and_categorical_columns(self):
+        """A single call perturbs numeric and categorical targets with the right mechanism."""
+        df = _df_str({
+            "age": ["20", "30", "40", "50", "60", "70"],
+            "city": ["SP", "RJ", "BH", "SP", "RJ", "BH"],
+        })
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age", "city"])
+        assert all(20.0 <= v <= 70.0 for v in result["age"].to_list())
+        assert set(result["city"].to_list()) <= {"SP", "RJ", "BH"}
+
+
+class TestDifferentialPrivacyRegistry:
+
+    def test_registered_under_correct_name(self):
+        assert MaskingRegistry.get("differential_privacy") is DifferentialPrivacyMasking
+
+    def test_listed_in_algorithms(self):
+        names = [a["name"] for a in MaskingRegistry.list_all()]
+        assert "differential_privacy" in names
+
+    def test_metadata_type_is_dataset(self):
+        assert DifferentialPrivacyMasking.metadata["type"] == "dataset"
+
+    def test_metadata_has_required_keys(self):
+        meta = DifferentialPrivacyMasking.metadata
+        for key in ("display_name", "description", "type", "params"):
+            assert key in meta
+
+    def test_params_schema_rejects_zero_epsilon(self):
+        with pytest.raises(ValidationError):
+            DifferentialPrivacyParams(epsilon=0)
+
+    def test_params_schema_rejects_negative_epsilon(self):
+        with pytest.raises(ValidationError):
+            DifferentialPrivacyParams(epsilon=-1.0)
+
+    def test_params_schema_accepts_positive_epsilon(self):
+        assert DifferentialPrivacyParams(epsilon=0.5).epsilon == 0.5
+
+
+class TestDifferentialPrivacyEndpoint:
+
+    @pytest.mark.asyncio
+    async def test_submit_returns_task_id(self, client, db_dataset, normal_user_token_headers):
+        """POST /{id}/differential-privacy must return 200 with a task_id."""
+        with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
+             patch("app.services.anonymization.generate_and_store_key") as mock_key:
+
+            mock_key.return_value = os.urandom(32)
+
+            file_content = b"name,age,city\nAlice,30,SP\nBob,45,RJ\nCarol,25,BH"
+            files = {"file": ("test.csv", file_content, "text/csv")}
+            data = {"columns": "age,city", "epsilon": "1.0"}
+
+            response = await client.post(
+                f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
+                headers=normal_user_token_headers,
+                files=files,
+                data=data,
+            )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert uuid.UUID(body["task_id"])
+        mock_chain.assert_called_once()
+        assert mock_chain.call_args.kwargs["task_id"] == body["task_id"]
+        assert body["status"] == "PROCESSING"
+
+    @pytest.mark.asyncio
+    async def test_submit_invalid_epsilon(self, client, db_dataset, normal_user_token_headers):
+        """epsilon=0 must be rejected with 400 before any processing."""
+        file_content = b"name,age\nAlice,30"
+        files = {"file": ("test.csv", file_content, "text/csv")}
+        data = {"columns": "age", "epsilon": "0"}
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
+            headers=normal_user_token_headers,
+            files=files,
+            data=data,
+        )
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_submit_unauthorized(self, client, db_dataset):
+        """A request without a token must be rejected with 401."""
+        file_content = b"name,age\nAlice,30"
+        files = {"file": ("test.csv", file_content, "text/csv")}
+        data = {"columns": "age", "epsilon": "1.0"}
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
+            files=files,
+            data=data,
+        )
+        assert response.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_validate_config_valid(self, client, normal_user_token_headers):
+        response = await client.post(
+            "/api/v1/anonymization/anon/config",
+            headers=normal_user_token_headers,
+            json={
+                "columns": ["age"],
+                "algorithm": "differential_privacy",
+                "params": {"epsilon": 1.5},
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["message"] == "Configuration is valid."
+
+    @pytest.mark.asyncio
+    async def test_validate_config_invalid(self, client, normal_user_token_headers):
+        response = await client.post(
+            "/api/v1/anonymization/anon/config",
+            headers=normal_user_token_headers,
+            json={
+                "columns": ["age"],
+                "algorithm": "differential_privacy",
+                "params": {"epsilon": 0},
+            },
+        )
+        assert response.status_code == 400
+        assert "epsilon" in response.json()["error"]["details"][0]["field"]
+
+    @pytest.mark.asyncio
+    async def test_list_algorithms_includes_differential_privacy(self, client, normal_user_token_headers):
+        response = await client.get(
+            "/api/v1/anonymization/algorithms",
+            headers=normal_user_token_headers,
+        )
+        assert response.status_code == 200
+        names = [a["name"] for a in response.json()]
+        assert "differential_privacy" in names
+
+
+class TestDifferentialPrivacyTaskRouting:
+
+    def test_eager_path_perturbs_numeric_within_range(self, tmp_path):
+        """
+        _apply_masking_eager must route differential privacy through the
+        dataset-level path and produce a valid, full-size CSV.
+        """
+        csv = tmp_path / "test.csv"
+        csv.write_text(
+            "name,age,city\n"
+            "Alice,30,SP\nBob,45,RJ\nCarol,25,BH\nDave,60,SP\nEve,40,RJ\n"
+        )
+
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = pl.read_csv(csv, infer_schema=False)
+        output_path = _apply_masking_eager(df, ["age", "city"], strategy)
+
+        result = pl.read_csv(output_path)
+
+        # No rows lost, non-target column preserved.
+        assert len(result) == 5
+        assert result["name"].to_list() == ["Alice", "Bob", "Carol", "Dave", "Eve"]
+
+        # Numeric column stays within the original range.
+        ages = result["age"].to_list()
+        assert all(25 <= a <= 60 for a in ages)
+
+        # Categorical column stays within the original domain.
+        assert set(result["city"].to_list()) <= {"SP", "RJ", "BH"}
+
+    def test_config_round_trips_through_masking_config(self):
+        """The epsilon param survives a MaskingConfig round-trip and builds the strategy."""
+        config = MaskingConfig(method="differential_privacy", params={"epsilon": 2.0})
+        strategy_cls = MaskingRegistry.get(config.method)
+        strategy = strategy_cls(**config.params)
+        assert isinstance(strategy, DifferentialPrivacyMasking)
+        assert strategy.epsilon == 2.0
