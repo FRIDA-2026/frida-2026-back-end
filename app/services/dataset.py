@@ -11,6 +11,9 @@ from app.repositories.dataset import DatasetRepository
 from app.repositories.background_task import BackgroundTaskRepository
 from app.models.dataset import Dataset, Owner, DatasetStatus
 from app.models.user import User, UserRole
+
+from app.models.audit_log import AuditLog, AuditAction
+
 from app.schemas.dataset.response import DatasetGetResponse
 from app.schemas.pagination import QueryOptions, PaginatedResponse
 from app.schemas.common import GenericMessage
@@ -274,43 +277,66 @@ class DatasetService:
             logger.error(f"Failed to update dataset image: {e}")
             raise InternalServerException("Could not update the image.")
 
+
     async def delete_dataset(
-        self,
-        user: User,
-        dataset_id: int,
-        password: str,
-    ) -> GenericMessage:
-        
-        dataset = await self.repository.get_by_id(dataset_id)
-        if not dataset or dataset.is_deleted:
-            raise EntityNotFoundException("Dataset")
-        
-        if user.role != UserRole.ADMIN and dataset.uploaded_by_user_id != user.id:
-            raise AuthenticationException("Not authorized to delete this dataset.")
-        
-        if not verify_password(password, user.hashed_password):
-            raise AuthenticationException("Incorrect password.")
-        
-        image_to_delete = None
-        if dataset.image_url:
-            image_to_delete = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
-        
-        try:
-            dataset.is_deleted = True
-            dataset.image_url = None
+            self,
+            user: User,
+            dataset_id: int,
+            password: str,
+        ) -> GenericMessage:
             
-            await self.repository.save(dataset)
-            await self.repository.db.commit()
+            dataset = await self.repository.get_by_id(dataset_id)
+            if not dataset or dataset.is_deleted:
+                raise EntityNotFoundException("Dataset")
+            
 
-            if image_to_delete:
-                await self._remove_file(image_to_delete)
+            if dataset.uploaded_by_user_id != user.id:
+                raise AuthenticationException("Strict rule: Only the creator of the dataset can delete it.")
+            
+            if not verify_password(password, user.hashed_password):
+                raise AuthenticationException("Incorrect password.")
+            
+            # mark dataset as deleted in the database (soft delete)
+            image_to_delete = None
+            if dataset.image_url:
+                image_to_delete = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
+                
+            dataset_file_to_delete = None
+            if dataset.file_path:
+                dataset_file_to_delete = str(dataset.file_path)
+                
+            # prepare audit log entry before deletion
+            audit_log = AuditLog(
+                action=AuditAction.DATASET_HARD_DELETE.value,
+                user_id=user.id,
+                target_id=dataset.id,
+                target_name=dataset.title,
+                details={
+                    "deleted_by_role": user.role.value,
+                    "dataset_status_before_delete": dataset.status,
+                    "had_file": bool(dataset.file_path)
+                }
+            )
+            
+            try:
+                # Hard Delete
+                await self.repository.db.delete(dataset)
+                self.repository.db.add(audit_log) 
+                await self.repository.db.commit()
 
-            return GenericMessage(message="Dataset has been disabled successfully.")
+                # cleanup files after commit to ensure database integrity
+                if image_to_delete:
+                    await self._remove_file(image_to_delete)
+                if dataset_file_to_delete:
+                    await self._remove_file(dataset_file_to_delete)
 
-        except Exception as e:
-            await self.repository.db.rollback()
-            logger.error(f"Critical Database Error during deletion: {e}")
-            raise InternalServerException("Deletion failed.")
+                return GenericMessage(message="Dataset and all associated files have been permanently deleted.")
+
+            except Exception as e:
+                await self.repository.db.rollback()
+                logger.error(f"Critical Database Error during hard deletion of dataset {dataset_id}: {e}")
+                raise InternalServerException("Hard Deletion failed.")
+
 
 
     async def download_dataset(self, dataset_id: int, user: User) -> tuple[str, str]:

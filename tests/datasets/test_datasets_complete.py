@@ -355,32 +355,48 @@ class TestDatasetsAPI:
             data = response.json()
             assert data["title"] == "Updated Title"
 
+
+
+
+
+
     @pytest.mark.asyncio
     async def test_delete_dataset_api_success(self, client: AsyncClient, auth_headers, db_dataset):
-        """Test: POST /datasets/{id}/delete - success"""
+        """Test: DELETE /datasets/{id} - success"""
         payload = {"password": "password123"}
-        
-        response = await client.post(
-            f"{settings.API_V1_STR}/datasets/{db_dataset.id}/delete",
+
+        response = await client.request(
+            "DELETE", 
+            f"{settings.API_V1_STR}/datasets/{db_dataset.id}",
             json=payload,
             headers=auth_headers
         )
         
         assert response.status_code == 200
-        assert "disabled successfully" in response.json()["message"]
+
+        assert "permanently deleted" in response.json()["message"]
+
 
     @pytest.mark.asyncio
     async def test_delete_dataset_api_wrong_password(self, client: AsyncClient, auth_headers, db_dataset):
-        """Test: POST /datasets/{id}/delete - wrong password"""
+        """Test: DELETE /datasets/{id} - wrong password"""
         payload = {"password": "wrong_password"}
-        
-        response = await client.post(
-            f"{settings.API_V1_STR}/datasets/{db_dataset.id}/delete",
+
+        response = await client.request(
+            "DELETE",
+            f"{settings.API_V1_STR}/datasets/{db_dataset.id}",
             json=payload,
             headers=auth_headers
         )
         
         assert response.status_code == 401
+
+
+
+
+
+
+
 
     @pytest.mark.asyncio
     async def test_upload_image_api(self, client: AsyncClient, auth_headers, db_dataset):

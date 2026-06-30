@@ -116,7 +116,7 @@ async def update_dataset_image(
     return DatasetUploadImageResponse(image_url=url)
 
 
-@router.post("/{dataset_id}/delete", response_model=GenericMessage, summary="Delete a dataset")
+@router.delete("/{dataset_id}", response_model=GenericMessage, summary="Delete a dataset")
 async def delete_dataset(
     current_user: CurrentUser,
     dataset_id: int,
