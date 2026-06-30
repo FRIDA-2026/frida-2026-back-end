@@ -51,7 +51,6 @@ class Settings(BaseSettings):
     VALIDATE_CERTS: bool = True
 
     FRONTEND_URL: str = "http://localhost:3000"
-    BACKEND_URL: str = "http://localhost:8000"
     RELOAD: bool = False
 
     # Database
