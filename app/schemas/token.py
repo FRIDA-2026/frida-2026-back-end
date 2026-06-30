@@ -13,3 +13,4 @@ class TokenPayload(BaseModel):
     type: Literal["access", "refresh", "email_verification", "password_reset"]
     jti: Optional[str] = None
     iat: Optional[int] = None
+    exp: Optional[int] = None

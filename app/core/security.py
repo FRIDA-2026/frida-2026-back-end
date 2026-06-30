@@ -87,6 +87,7 @@ def verify_token(token: str, secret_key: str, expected_type: str) -> TokenPayloa
             type=payload["type"],
             jti=payload.get("jti"),
             iat=payload.get("iat"),
+            exp=payload.get("exp"),
         )
     except jwt.ExpiredSignatureError:
         label = expected_type.replace("_", " ").capitalize()
