@@ -6,6 +6,8 @@ from app.core.security import get_password_hash, create_verification_token
 from app.models.user import UserRole, User, UserStatus
 from datetime import datetime, timezone
 from app.core.security import create_refresh_token
+from app.core.security import create_password_reset_token
+import asyncio
 
 async def create_user(session, email: str, status: UserStatus, role: UserRole = UserRole.CLIENT, **kwargs) -> User:
     from datetime import datetime, timezone
@@ -332,7 +334,7 @@ async def test_logout_invalidates_refresh_token(client: AsyncClient, test_user, 
         json={"email": "test@example.com", "password": "password123"}
     )
     data = login_res.json()
-
+    await asyncio.sleep(1)
     await client.post(
         "/api/v1/auth/logout",
         headers={"Authorization": f"Bearer {data['access_token']}"}
@@ -355,6 +357,7 @@ async def test_logout_success_invalidates_session(client: AsyncClient, test_user
     )
     tokens = login_res.json()
     headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    await asyncio.sleep(1)
 
     logout_res = await client.post(
         "/api/v1/auth/logout",
@@ -399,7 +402,7 @@ async def test_change_password_invalidates_old_tokens(client: AsyncClient, mock_
     )
     old_tokens = login_res.json()
     old_headers = {"Authorization": f"Bearer {old_tokens['access_token']}"}
-
+    await asyncio.sleep(1)
     change_pw_res = await client.post(
         "/api/v1/users/change-password",
         json={
@@ -453,3 +456,52 @@ async def test_jwt_none_algorithm_rejection(client: AsyncClient):
     
     response = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {tampered_token}"})
     assert response.status_code == 401
+
+@pytest.mark.asyncio
+async def test_reset_password_token_is_single_use(client: AsyncClient, mock_redis):
+    email = "singleuse@test.com"
+    async with async_session_test() as session:
+        await create_user(session, email, UserStatus.ACTIVE)
+
+    reset_token = create_password_reset_token(email)
+    payload = {
+        "token": reset_token,
+        "new_password": "NewPassword@123",
+        "new_password_confirmation": "NewPassword@123"
+    }
+
+    first_res = await client.post("/api/v1/users/reset-password", json=payload)
+    assert first_res.status_code == 200
+
+    second_res = await client.post("/api/v1/users/reset-password", json=payload)
+    assert second_res.status_code in (400, 401)
+
+@pytest.mark.asyncio
+async def test_change_password_returned_tokens_are_valid_immediately(client: AsyncClient):
+    async with async_session_test() as session:
+        user = await create_user(session, "fresh_session@test.com", UserStatus.ACTIVE)
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "fresh_session@test.com", "password": "password123"}
+    )
+    old_tokens = login_res.json()
+
+    change_res = await client.post(
+        "/api/v1/users/change-password",
+        json={
+            "old_password": "password123",
+            "new_password": "BrandNewPassword@123",
+            "new_password_confirmation": "BrandNewPassword@123"
+        },
+        headers={"Authorization": f"Bearer {old_tokens['access_token']}"}
+    )
+    assert change_res.status_code == 200
+    new_tokens = change_res.json()
+
+    me_res = await client.get(
+        "/api/v1/users/me",
+        headers={"Authorization": f"Bearer {new_tokens['access_token']}"}
+    )
+    
+    assert me_res.status_code == 200

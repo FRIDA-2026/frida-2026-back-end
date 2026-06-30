@@ -6,6 +6,7 @@ from app.models.user import UserRole, User, UserStatus
 from app.api.v1.dependencies.auth import get_current_user
 from app.core.exceptions import AuthenticationException
 from unittest.mock import patch
+import asyncio
 
 # Integration tests for the /users routes. Each test exercises a complete
 # request cycle including authentication, permission checks, and response format.
@@ -693,7 +694,7 @@ async def test_reset_password_success_invalidates_session(client: AsyncClient, m
         json={"email": "reset@test.com", "password": "password123"}
     )
     old_token = login_res.json()["access_token"]
-    
+    await asyncio.sleep(1)
     reset_token = create_password_reset_token("reset@test.com")
     
     response = await client.post(
