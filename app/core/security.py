@@ -196,7 +196,7 @@ async def invalidate_user_tokens(user_id: int) -> None:
     """
     _TOKENS_VALID_AFTER_TTL = settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60 + 3600
     try:
-        now = int(datetime.now(timezone.utc).timestamp()) + 1
+        now = int(datetime.now(timezone.utc).timestamp())
         redis = await redis_client.get_client()
         await redis.setex(
             f"tokens_valid_after:{user_id}",

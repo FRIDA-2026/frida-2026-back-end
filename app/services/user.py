@@ -30,6 +30,8 @@ from app.schemas.user.request import PasswordResetConfirm
 from app.schemas.auth.response import TokenResponse
 from app.core.config import settings
 from app.core.redis import redis_client
+from app.core.security import verify_token
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -149,13 +151,29 @@ class UserService:
         """
         Validate the reset token and update the user's password.
  
-        Invalidates ALL existing sessions upon success, the user must
-        log in again with the new password.
+        Invalidates ALL existing sessions upon success, blacklists the 
+        reset token to make it single-use, and forces the user to log in again.
         Only ACTIVE accounts are allowed to complete the reset.
         """
-        email = verify_password_reset_token(payload.token)
-        email = email.strip().lower()
+        
+        token_payload = verify_token(
+            payload.token,
+            settings.EMAIL_TOKEN_SECRET_KEY,
+            "password_reset"
+        )
+        email = token_payload.sub.strip().lower()
  
+        if token_payload.jti:
+            try:
+                redis = await redis_client.get_client()
+                is_revoked = await redis.get(f"blacklist:{token_payload.jti}")
+                if is_revoked:
+                    raise InvalidPasswordResetToken("Invalid or expired password reset token.")
+            except InvalidPasswordResetToken:
+                raise
+            except Exception as e:
+                logger.error(f"Redis error during reset token blacklist check: {e}")
+
         user = await self.repository.get_by_email(email)
         if not user or user.status != UserStatus.ACTIVE:
             raise InvalidPasswordResetToken("Invalid or expired password reset token.")
@@ -163,9 +181,18 @@ class UserService:
         user.hashed_password = get_password_hash(payload.new_password)
         await self.repository.db.commit()
  
-        # Invalidate all existing sessions
         await invalidate_user_tokens(user.id)
  
+        if token_payload.jti and token_payload.exp:
+            try:
+                now = int(datetime.now(timezone.utc).timestamp())
+                ttl = token_payload.exp - now
+                if ttl > 0:
+                    redis = await redis_client.get_client()
+                    await redis.setex(f"blacklist:{token_payload.jti}", ttl, "revoked")
+            except Exception as e:
+                logger.error(f"Redis error blacklisting password reset token: {e}")
+
         return GenericMessage(
             message="Password reset successfully. Please log in with your new password."
         )

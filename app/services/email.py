@@ -76,7 +76,7 @@ class EmailService:
     @staticmethod
     async def send_password_reset_email(email_to: str, token: str, first_name: str, last_name: str) -> bool:
         frontend_url = settings.FRONTEND_URL.rstrip("/")
-        reset_url = f"{frontend_url}/reset-password?token={token}"
+        reset_url = f"{frontend_url}/recovery/reset-password?token={token}"
  
         return await EmailService._send_email(
             email_to=email_to,
