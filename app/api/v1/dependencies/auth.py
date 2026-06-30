@@ -50,7 +50,9 @@ async def get_current_user(token: TokenDep, session: SessionDep) -> User:
     if not user or user.status != UserStatus.ACTIVE:
         raise AuthenticationException("Could not validate credentials")
     
-    token_iat = token_data.iat 
+    token_iat = token_data.iat
+    if token_iat is None:
+        raise AuthenticationException("Invalid token")
     await assert_token_not_invalidated(user_id, token_iat)
 
     return user

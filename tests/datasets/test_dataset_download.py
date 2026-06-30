@@ -32,7 +32,7 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 
-                status=DatasetStatus.PROCESSED, 
+                status=DatasetStatus.PROCESSED.value, 
                 file_path="/tmp/test_download.csv" 
             )
             session.add(dataset)

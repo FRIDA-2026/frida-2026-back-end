@@ -118,8 +118,9 @@ class AuthService:
         if not user or user.status != UserStatus.ACTIVE:
             raise AuthenticationException("Could not validate credentials")
         
-        if payload.iat:
-            await assert_token_not_invalidated(user.id, payload.iat)
+        if payload.iat is None:
+            raise AuthenticationException("Invalid token")
+        await assert_token_not_invalidated(user.id, payload.iat)
         
         # token rotation
         new_access_token = create_access_token(subject=str(user.id), role=user.role)

@@ -298,7 +298,7 @@ async def test_redis_fail_open_allows_refresh(client: AsyncClient, test_user):
 
 
 @pytest.mark.asyncio
-async def test_logout_with_expired_token_is_rejected(client: AsyncClient, test_user, mock_redis):
+async def test_logout_with_expired_token_returns_200_best_effort(client: AsyncClient, test_user, mock_redis):
     """TokenDep não valida expiração — token expirado chega na rota e logout retorna 200.
     A sessão não é invalidada pois o user_id não é extraído de um token corrompido/expirado
     sem iat, mas o comportamento da rota é 200 por design (best-effort)."""

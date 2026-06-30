@@ -34,14 +34,19 @@ class RedisClient:
         If not, sets the cooldown lock.
         Returns True if the action is currently rate-limited (on cooldown).
         """
-        client = await self.get_client() 
-        key = f"cooldown:{action}:{identifier}"
-        
-        if await client.get(key):
-            return True
-            
-        await client.setex(key, expires, "1")
-        return False
+        try:
+            client = await self.get_client()
+            key = f"cooldown:{action}:{identifier}"
+            if await client.get(key):
+                return True
+            await client.setex(key, expires, "1") 
+            return False
+        except Exception as e:
+            logger.error(
+                f"Redis error during rate limiting for action '{action}'. Failing open.", 
+                exc_info=True
+            )
+            return False
 
 redis_client = RedisClient()
 

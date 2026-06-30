@@ -11,8 +11,6 @@ from app.schemas.email import ActivateAccountRequest,ResendActivationRequest
 from app.schemas.common import GenericMessage
 from app.schemas.user.request import PasswordResetRequest, PasswordResetConfirm
 from app.schemas.auth.response import TokenResponse
-from app.api.v1.dependencies.auth import TokenDep
-from app.schemas.auth.request import RefreshTokenRequest
 
 router = APIRouter()
 

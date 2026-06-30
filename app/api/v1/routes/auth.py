@@ -54,6 +54,7 @@ async def logout(
     access_token: TokenDep,
 ):
     """
-    Logout the user by revoking the access and refresh tokens.
+    Logout the user by revoking the current access token (if valid)
+    and invalidating the user's active sessions.
     """
     return await auth_service.logout(access_token)

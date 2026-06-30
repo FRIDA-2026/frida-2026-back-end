@@ -215,7 +215,7 @@ async def assert_token_not_invalidated(user_id: int, token_iat: int) -> None:
     try:
         redis = await redis_client.get_client()
         raw = await redis.get(f"tokens_valid_after:{user_id}")
-        if raw and token_iat <= int(raw):
+        if raw and token_iat < int(raw):
             raise AuthenticationException("Token revoked")
     except AuthenticationException:
         raise
