@@ -1,6 +1,8 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from typing import List, Any
 from fastapi import Form
+
+from app.core.exceptions import ValidationException
 
 class MaskingConfig(BaseModel):
     method: str
@@ -53,7 +55,7 @@ class KAnonymityRequest(BaseModel):
 
 class DifferentialPrivacyRequest(BaseModel):
     columns: List[str]
-    epsilon: float
+    epsilon: float = Field(gt=0)
 
     @classmethod
     def as_form(
@@ -61,10 +63,22 @@ class DifferentialPrivacyRequest(BaseModel):
         columns: List[str] = Form(...),
         epsilon: float = Form(...),
     ):
-        return cls.model_construct(
-            columns=parse_form_columns(columns),
-            epsilon=epsilon,
-        )
+        try:
+            return cls(
+                columns=parse_form_columns(columns),
+                epsilon=epsilon,
+            )
+        except ValidationError as e:
+            raise ValidationException(
+                message="Invalid params for Differential Privacy.",
+                details=[
+                    {
+                        "field": ".".join(str(part) for part in error["loc"]) if error["loc"] else "unknown",
+                        "message": error["msg"],
+                    }
+                    for error in e.errors()
+                ],
+            ) from e
 
 def parse_form_columns(columns: List[str]) -> List[str]:
     if len(columns) == 1 and "," in columns[0]:
