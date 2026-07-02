@@ -523,8 +523,9 @@ class TestDatasetsIntegration:
             assert response.json()["title"] == "Updated Workflow Dataset"
         
         # 4. Delete
-        response = await client.post(
-            f"{settings.API_V1_STR}/datasets/{dataset_id}/delete",
+        response = await client.request(
+            "DELETE",
+            f"{settings.API_V1_STR}/datasets/{dataset_id}",
             json={"password": "password123"},
             headers=auth_headers
         )
