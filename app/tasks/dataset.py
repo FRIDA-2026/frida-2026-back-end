@@ -341,7 +341,7 @@ def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str,
 
             dataset.file_path = new_file_path
             dataset.anonymization_algorithm = algorithm
-            dataset.status = DatasetStatus.PROCESSED.value
+            dataset.status = DatasetStatus.PROCESSED
             db.commit()
         else:
             logger.warning(f"Dataset {dataset_id} not found for path update.")

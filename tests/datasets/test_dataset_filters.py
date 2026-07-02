@@ -250,7 +250,7 @@ class TestDatasetFiltersAPI:
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
-        assert data["items"][0]["status"] == "metadata_only"
+        assert data["items"][0]["status"] == "METADATA_ONLY"
 
     @pytest.mark.asyncio
     async def test_list_datasets_filter_by_processing_api(self, client: AsyncClient, auth_headers, test_user):
@@ -285,7 +285,7 @@ class TestDatasetFiltersAPI:
         data = response.json()
         assert data["total"] == 2
         for item in data["items"]:
-            assert item["status"] == "processing"
+            assert item["status"] == "PROCESSING"
 
     @pytest.mark.asyncio
     async def test_list_datasets_filter_by_processed_api(self, client: AsyncClient, auth_headers, test_user):
@@ -324,7 +324,7 @@ class TestDatasetFiltersAPI:
         data = response.json()
         assert data["total"] == 2
         for item in data["items"]:
-            assert item["status"] == "processed"
+            assert item["status"] == "PROCESSED"
 
     @pytest.mark.asyncio
     async def test_list_my_datasets_filter_by_status_api(self, client: AsyncClient, auth_headers, test_user):
@@ -355,7 +355,7 @@ class TestDatasetFiltersAPI:
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
-        assert data["items"][0]["status"] == "metadata_only"
+        assert data["items"][0]["status"] == "METADATA_ONLY"
 
 
 class TestDatasetFiltersIntegration:
@@ -395,7 +395,7 @@ class TestDatasetFiltersIntegration:
             )
             assert response.status_code == 200
             dataset_id = response.json()["id"]
-            assert response.json()["status"] == "metadata_only"
+            assert response.json()["status"] == "METADATA_ONLY"
         
         # 2. Filter by metadata_only
         response = await client.get(

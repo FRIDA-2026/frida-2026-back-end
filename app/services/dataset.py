@@ -80,7 +80,7 @@ class DatasetService:
             **dataset_in.model_dump(exclude={"owners"}),
             uploaded_by_user_id=user_id,
             is_deleted=False,
-            status=DatasetStatus.METADATA_ONLY.value,  # Initial status: only metadata
+            status=DatasetStatus.METADATA_ONLY,  # Initial status: only metadata
             keywords_number=len(dataset_in.keywords),
             image_url=None, # will be filled in the image upload endpoint
             file_path=None,  # will be filled during CSV upload
