@@ -113,7 +113,7 @@ async def anonymize_differential_privacy(
     config: DifferentialPrivacyRequest = Depends(DifferentialPrivacyRequest.as_form),
 ):
     """
-    Upload a CSV and apply local Differential Privacy.
+    Upload a CSV and apply Differential Privacy.
 
     Numerical columns receive Laplace noise scaled by (column range) / epsilon
     (clipped to the column range, rounded to 2 decimals); categorical columns

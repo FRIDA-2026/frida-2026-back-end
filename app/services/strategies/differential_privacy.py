@@ -1,8 +1,11 @@
 import math
-import random
+import secrets
 import polars as pl
 from app.services.strategies.base import DatasetMaskingStrategy, register_strategy
 from pydantic import BaseModel, Field
+
+# Cryptographically secure RNG
+_rng = secrets.SystemRandom()
 
 NUMERIC_DTYPES = (
     pl.Int8, pl.Int16, pl.Int32, pl.Int64,
@@ -18,7 +21,7 @@ class DifferentialPrivacyParams(BaseModel):
 @register_strategy("differential_privacy")
 class DifferentialPrivacyMasking(DatasetMaskingStrategy):
     """
-    Local Differential Privacy via the Laplace Mechanism.
+    Differential Privacy via the Laplace Mechanism.
 
     For each selected column:
       - Numerical columns are perturbed with Laplace noise of scale
@@ -37,7 +40,7 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
     metadata = {
         "display_name": "Differential Privacy (Laplace)",
         "description": (
-            "Local differential privacy. Numerical columns receive Laplace noise "
+            "Differential privacy-style perturbation. Numerical columns receive Laplace noise "
             "scaled by (column range) / epsilon; categorical columns are perturbed "
             "via randomised response. Lower epsilon means stronger privacy and more "
             "noise."
@@ -94,7 +97,7 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
 
     def _randomised_response(self, series: pl.Series) -> pl.Series:
         """Perturb a categorical column with randomised response."""
-        vals = series.unique().to_list()
+        vals = [v for v in series.unique().to_list() if v is not None]
         n = len(vals)
         if n < 2:
             return series
@@ -105,13 +108,16 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
 
         new_values = []
         for orig in series.to_list():
-            if random.random() < p_keep:
+            if orig is None:
+                new_values.append(None)
+                continue
+            if _rng.random() < p_keep:
                 new_values.append(orig)
                 continue
             # Draw uniformly from the other n-1 values by sampling an index in
             # [0, n-2] and skipping over the true value's index
             true_idx = val_to_idx[orig]
-            drawn = random.randrange(n - 1)
+            drawn = _rng.randrange(n - 1)
             shifted = drawn if drawn < true_idx else drawn + 1
             new_values.append(vals[shifted])
 
@@ -127,7 +133,7 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
         that inverse-CDF sampling can hit at the distribution tails.
         """
         rate = 1.0 / scale
-        return random.expovariate(rate) - random.expovariate(rate)
+        return _rng.expovariate(rate) - _rng.expovariate(rate)
 
     @staticmethod
     def _is_numeric(series: pl.Series) -> bool:
