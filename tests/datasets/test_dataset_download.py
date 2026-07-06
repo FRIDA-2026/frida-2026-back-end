@@ -44,9 +44,9 @@ class TestDatasetDownloadService:
                 service = make_dataset_service(session)
                 
                 file_path, filename = await service.download_dataset(dataset.id, test_user)
-                caminho_esperado = "/tmp/test_download.csv"
+                expected_path = "/tmp/test_download.csv"
                 
-                assert Path(file_path) == Path(caminho_esperado)
+                assert Path(file_path) == Path(expected_path)
                 assert "Download_Test_Dataset" in filename
                 assert filename.endswith(".csv")
 

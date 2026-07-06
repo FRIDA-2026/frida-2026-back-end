@@ -64,8 +64,3 @@ class UserRepository(BaseRepository[User]):
         user.status = UserStatus.PENDING
         await self.db.flush()
         return user
-    
-    async def update_password(self, user: User, hashed_password: str) -> User:
-        user.hashed_password = hashed_password
-        await self.db.flush()
-        return user

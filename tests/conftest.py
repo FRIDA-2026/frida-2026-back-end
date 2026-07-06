@@ -119,22 +119,30 @@ def admin_token_headers(admin_user):
 class FakeRedis:
     def __init__(self):
         self.storage: dict = {}
- 
-    async def setex(self, name, time, value):
-        self.storage[name] = value
- 
+
     async def get(self, name):
         return self.storage.get(name)
+
+    async def setex(self, name, time, value):
+
+        self.storage[name] = str(value)
+        return True
+
+    async def set(self, name, value, ex=None, nx=False):
+
+        if nx and name in self.storage:
+            return None  
+            
+        self.storage[name] = str(value)
+        return True 
  
  
 @pytest.fixture
-async def mock_redis():
+async def mock_redis(monkeypatch):
     fake_redis = FakeRedis()
  
     async def fake_get_client():
         return fake_redis
  
-    original_get_client = redis_client.get_client
-    redis_client.get_client = fake_get_client
+    monkeypatch.setattr(redis_client, "get_client", fake_get_client)
     yield fake_redis
-    redis_client.get_client = original_get_client

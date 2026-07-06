@@ -37,10 +37,9 @@ class RedisClient:
         try:
             client = await self.get_client()
             key = f"cooldown:{action}:{identifier}"
-            if await client.get(key):
-                return True
-            await client.setex(key, expires, "1") 
-            return False
+            was_set = await client.set(key, "1", ex=expires, nx=True)
+            return was_set is None
+
         except Exception as e:
             logger.error(
                 f"Redis error during rate limiting for action '{action}'. Failing open.", 

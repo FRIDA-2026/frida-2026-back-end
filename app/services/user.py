@@ -18,7 +18,6 @@ from app.core.security import (
     create_verification_token,
     verify_activation_token_email,
     create_password_reset_token,
-    verify_password_reset_token,
     invalidate_user_tokens,
     create_access_token,
     create_refresh_token,
