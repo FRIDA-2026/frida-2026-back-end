@@ -7,13 +7,16 @@ import polars as pl
 from unittest.mock import patch
 from pydantic import ValidationError
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from app.services.strategies.differential_privacy import (
     DifferentialPrivacyMasking,
     DifferentialPrivacyParams,
 )
 from app.services.strategies.base import MaskingRegistry
 from app.schemas.anonymization import MaskingConfig
-from app.tasks.dataset import _apply_masking_eager
+from app.tasks.dataset import _apply_masking_eager, _apply_dataset_streaming
+from app.core.encryption import encrypt_chunk
 from app.core.config import settings
 
 
@@ -444,3 +447,167 @@ class TestDifferentialPrivacyTaskRouting:
         )
         strategy = MaskingRegistry.get(config.method)(**config.params)
         assert strategy.bounds == {"age": [0, 120]}
+
+
+def _stream_stats(strategy, df, columns, n_batches):
+    """Folds a DataFrame into the streaming accumulator across n_batches slices."""
+    acc = strategy.new_stats_accumulator(columns)
+    rows = df.height
+    step = max(1, (rows + n_batches - 1) // n_batches)
+    for start in range(0, rows, step):
+        strategy.update_stats(acc, df[start:start + step], columns)
+    return strategy.finalize_stats(acc)
+
+
+class TestDifferentialPrivacyStreamingHooks:
+    """Unit tests for the two-pass streaming hooks (no IO)."""
+
+    def test_streaming_numeric_stats_match_eager(self):
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = _df_str({"age": ["10", "20", "30", "40", "50"]})
+
+        eager = strategy._stats_from_series(df["age"])
+        streamed = _stream_stats(strategy, df, ["age"], n_batches=3)["age"]
+
+        assert streamed == {"numeric": True, "lo": 10.0, "hi": 50.0}
+        assert streamed == eager
+
+    def test_streaming_categorical_domain_matches_eager(self):
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = _df_str({"city": ["SP", "RJ", "SP", "BH", "RJ"]})
+
+        eager = set(strategy._stats_from_series(df["city"])["vals"])
+        streamed = _stream_stats(strategy, df, ["city"], n_batches=2)["city"]
+
+        assert streamed["numeric"] is False
+        assert set(streamed["vals"]) == {"SP", "RJ", "BH"} == eager
+
+    def test_empty_strings_do_not_break_numeric_detection(self):
+        """A numeric column with null cells (empty fields) is still numeric."""
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = _df_str({"age": ["10", None, "30", None, "50"]})
+
+        stats = _stream_stats(strategy, df, ["age"], n_batches=2)["age"]
+        assert stats == {"numeric": True, "lo": 10.0, "hi": 50.0}
+
+    def test_any_non_numeric_value_makes_column_categorical(self):
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = _df_str({"col": ["10", "20", "oops", "40"]})
+
+        stats = _stream_stats(strategy, df, ["col"], n_batches=2)["col"]
+        assert stats["numeric"] is False
+
+    def test_high_cardinality_categorical_is_passthrough(self):
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = _df_str({"id": ["a", "b", "c", "d", "e"]})
+
+        with patch(
+            "app.services.strategies.differential_privacy.MAX_STREAM_CARDINALITY", 3
+        ):
+            stats = _stream_stats(strategy, df, ["id"], n_batches=2)
+
+        assert stats["id"] == {"numeric": False, "passthrough": True}
+        result = strategy.apply_with_stats(df, ["id"], stats)
+        assert result["id"].to_list() == ["a", "b", "c", "d", "e"]
+
+    def test_apply_with_stats_numeric_within_global_range(self):
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = _df_str({"age": ["10", "20", "30"]})
+        stats = {"age": {"numeric": True, "lo": 0.0, "hi": 100.0}}
+
+        result = strategy.apply_with_stats(df, ["age"], stats)
+        assert all(0.0 <= v <= 100.0 for v in result["age"].to_list())
+
+    def test_apply_with_stats_categorical_within_domain(self):
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = _df_str({"city": ["SP", "RJ", "BH", "SP"]})
+        stats = {"city": {"numeric": False, "vals": ["SP", "RJ", "BH"]}}
+
+        result = strategy.apply_with_stats(df, ["city"], stats)
+        assert set(result["city"].to_list()) <= {"SP", "RJ", "BH"}
+
+
+def _encrypt_csv_to_file(path, text: str, key: bytes) -> None:
+    """Writes a CSV as a chunked-encrypted .enc file, mirroring _save_temp_file."""
+    aesgcm = AESGCM(key)
+    with open(path, "wb") as f:
+        f.write(encrypt_chunk(aesgcm, text.encode("utf-8"), 0, is_last=False))
+        f.write(encrypt_chunk(aesgcm, b"", 1, is_last=True))
+
+
+class TestDifferentialPrivacyStreamingEndToEnd:
+    """End-to-end tests of _apply_dataset_streaming over a real encrypted file."""
+
+    def test_streaming_output_matches_shape_and_domain(self, tmp_path, monkeypatch):
+        # Force several batches to exercise the folding across passes.
+        monkeypatch.setattr(settings, "STREAM_BATCH_SIZE", 2)
+
+        key = os.urandom(32)
+        enc_path = str(tmp_path / "data.csv.enc")
+        _encrypt_csv_to_file(
+            enc_path,
+            "name,age,city\n"
+            "Alice,30,SP\nBob,45,RJ\nCarol,25,BH\nDave,60,SP\nEve,40,RJ\n",
+            key,
+        )
+
+        config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
+        output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1)
+
+        result = pl.read_csv(output_path)
+
+        assert len(result) == 5
+        assert result["name"].to_list() == ["Alice", "Bob", "Carol", "Dave", "Eve"]
+        # Numeric column clipped to the global range (min/max over all batches).
+        assert all(25 <= a <= 60 for a in result["age"].to_list())
+        # Categorical column stays within the global domain.
+        assert set(result["city"].to_list()) <= {"SP", "RJ", "BH"}
+
+    def test_streaming_preserves_empty_numeric_cells_as_null(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(settings, "STREAM_BATCH_SIZE", 2)
+
+        key = os.urandom(32)
+        enc_path = str(tmp_path / "data.csv.enc")
+        _encrypt_csv_to_file(
+            enc_path,
+            "name,age\nAlice,10\nBob,\nCarol,30\nDave,\nEve,50\n",  # two empty age cells
+            key,
+        )
+
+        config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
+        output_path = _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
+
+        result = pl.read_csv(output_path)
+        ages = result["age"].to_list()
+        assert len(ages) == 5
+        # The empty cells stay null; the column is still treated as numeric.
+        assert ages[1] is None and ages[3] is None
+        for a in (ages[0], ages[2], ages[4]):
+            assert a is not None and 10 <= a <= 50
+
+    def test_streaming_header_only_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(settings, "STREAM_BATCH_SIZE", 2)
+
+        key = os.urandom(32)
+        enc_path = str(tmp_path / "empty.csv.enc")
+        _encrypt_csv_to_file(enc_path, "name,age,city\n", key)
+
+        config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
+        output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1)
+
+        result = pl.read_csv(output_path)
+        assert result.columns == ["name", "age", "city"]
+        assert len(result) == 0
+
+    def test_streaming_rejects_ragged_rows(self, tmp_path, monkeypatch):
+        from app.core.exceptions import MalformedDatasetException
+
+        monkeypatch.setattr(settings, "STREAM_BATCH_SIZE", 2)
+
+        key = os.urandom(32)
+        enc_path = str(tmp_path / "ragged.csv.enc")
+        _encrypt_csv_to_file(enc_path, "name,age\nAlice,30\nBob\n", key)
+
+        config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
+        with pytest.raises(MalformedDatasetException):
+            _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
