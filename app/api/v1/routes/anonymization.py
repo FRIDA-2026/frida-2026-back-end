@@ -124,6 +124,10 @@ async def anonymize_differential_privacy(
     e.g. `{"age": [0, 120]}`) so the Laplace sensitivity does not depend on the
     private data. When omitted, sensitivity falls back to the observed min/max,
     which is a heuristic without a formal DP guarantee.
+
+    Small files are masked in memory; files at or above the large-dataset
+    threshold are processed in two streaming passes (gather global stats, then
+    perturb batch by batch) so the whole file never has to be loaded into memory.
     """
     return await service.submit_anonymization(
         dataset_id=dataset_id,
