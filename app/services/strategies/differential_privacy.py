@@ -3,7 +3,7 @@ import secrets
 import polars as pl
 from pydantic import BaseModel, Field, field_validator
 
-from app.services.strategies.base import DatasetMaskingStrategy, register_strategy
+from app.services.strategies.base import StreamableDatasetMaskingStrategy, register_strategy
 
 EPSILON_MAX = 20.0
 
@@ -15,6 +15,28 @@ NUMERIC_DTYPES = (
     pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
     pl.Float32, pl.Float64, pl.Decimal,
 )
+
+
+MAX_STREAM_CARDINALITY = 10_000
+
+
+class _ColumnStat:
+    """Mutable per-column accumulator folded over batches in the streaming stats pass."""
+
+    __slots__ = ("saw_numeric", "non_numeric", "lo", "hi", "distinct", "capped")
+
+    def __init__(self):
+        self.saw_numeric = False  # at least one non-null value parsed as a number
+        self.non_numeric = False  # at least one non-null value did not parse
+        self.lo = None
+        self.hi = None
+        self.distinct: set = set()
+        self.capped = False       # distinct set exceeded MAX_STREAM_CARDINALITY
+
+    def is_numeric(self) -> bool:
+        # Numeric iff every non-null value seen parsed as a number. Mirrors the
+        # eager _is_numeric decision (all-or-nothing over the whole column).
+        return self.saw_numeric and not self.non_numeric
 
 
 class DifferentialPrivacyParams(BaseModel):
@@ -35,7 +57,7 @@ class DifferentialPrivacyParams(BaseModel):
 
 
 @register_strategy("differential_privacy")
-class DifferentialPrivacyMasking(DatasetMaskingStrategy):
+class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
     """
     Differential Privacy-style perturbation: the Laplace Mechanism for numeric
     columns and Randomised Response for categorical columns.
@@ -100,32 +122,91 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
                 f"Differential Privacy: columns not found in DataFrame: {missing}"
             )
 
+        stats = {col: self._stats_from_series(df[col]) for col in columns}
+        return self.apply_with_stats(df, columns, stats)
+
+    def _stats_from_series(self, series: pl.Series) -> dict:
+        """Global stats for one column, computed from a full in-memory series."""
+        if self._is_numeric(series):
+            floats = series.cast(pl.Float64)
+            return {"numeric": True, "lo": floats.min(), "hi": floats.max()}
+        vals = [v for v in series.unique().to_list() if v is not None]
+        return {"numeric": False, "vals": vals}
+
+    # Two-pass processing for large files
+
+    def new_stats_accumulator(self, columns: list[str]) -> dict:
+        return {col: _ColumnStat() for col in columns}
+
+    def update_stats(self, accumulator: dict, df: pl.DataFrame, columns: list[str]) -> None:
+        """Fold one all-Utf8 batch DataFrame into the running per-column stats."""
+        for col in columns:
+            stat = accumulator[col]
+            non_null = df[col].drop_nulls()
+            if non_null.len() == 0:
+                continue
+
+            try:
+                floats = non_null.cast(pl.Float64, strict=True)
+            except Exception:
+                stat.non_numeric = True
+            else:
+                stat.saw_numeric = True
+                bmin, bmax = floats.min(), floats.max()
+                if bmin is not None:
+                    stat.lo = bmin if stat.lo is None else min(stat.lo, bmin)
+                    stat.hi = bmax if stat.hi is None else max(stat.hi, bmax)
+
+            # Track the categorical domain in case the column turns out non-numeric.
+            if not stat.capped:
+                for v in non_null.unique().to_list():
+                    stat.distinct.add(v)
+                    if len(stat.distinct) > MAX_STREAM_CARDINALITY:
+                        stat.capped = True
+                        break
+
+    def finalize_stats(self, accumulator: dict) -> dict:
+        stats = {}
+        for col, stat in accumulator.items():
+            if stat.is_numeric():
+                stats[col] = {"numeric": True, "lo": stat.lo, "hi": stat.hi}
+            elif stat.capped:
+                # Too many distinct categories for randomised response to be
+                # meaningful: leave the column untouched.
+                stats[col] = {"numeric": False, "passthrough": True}
+            else:
+                stats[col] = {"numeric": False, "vals": list(stat.distinct)}
+        return stats
+
+    def apply_with_stats(self, df: pl.DataFrame, columns: list[str], stats: dict) -> pl.DataFrame:
+        """Perturb the given columns of a DataFrame using precomputed global stats."""
         new_columns = []
         for col in columns:
             series = df[col]
-            if self._is_numeric(series):
-                new_columns.append(self._laplace_column(series))
+            stat = stats[col]
+            if stat["numeric"]:
+                new_columns.append(self._laplace_column(series, stat["lo"], stat["hi"]))
+            elif stat.get("passthrough"):
+                new_columns.append(series)
             else:
-                new_columns.append(self._randomised_response(series))
+                new_columns.append(self._randomised_response(series, stat["vals"]))
 
         return df.with_columns(new_columns)
 
-    def _laplace_column(self, series: pl.Series) -> pl.Series:
+    def _laplace_column(self, series: pl.Series, lo, hi) -> pl.Series:
         """
         Perturb a numerical column with Laplace noise, clamped to ``[lo, hi]``.
 
-        The sensitivity hi - lo comes from public per-column bounds when
-        supplied; otherwise it falls back to the observed min/max — a
-        data-dependent heuristic without a formal DP guarantee.
+        The bounds ``[lo, hi]`` come from the stats pass (the column's observed
+        min/max), but public per-column ``bounds`` override them when supplied.
+        The observed min/max is a data-dependent heuristic without a formal DP
+        guarantee.
         """
         floats = series.cast(pl.Float64)
 
         bound = self.bounds.get(series.name) if self.bounds else None
         if bound is not None:
             lo, hi = bound
-        else:
-            lo = floats.min()
-            hi = floats.max()
 
         # All-null or a single distinct value: no range to perturb over.
         if lo is None or hi is None or hi <= lo:
@@ -141,9 +222,8 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
         )
         return (clamped + noise).clip(lo, hi).round(2)
 
-    def _randomised_response(self, series: pl.Series) -> pl.Series:
-        """Perturb a categorical column with randomised response."""
-        vals = [v for v in series.unique().to_list() if v is not None]
+    def _randomised_response(self, series: pl.Series, vals: list) -> pl.Series:
+        """Perturb a categorical column with randomised response over ``vals``."""
         n = len(vals)
         if n < 2:
             return series
@@ -157,12 +237,12 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
             if orig is None:
                 new_values.append(None)
                 continue
-            if _rng.random() < p_keep:
+            true_idx = val_to_idx.get(orig)
+            if true_idx is None or _rng.random() < p_keep:
                 new_values.append(orig)
                 continue
             # Draw uniformly from the other n-1 values by sampling an index in
             # [0, n-2] and skipping over the true value's index
-            true_idx = val_to_idx[orig]
             drawn = _rng.randrange(n - 1)
             shifted = drawn if drawn < true_idx else drawn + 1
             new_values.append(vals[shifted])
