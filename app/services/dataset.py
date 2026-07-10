@@ -291,7 +291,7 @@ class DatasetService:
             
 
             if dataset.uploaded_by_user_id != user.id:
-                raise AuthenticationException("Strict rule: Only the creator of the dataset can delete it.")
+                raise AuthenticationException("Not authorized to delete this dataset.")
             
             if not verify_password(password, user.hashed_password):
                 raise AuthenticationException("Incorrect password.")
