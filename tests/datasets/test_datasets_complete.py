@@ -397,12 +397,49 @@ class TestDatasetsAPI:
 
         assert response.status_code == 401
 
+    @pytest.mark.asyncio
+    async def test_delete_dataset_api_short_wrong_password_returns_401(
+        self, client: AsyncClient, auth_headers, db_dataset
+    ):
+        """Test: DELETE /datasets/{id} - short password should be checked by service and return 401."""
+        payload = {"password": "123"}
 
+        response = await client.request(
+            "DELETE",
+            f"{settings.API_V1_STR}/datasets/{db_dataset.id}",
+            json=payload,
+            headers=auth_headers,
+        )
 
+        assert response.status_code == 401
 
+    # added test to ensure that even if the file cleanup fails, the dataset deletion still returns success
+    @pytest.mark.asyncio
+    async def test_delete_dataset_api_success_even_if_cleanup_fails(
+        self, client: AsyncClient, auth_headers, db_dataset
+    ):
+        """Test: DELETE /datasets/{id} returns success when post-commit file cleanup fails."""
+        async with async_session_test() as session:
+            dataset = await session.get(Dataset, db_dataset.id)
+            dataset.image_url = "/static/uploads/datasets/failing-image.png"
+            dataset.file_path = "C:/tmp/failing-dataset.csv"
+            await session.commit()
 
+        payload = {"password": "password123"}
 
+        with patch(
+            "app.services.dataset.DatasetService._remove_file",
+            new=AsyncMock(side_effect=OSError("Permission denied")),
+        ):
+            response = await client.request(
+                "DELETE",
+                f"{settings.API_V1_STR}/datasets/{db_dataset.id}",
+                json=payload,
+                headers=auth_headers,
+            )
 
+        assert response.status_code == 200
+        assert "permanently deleted" in response.json()["message"]
 
     @pytest.mark.asyncio
     async def test_upload_image_api(
