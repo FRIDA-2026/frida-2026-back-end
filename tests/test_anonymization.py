@@ -122,6 +122,30 @@ async def test_validate_config_invalid_params(client, normal_user_token_headers)
     assert "alpha" in response.json()["error"]["details"][0]["field"]
 
 @pytest.mark.asyncio
+async def test_submit_anonymization_exceeds_max_size(client, test_user, db_dataset, normal_user_token_headers, monkeypatch):
+    """Test: upload larger than MAX_UPLOAD_SIZE_MB is rejected."""
+    monkeypatch.setattr(settings, "MAX_UPLOAD_SIZE_MB", 0)  # reject anything > 0 bytes
+
+    with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
+         patch("app.services.anonymization.generate_and_store_key") as mock_key:
+        mock_chain.return_value = "mock-task-id-123"
+        mock_key.return_value = os.urandom(32)
+
+        files = {"file": ("test.csv", b"a,b,c\n1,2,3", "text/csv")}
+        data = {"columns": "email", "alpha": "0.5"}
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/proportional",
+            headers=normal_user_token_headers,
+            files=files,
+            data=data
+        )
+
+        assert response.status_code == 400
+        assert "exceeds maximum size" in response.text.lower()
+
+
+@pytest.mark.asyncio
 async def test_anonymization_unauthorized(client, db_dataset):
     response = await client.post(
         f"/api/v1/anonymization/{db_dataset.id}/proportional"

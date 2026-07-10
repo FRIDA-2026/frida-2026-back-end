@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     # Dataset processing.
     LARGE_DATASET_THRESHOLD_MB: int = 50
+    MAX_UPLOAD_SIZE_MB: int = 500
     STREAM_BATCH_SIZE: int = 50_000
 
     ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
