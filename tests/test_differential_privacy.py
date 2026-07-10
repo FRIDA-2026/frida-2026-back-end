@@ -526,6 +526,22 @@ class TestDifferentialPrivacyStreamingHooks:
         result = strategy.apply_with_stats(df, ["city"], stats)
         assert set(result["city"].to_list()) <= {"SP", "RJ", "BH"}
 
+    def test_apply_with_stats_passes_through_out_of_domain_values(self):
+        """
+        With an incomplete domain, a value not in vals must be passed through
+        unchanged (not silently nulled), and nulls must stay null.
+        """
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = pl.DataFrame({"city": ["SP", "RJ", "UNKNOWN", None]}).with_columns(
+            pl.col("city").cast(pl.Utf8)
+        )
+        stats = {"city": {"numeric": False, "vals": ["SP", "RJ"]}}  # omits unknown
+
+        out = strategy.apply_with_stats(df, ["city"], stats)["city"].to_list()
+        assert out[2] == "UNKNOWN"  # out-of-domain value preserved, not nulled
+        assert out[3] is None       # null stays null
+        assert out[0] in {"SP", "RJ"} and out[1] in {"SP", "RJ"}
+
 
 def _encrypt_csv_to_file(path, text: str, key: bytes) -> None:
     """Writes a CSV as a chunked-encrypted .enc file, mirroring _save_temp_file."""

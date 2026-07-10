@@ -228,12 +228,11 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
         e_eps = math.exp(self.epsilon)
         p_keep = e_eps / (e_eps + n - 1)
         val_to_idx = {v: i for i, v in enumerate(vals)}
+        values = series.to_list()
 
         # Index of each row's value within the domain; -1 for null (or any value
         # outside the domain), which is passed through unchanged.
-        true_idx = np.array(
-            [val_to_idx.get(v, -1) for v in series.to_list()], dtype=np.int64
-        )
+        true_idx = np.array([val_to_idx.get(v, -1) for v in values], dtype=np.int64)
         m = true_idx.shape[0]
 
         keep = np.random.random(m) < p_keep
@@ -246,9 +245,10 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
         replace = (~keep) & (true_idx >= 0)
         final_idx = np.where(replace, shifted, true_idx)
 
-        # Map indices back to values; index -1 -> None (null / out-of-domain).
-        lookup = np.array(vals + [None], dtype=object)
-        out = lookup[np.where(final_idx < 0, n, final_idx)]
+        # Map indices back to values; for index -1 keep the original value.
+        lookup = np.array(vals, dtype=object)
+        orig = np.array(values, dtype=object)
+        out = np.where(final_idx < 0, orig, lookup[final_idx])
         return pl.Series(series.name, out.tolist(), dtype=series.dtype)
 
     @staticmethod
