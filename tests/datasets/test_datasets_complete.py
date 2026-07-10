@@ -356,6 +356,32 @@ class TestDatasetsAPI:
             assert data["title"] == "Updated Title"
 
     @pytest.mark.asyncio
+    async def test_update_deleted_dataset_returns_404(self, client: AsyncClient, auth_headers, db_dataset):
+        """Test: PUT /datasets/{id} on a soft-deleted dataset returns 404"""
+        # First delete the dataset
+        with patch("app.services.dataset.validate_orcid_exists", return_value=True):
+            await client.post(
+                f"{settings.API_V1_STR}/datasets/{db_dataset.id}/delete",
+                json={"password": "password123"},
+                headers=auth_headers
+            )
+
+            # Now try to update it
+            payload = {
+                "title": "Should Not Update",
+                "abstract": "This update should fail.",
+                "description": "Should fail",
+                "keywords": ["should", "not", "work"],
+                "owners": [{"first_name": "No", "last_name": "One"}]
+            }
+            response = await client.put(
+                f"{settings.API_V1_STR}/datasets/{db_dataset.id}",
+                json=payload,
+                headers=auth_headers
+            )
+            assert response.status_code == 404
+
+    @pytest.mark.asyncio
     async def test_delete_dataset_api_success(self, client: AsyncClient, auth_headers, db_dataset):
         """Test: POST /datasets/{id}/delete - success"""
         payload = {"password": "password123"}
