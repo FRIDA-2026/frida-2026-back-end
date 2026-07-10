@@ -107,8 +107,12 @@ class UserService:
         user.hashed_password = get_password_hash(passwords_data.new_password)
         await self.repository.db.commit()
  
-        await invalidate_user_tokens(user_id)
- 
+        if not await invalidate_user_tokens(user_id):
+            logger.warning(
+                "change_password: password changed but old sessions could not be "
+                "invalidated for user %s", user_id
+            )
+
         new_access_token = create_access_token(subject=str(user.id), role=user.role)
         new_refresh_token = create_refresh_token(subject=str(user.id))
  
@@ -206,7 +210,11 @@ class UserService:
             raise
 
         try:
-            await invalidate_user_tokens(user.id)
+            if not await invalidate_user_tokens(user.id):
+                logger.error(
+                    "reset_password: password reset but old sessions could not be "
+                    "invalidated for user %s", user.id
+                )
         except Exception as e:
             logger.error(f"Failed to invalidate user sessions after password reset success: {e}")
 

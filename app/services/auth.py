@@ -74,7 +74,10 @@ class AuthService:
             pass
 
         if user_id is not None:
-            await invalidate_user_tokens(user_id)
+            if not await invalidate_user_tokens(user_id):
+                logger.warning(
+                    "logout: session invalidation failed for user %s", user_id
+                )
 
         if jti and exp:
             try:

@@ -186,13 +186,16 @@ async def revoke_user_tokens(access_token: str, refresh_token: str) -> None:
     await revoke_jwt(access_token, settings.ACCESS_TOKEN_SECRET_KEY)
     await revoke_jwt(refresh_token, settings.REFRESH_TOKEN_SECRET_KEY)
 
-async def invalidate_user_tokens(user_id: int) -> None:
+async def invalidate_user_tokens(user_id: int) -> bool:
     """
     Record the current timestamp in Redis under 'tokens_valid_after:{user_id}'.
- 
+
     Any token whose 'iat' (issued-at) is older than this value will be
     rejected by get_current_user, effectively invalidating all previously
     issued tokens for that user without touching the database.
+
+    Returns True on success, False if Redis was unavailable so callers can
+    decide how to react (log, degrade, etc.).
     """
     _TOKENS_VALID_AFTER_TTL = settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60 + 3600
     try:
@@ -203,8 +206,10 @@ async def invalidate_user_tokens(user_id: int) -> None:
             _TOKENS_VALID_AFTER_TTL,
             str(now),
         )
+        return True
     except Exception:
         logger.error("Failed to set tokens_valid_after for user %s", user_id, exc_info=True)
+        return False
  
  
 async def assert_token_not_invalidated(user_id: int, token_iat: int) -> None:
