@@ -1,4 +1,5 @@
 import math
+import os
 import numpy as np
 import polars as pl
 from pydantic import BaseModel, Field, field_validator
@@ -108,9 +109,45 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
         ],
     }
 
-    def __init__(self, epsilon: float, bounds: dict[str, tuple[float, float]] | None = None):
+    def __init__(
+        self,
+        epsilon: float,
+        bounds: dict[str, tuple[float, float]] | None = None,
+        rng: np.random.Generator | None = None,
+    ):
         self.epsilon = epsilon
         self.bounds = bounds
+        self._rng = rng if rng is not None else self._default_rng()
+
+    @staticmethod
+    def _default_rng() -> np.random.Generator | None:
+        # None routes _uniforms through the cryptographically secure os.urandom
+        # path. Tests monkeypatch this to return a seeded Generator.
+        return None
+
+    def _uniforms(self, size: int) -> np.ndarray:
+        """
+        ``size`` uniform floats in [0, 1). Drawn from the OS CSPRNG by default
+        (cryptographically secure, required for a sound DP guarantee); when a
+        seeded numpy Generator was injected, uses it instead for deterministic
+        tests.
+        """
+        if self._rng is not None:
+            return self._rng.random(size)
+        # 53-bit uniforms straight from OS entropy, one syscall for the batch.
+        ints = np.frombuffer(os.urandom(8 * size), dtype=np.uint64)
+        return (ints >> 11) * (1.0 / 2**53)
+
+    def _laplace_noise(self, scale: float, size: int) -> np.ndarray:
+        """
+        ``size`` samples from Laplace(0, scale), built as the difference of two
+        i.i.d. Exp(scale) variates. This reproduces the exact distribution while
+        avoiding the infinities inverse-CDF sampling hits at the tails.
+        """
+        # Exp(mean=scale) = -scale * ln(1 - u); the difference of two is Laplace.
+        u1 = self._uniforms(size)
+        u2 = self._uniforms(size)
+        return scale * (np.log1p(-u2) - np.log1p(-u1))
 
     def apply_dataframe(self, df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
         missing = [c for c in columns if c not in df.columns]
@@ -214,7 +251,7 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
         scale = (hi - lo) / self.epsilon
         noise = pl.Series(
             series.name,
-            np.random.laplace(0.0, scale, size=series.len()),
+            self._laplace_noise(scale, series.len()),
             dtype=pl.Float64,
         )
         return (clamped + noise).clip(lo, hi).round(2)
@@ -235,10 +272,11 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
         true_idx = np.array([val_to_idx.get(v, -1) for v in values], dtype=np.int64)
         m = true_idx.shape[0]
 
-        keep = np.random.random(m) < p_keep
+        keep = self._uniforms(m) < p_keep
         # Draw uniformly from the other n-1 values: sample an index in [0, n-2]
-        # and skip over the true index so it can never be re-selected.
-        drawn = np.random.randint(0, n - 1, size=m)
+        # and skip over the true index so it can never be re-selected. Uniforms
+        # are in [0, 1), so floor(u * (n-1)) lands in [0, n-2].
+        drawn = np.floor(self._uniforms(m) * (n - 1)).astype(np.int64)
         shifted = np.where(drawn < true_idx, drawn, drawn + 1)
 
         # Only rows that are in the domain and not kept get replaced.

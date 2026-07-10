@@ -36,9 +36,19 @@ def cleanup_generated_files():
 
 
 @pytest.fixture(autouse=True)
-def seeded_random():
-    """Make the randomised mechanisms deterministic per test."""
-    np.random.seed(12345)
+def seeded_random(monkeypatch):
+    """
+    Make the DP mechanisms deterministic per test by injecting a seeded RNG.
+
+    Production draws noise from the OS CSPRNG (os.urandom), which can't be
+    seeded, so tests override the strategy's default RNG with a seeded numpy
+    Generator instead.
+    """
+    monkeypatch.setattr(
+        DifferentialPrivacyMasking,
+        "_default_rng",
+        staticmethod(lambda: np.random.default_rng(12345)),
+    )
     yield
 
 
@@ -98,10 +108,13 @@ class TestDifferentialPrivacyNumeric:
         values = list(range(0, 1000))
         df = _df_num({"x": values})
 
-        np.random.seed(7)
-        low_priv = DifferentialPrivacyMasking(epsilon=5.0).apply_dataframe(df, ["x"])
-        np.random.seed(7)
-        high_priv = DifferentialPrivacyMasking(epsilon=0.1).apply_dataframe(df, ["x"])
+        # Same seeded uniforms for both, so only epsilon (the noise scale) differs.
+        low_priv = DifferentialPrivacyMasking(
+            epsilon=5.0, rng=np.random.default_rng(7)
+        ).apply_dataframe(df, ["x"])
+        high_priv = DifferentialPrivacyMasking(
+            epsilon=0.1, rng=np.random.default_rng(7)
+        ).apply_dataframe(df, ["x"])
 
         orig = df["x"].cast(pl.Float64)
         dist_low = (low_priv["x"] - orig).abs().mean()
@@ -134,6 +147,21 @@ class TestDifferentialPrivacyNumeric:
         # range). With explicit bounds it gets real Laplace noise instead.
         assert any(v != 50.0 for v in out)
         assert all(0.0 <= v <= 100.0 for v in out)
+
+
+class TestDifferentialPrivacySecureRandomness:
+    """The production path must draw noise from the OS CSPRNG, not a PRNG."""
+
+    def test_os_urandom_path_perturbs_within_range(self):
+        """Force the secure branch (rng=None) and confirm it produces valid noise."""
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        strategy._rng = None  # bypass the seeded test RNG -> real os.urandom
+        df = _df_num({"age": [10, 20, 30, 40, 50, 60, 70, 80]})
+        out = strategy.apply_dataframe(df, ["age"])["age"].to_list()
+        assert len(out) == 8
+        assert all(10 <= v <= 80 for v in out)
+        # os.urandom is non-deterministic: values should actually be perturbed.
+        assert any(v not in (10, 20, 30, 40, 50, 60, 70, 80) for v in out)
 
 
 class TestDifferentialPrivacyCategorical:
