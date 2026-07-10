@@ -52,21 +52,16 @@ async def test_login_invalid_password(client: AsyncClient, test_user):
     assert data["error"]["code"] == "unauthorized"
 
 @pytest.mark.asyncio
-async def test_refresh_token_flow(client: AsyncClient, test_user):
-    # Login to obtain refresh token
+async def test_refresh_token_flow(client: AsyncClient, test_user, mock_redis): # ◄ Adicionado mock_redis
     login_res = await client.post(
         "/api/v1/auth/login",
         json={"email": "test@example.com", "password": "password123"}
     )
-
-    assert login_res.status_code == 200, f"Login failed: {login_res.text}"
+    assert login_res.status_code == 200
 
     login_data = login_res.json()
-    assert "refresh_token" in login_data, "Response missing refresh_token"
-
     refresh_token = login_data["refresh_token"]
 
-    # Use refresh token to obtain new access token
     response = await client.post(
         "/api/v1/auth/refresh-token",
         json={"refresh_token": refresh_token}
@@ -283,8 +278,8 @@ async def test_login_pending_user_returns_descriptive_message(client: AsyncClien
     assert response.json()["error"]["message"] == "Account not activated. Please check your email."
 
 @pytest.mark.asyncio
-async def test_redis_fail_open_allows_refresh(client: AsyncClient, test_user):
-    """Covers: If Redis throws an error during refresh token validation, Fail-Open permits the request"""
+async def test_redis_fail_closed_denies_refresh(client: AsyncClient, test_user):
+    """Garante que se o Redis falhar, o sistema adota uma postura Fail-Closed (401)"""
     login_res = await client.post("/api/v1/auth/login", json={"email": "test@example.com", "password": "password123"})
     data = login_res.json()
 
@@ -295,8 +290,7 @@ async def test_redis_fail_open_allows_refresh(client: AsyncClient, test_user):
 
         refresh_res = await client.post("/api/v1/auth/refresh-token", json={"refresh_token": data["refresh_token"]})
         
-        assert refresh_res.status_code == 200
-        assert "access_token" in refresh_res.json()
+        assert refresh_res.status_code == 401
 
 
 @pytest.mark.asyncio
@@ -477,16 +471,16 @@ async def test_reset_password_token_is_single_use(client: AsyncClient, mock_redi
     assert second_res.status_code in (400, 401)
 
 @pytest.mark.asyncio
-async def test_change_password_returned_tokens_are_valid_immediately(client: AsyncClient):
+async def test_change_password_returned_tokens_are_valid_immediately(client: AsyncClient, mock_redis):
     async with async_session_test() as session:
         user = await create_user(session, "fresh_session@test.com", UserStatus.ACTIVE)
-
+	
     login_res = await client.post(
         "/api/v1/auth/login",
         json={"email": "fresh_session@test.com", "password": "password123"}
     )
     old_tokens = login_res.json()
-
+	
     change_res = await client.post(
         "/api/v1/users/change-password",
         json={
@@ -498,10 +492,10 @@ async def test_change_password_returned_tokens_are_valid_immediately(client: Asy
     )
     assert change_res.status_code == 200
     new_tokens = change_res.json()
-
+	
     me_res = await client.get(
         "/api/v1/users/me",
         headers={"Authorization": f"Bearer {new_tokens['access_token']}"}
     )
-    
+	
     assert me_res.status_code == 200

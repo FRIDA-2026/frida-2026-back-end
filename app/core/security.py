@@ -211,16 +211,14 @@ async def assert_token_not_invalidated(user_id: int, token_iat: int) -> None:
     """
     Raise AuthenticationException if the token was issued before the
     'tokens_valid_after' timestamp recorded for this user.
-    Silently passes if Redis is unavailable.
     """
     try:
         redis = await redis_client.get_client()
         raw = await redis.get(f"tokens_valid_after:{user_id}")
-        if raw and token_iat < float(raw):
+        if raw and token_iat < int(float(raw)):
             raise AuthenticationException("Token revoked")
     except AuthenticationException:
         raise
-    except Exception:
-        logger.error(
-            "Redis error while checking tokens_valid_after for user %s", user_id, exc_info=True
-        )
+    except Exception as e:
+        logger.critical(f"Redis error while checking tokens_valid_after for user {user_id}: {e}", exc_info=True)
+        raise AuthenticationException("Authentication service temporarily unavailable.")

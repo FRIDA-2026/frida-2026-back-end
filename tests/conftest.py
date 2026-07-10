@@ -137,7 +137,7 @@ class FakeRedis:
         return True 
  
  
-@pytest.fixture
+@pytest.fixture(autouse=True)
 async def mock_redis(monkeypatch):
     fake_redis = FakeRedis()
  

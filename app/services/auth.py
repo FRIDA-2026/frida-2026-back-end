@@ -104,7 +104,8 @@ class AuthService:
             except AuthenticationException:
                 raise
             except Exception as e:
-                logger.error(f"Redis error during refresh token validation: {e}")
+                    logger.critical(f"Redis error during refresh token validation: {e}")
+                    raise AuthenticationException("Authentication service temporarily unavailable.")
 
         # user integrity check in the database
         user = await self.repository.get_by_id(int(payload.sub))
