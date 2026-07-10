@@ -1,8 +1,11 @@
 import math
 import secrets
 import polars as pl
+from pydantic import BaseModel, Field, field_validator
+
 from app.services.strategies.base import DatasetMaskingStrategy, register_strategy
-from pydantic import BaseModel, Field
+
+EPSILON_MAX = 20.0
 
 # Cryptographically secure RNG
 _rng = secrets.SystemRandom()
@@ -15,22 +18,38 @@ NUMERIC_DTYPES = (
 
 
 class DifferentialPrivacyParams(BaseModel):
-    epsilon: float = Field(gt=0)
+    epsilon: float = Field(gt=0, le=EPSILON_MAX)
+    # Optional public, data-independent bounds per numeric column
+    bounds: dict[str, tuple[float, float]] | None = None
+
+    @field_validator("bounds")
+    @classmethod
+    def _validate_bounds(cls, v):
+        if v:
+            for col, (lo, hi) in v.items():
+                if hi <= lo:
+                    raise ValueError(
+                        f"bounds for column '{col}' must have lower < upper, got [{lo}, {hi}]"
+                    )
+        return v
 
 
 @register_strategy("differential_privacy")
 class DifferentialPrivacyMasking(DatasetMaskingStrategy):
     """
-    Differential Privacy via the Laplace Mechanism.
+    Differential Privacy-style perturbation: the Laplace Mechanism for numeric
+    columns and Randomised Response for categorical columns.
 
     For each selected column:
       - Numerical columns are perturbed with Laplace noise of scale
-        ``sensitivity / epsilon``, where ``sensitivity`` is the column's global
-        range (max - min). The noisy value is clipped back to [min, max] and
-        rounded to 2 decimals.
-      - Categorical columns are perturbed with randomised response: the true
-        value is kept with probability ``e^epsilon / (e^epsilon + k - 1)``,
-        otherwise a value is drawn uniformly from the other k-1 values.
+        ``(hi - lo) / epsilon``. The bounds ``[lo, hi]`` come from the per-column
+        ``bounds`` argument when provided, and otherwise fall back to the
+        column's observed min/max. Values are clamped to ``[lo, hi]`` before and
+        after adding noise, and rounded to 2 decimals.
+      - Categorical columns are perturbed with randomised response over the
+        observed set of distinct values: the true value is kept with probability
+        ``e^epsilon / (e^epsilon + k - 1)``, otherwise a value is drawn uniformly
+        from the other k-1 values.
 
     A lower epsilon means stronger privacy (more noise / more randomisation).
     """
@@ -41,9 +60,10 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
         "display_name": "Differential Privacy (Laplace)",
         "description": (
             "Differential privacy-style perturbation. Numerical columns receive Laplace noise "
-            "scaled by (column range) / epsilon; categorical columns are perturbed "
-            "via randomised response. Lower epsilon means stronger privacy and more "
-            "noise."
+            "scaled by (range) / epsilon; categorical columns are perturbed via randomised "
+            "response. Lower epsilon means stronger privacy and more noise. Provide public "
+            "per-column bounds for a data-independent sensitivity; otherwise the observed "
+            "min/max is used as a heuristic fallback without a formal DP guarantee."
         ),
         "type": "dataset",
         "params": [
@@ -52,13 +72,26 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
                 "type": "float",
                 "required": True,
                 "description": "Privacy budget. Lower values mean stronger privacy and more noise.",
-                "constraints": {"gt": 0},
+                "constraints": {"gt": 0, "le": EPSILON_MAX},
+            },
+            {
+                "name": "bounds",
+                "type": "object",
+                "required": False,
+                "description": (
+                    "Optional public, data-independent bounds per numeric column, as "
+                    "{\"column\": [lower, upper]}. When provided, the Laplace sensitivity uses "
+                    "these bounds (a proper DP mechanism). When omitted, sensitivity falls back "
+                    "to the column's observed min/max, which is data-dependent and carries no "
+                    "formal DP guarantee."
+                ),
             },
         ],
     }
 
-    def __init__(self, epsilon: float):
+    def __init__(self, epsilon: float, bounds: dict[str, tuple[float, float]] | None = None):
         self.epsilon = epsilon
+        self.bounds = bounds
 
     def apply_dataframe(self, df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
         missing = [c for c in columns if c not in df.columns]
@@ -78,14 +111,27 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
         return df.with_columns(new_columns)
 
     def _laplace_column(self, series: pl.Series) -> pl.Series:
-        """Perturb a numerical column with Laplace noise, clipped to its range."""
+        """
+        Perturb a numerical column with Laplace noise, clamped to ``[lo, hi]``.
+
+        The sensitivity hi - lo comes from public per-column bounds when
+        supplied; otherwise it falls back to the observed min/max — a
+        data-dependent heuristic without a formal DP guarantee.
+        """
         floats = series.cast(pl.Float64)
-        lo = floats.min()
-        hi = floats.max()
+
+        bound = self.bounds.get(series.name) if self.bounds else None
+        if bound is not None:
+            lo, hi = bound
+        else:
+            lo = floats.min()
+            hi = floats.max()
 
         # All-null or a single distinct value: no range to perturb over.
         if lo is None or hi is None or hi <= lo:
             return floats
+
+        clamped = floats.clip(lo, hi)
 
         scale = (hi - lo) / self.epsilon
         noise = pl.Series(
@@ -93,7 +139,7 @@ class DifferentialPrivacyMasking(DatasetMaskingStrategy):
             [self._laplace_noise(scale) for _ in range(series.len())],
             dtype=pl.Float64,
         )
-        return (floats + noise).clip(lo, hi).round(2)
+        return (clamped + noise).clip(lo, hi).round(2)
 
     def _randomised_response(self, series: pl.Series) -> pl.Series:
         """Perturb a categorical column with randomised response."""

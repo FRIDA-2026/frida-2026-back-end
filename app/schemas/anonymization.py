@@ -1,8 +1,11 @@
+import json
 from pydantic import BaseModel, Field, ValidationError
 from typing import List, Any
 from fastapi import Form
 
 from app.core.exceptions import ValidationException
+
+EPSILON_MAX = 20.0
 
 class MaskingConfig(BaseModel):
     method: str
@@ -55,18 +58,34 @@ class KAnonymityRequest(BaseModel):
 
 class DifferentialPrivacyRequest(BaseModel):
     columns: List[str]
-    epsilon: float = Field(gt=0)
+    epsilon: float = Field(gt=0, le=EPSILON_MAX)
+    # Optional public, data-independent bounds per numeric column.
+    bounds: dict[str, tuple[float, float]] | None = None
 
     @classmethod
     def as_form(
         cls,
         columns: List[str] = Form(...),
         epsilon: float = Form(...),
+        bounds: str | None = Form(None),
     ):
+        try:
+            parsed_bounds = json.loads(bounds) if bounds else None
+        except json.JSONDecodeError as e:
+            raise ValidationException(
+                message="Invalid params for Differential Privacy.",
+                details=[
+                    {
+                        "field": "bounds",
+                        "message": 'bounds must be valid JSON, e.g. {"age": [0, 120]}',
+                    }
+                ],
+            ) from e
         try:
             return cls(
                 columns=parse_form_columns(columns),
                 epsilon=epsilon,
+                bounds=parsed_bounds,
             )
         except ValidationError as e:
             raise ValidationException(

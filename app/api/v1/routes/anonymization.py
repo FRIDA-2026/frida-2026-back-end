@@ -1,7 +1,8 @@
 from fastapi import APIRouter, UploadFile
+from fastapi import File, Depends
+
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
-from fastapi import File, Depends
 from app.schemas.anonymization import (
     ProportionalRequest,
     StructureAwareRequest,
@@ -115,19 +116,20 @@ async def anonymize_differential_privacy(
     """
     Upload a CSV and apply Differential Privacy.
 
-    Numerical columns receive Laplace noise scaled by (column range) / epsilon
-    (clipped to the column range, rounded to 2 decimals); categorical columns
-    are perturbed via randomised response. Lower epsilon means stronger privacy
-    and more noise.
+    Numerical columns receive Laplace noise scaled by (range) / epsilon (clamped
+    to the range, rounded to 2 decimals); categorical columns are perturbed via
+    randomised response. Lower epsilon means stronger privacy and more noise.
 
-    Loads the full DataFrame into memory. Todo: a future phase
-    will add chunk-based processing for large datasets.
+    Optionally pass public, data-independent `bounds` per numeric column (JSON,
+    e.g. `{"age": [0, 120]}`) so the Laplace sensitivity does not depend on the
+    private data. When omitted, sensitivity falls back to the observed min/max,
+    which is a heuristic without a formal DP guarantee.
     """
     return await service.submit_anonymization(
         dataset_id=dataset_id,
         file=file,
         columns=config.columns,
         method="differential_privacy",
-        params={"epsilon": config.epsilon},
+        params={"epsilon": config.epsilon, "bounds": config.bounds},
         user=current_user,
     )
