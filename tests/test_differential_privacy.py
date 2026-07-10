@@ -646,3 +646,27 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
         with pytest.raises(MalformedDatasetException):
             _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
+
+
+class TestStreamWriterCleanup:
+    """The shared streaming writer must not leak orphan files when it fails."""
+
+    def test_removes_partial_output_on_midstream_error(self):
+        """
+        A failure after the first batch has been written must leave no file
+        behind: the caller never learns output_path when the writer raises, so
+        the writer has to clean up its own partial output.
+        """
+        from app.core.exceptions import MalformedDatasetException
+        from app.tasks.dataset import _stream_masked_batches_to_csv
+
+        def batches():
+            # First batch writes fine; the stream then fails partway through.
+            yield ["a"], _df_str({"a": ["1", "2"]})
+            raise MalformedDatasetException("boom after the first batch")
+
+        before = set(glob.glob(str(settings.PROCESSED_DIR / "*")))
+        with pytest.raises(MalformedDatasetException):
+            _stream_masked_batches_to_csv(batches(), lambda df: df)
+        after = set(glob.glob(str(settings.PROCESSED_DIR / "*")))
+        assert after == before  # partial file cleaned up, no orphan left

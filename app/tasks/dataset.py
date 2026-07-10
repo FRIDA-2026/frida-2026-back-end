@@ -253,7 +253,9 @@ def _stream_masked_batches_to_csv(batches, transform) -> str:
     privacy two-pass). Handles the header-only file (writes an empty CSV carrying
     just the schema) and the fully empty file (raises), and never holds more than
     one batch in memory. The output file is only created once the first batch is
-    in hand, so a malformed/empty input raises without leaving an orphan file.
+    in hand (so an empty input raises before any file exists), and a failure
+    after writing has started removes the partial file, so a malformed input
+    never leaves an orphan behind.
     """
     iterator = iter(batches)
     try:
@@ -263,17 +265,24 @@ def _stream_masked_batches_to_csv(batches, transform) -> str:
 
     header = first[0]
     output_path = _build_output_path("anonymized")
-    with open(output_path, "wb") as out:
-        wrote_header = False
-        for _, batch_df in itertools.chain([first], iterator):
-            if batch_df is None:
-                continue
-            transform(batch_df).write_csv(out, include_header=not wrote_header)
-            wrote_header = True
+    try:
+        with open(output_path, "wb") as out:
+            wrote_header = False
+            for _, batch_df in itertools.chain([first], iterator):
+                if batch_df is None:
+                    continue
+                transform(batch_df).write_csv(out, include_header=not wrote_header)
+                wrote_header = True
 
-        if not wrote_header:
-            schema = {name: pl.Utf8 for name in header}
-            pl.DataFrame(schema=schema).write_csv(out, include_header=True)
+            if not wrote_header:
+                schema = {name: pl.Utf8 for name in header}
+                pl.DataFrame(schema=schema).write_csv(out, include_header=True)
+    except Exception:
+        try:
+            os.remove(output_path)
+        except OSError:
+            pass
+        raise
 
     if not os.path.exists(output_path):
         raise FileNotFoundException(f"Failed to create output file at {output_path}")
