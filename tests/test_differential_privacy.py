@@ -201,6 +201,21 @@ class TestDifferentialPrivacyDataFrame:
         with pytest.raises(ValueError, match="columns not found"):
             DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age", "nonexistent"])
 
+    def test_high_cardinality_categorical_fails_closed_eager(self):
+        """
+        The in-memory path must also fail on an over-cardinality categorical
+        column, so behaviour doesn't depend on file size.
+        """
+        from app.core.exceptions import HighCardinalityColumnException
+
+        strategy = DifferentialPrivacyMasking(epsilon=1.0)
+        df = _df_str({"id": ["a", "b", "c", "d", "e"]})
+        with patch(
+            "app.services.strategies.differential_privacy.MAX_CATEGORICAL_CARDINALITY", 3
+        ):
+            with pytest.raises(HighCardinalityColumnException):
+                strategy.apply_dataframe(df, ["id"])
+
     def test_row_count_preserved(self):
         df = _df_num({"age": [20, 30, 40, 50, 60]})
         result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
@@ -525,18 +540,21 @@ class TestDifferentialPrivacyStreamingHooks:
         stats = _stream_stats(strategy, df, ["col"], n_batches=2)["col"]
         assert stats["numeric"] is False
 
-    def test_high_cardinality_categorical_is_passthrough(self):
+    def test_high_cardinality_categorical_fails_closed(self):
+        """
+        A categorical column above the cardinality limit must fail the task,
+        never silently pass through unmasked (streaming path).
+        """
+        from app.core.exceptions import HighCardinalityColumnException
+
         strategy = DifferentialPrivacyMasking(epsilon=1.0)
         df = _df_str({"id": ["a", "b", "c", "d", "e"]})
 
         with patch(
-            "app.services.strategies.differential_privacy.MAX_STREAM_CARDINALITY", 3
+            "app.services.strategies.differential_privacy.MAX_CATEGORICAL_CARDINALITY", 3
         ):
-            stats = _stream_stats(strategy, df, ["id"], n_batches=2)
-
-        assert stats["id"] == {"numeric": False, "passthrough": True}
-        result = strategy.apply_with_stats(df, ["id"], stats)
-        assert result["id"].to_list() == ["a", "b", "c", "d", "e"]
+            with pytest.raises(HighCardinalityColumnException):
+                _stream_stats(strategy, df, ["id"], n_batches=2)
 
     def test_apply_with_stats_numeric_within_global_range(self):
         strategy = DifferentialPrivacyMasking(epsilon=1.0)

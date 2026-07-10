@@ -4,6 +4,7 @@ import numpy as np
 import polars as pl
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.exceptions import HighCardinalityColumnException
 from app.services.strategies.base import StreamableDatasetMaskingStrategy, register_strategy
 
 EPSILON_MAX = 20.0
@@ -15,7 +16,7 @@ NUMERIC_DTYPES = (
 )
 
 
-MAX_STREAM_CARDINALITY = 10_000
+MAX_CATEGORICAL_CARDINALITY = 10_000
 
 
 class _ColumnStat:
@@ -29,7 +30,7 @@ class _ColumnStat:
         self.lo = None
         self.hi = None
         self.distinct: set = set()
-        self.capped = False       # distinct set exceeded MAX_STREAM_CARDINALITY
+        self.capped = False       # distinct set exceeded MAX_CATEGORICAL_CARDINALITY
 
     def is_numeric(self) -> bool:
         # Numeric iff every non-null value seen parsed as a number. Mirrors the
@@ -165,6 +166,10 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
             floats = series.cast(pl.Float64)
             return {"numeric": True, "lo": floats.min(), "hi": floats.max()}
         vals = [v for v in series.unique().to_list() if v is not None]
+        # Fail closed: too many categories for randomised response to anonymise
+        # meaningfully.
+        if len(vals) > MAX_CATEGORICAL_CARDINALITY:
+            raise HighCardinalityColumnException(series.name, MAX_CATEGORICAL_CARDINALITY)
         return {"numeric": False, "vals": vals}
 
     # Two-pass processing for large files
@@ -195,7 +200,7 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
             if not stat.capped:
                 for v in non_null.unique().to_list():
                     stat.distinct.add(v)
-                    if len(stat.distinct) > MAX_STREAM_CARDINALITY:
+                    if len(stat.distinct) > MAX_CATEGORICAL_CARDINALITY:
                         stat.capped = True
                         break
 
@@ -205,9 +210,11 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
             if stat.is_numeric():
                 stats[col] = {"numeric": True, "lo": stat.lo, "hi": stat.hi}
             elif stat.capped:
-                # Too many distinct categories for randomised response to be
-                # meaningful: leave the column untouched.
-                stats[col] = {"numeric": False, "passthrough": True}
+                # Fail closed: a selected categorical column with more distinct
+                # values than we can hold can't be anonymised via randomised
+                # response. Leaving it unmasked would hand the user a file they
+                # falsely believe is safe, so refuse the whole task instead.
+                raise HighCardinalityColumnException(col, MAX_CATEGORICAL_CARDINALITY)
             else:
                 stats[col] = {"numeric": False, "vals": list(stat.distinct)}
         return stats
@@ -220,8 +227,6 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
             stat = stats[col]
             if stat["numeric"]:
                 new_columns.append(self._laplace_column(series, stat["lo"], stat["hi"]))
-            elif stat.get("passthrough"):
-                new_columns.append(series)
             else:
                 new_columns.append(self._randomised_response(series, stat["vals"]))
 
