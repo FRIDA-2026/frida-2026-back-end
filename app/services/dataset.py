@@ -307,7 +307,7 @@ class DatasetService:
                 
             # prepare audit log entry before deletion
             audit_log = AuditLog(
-                action=AuditAction.DATASET_HARD_DELETE.value,
+                action=AuditAction.DATASET_HARD_DELETE,
                 user_id=user.id,
                 target_id=dataset.id,
                 target_name=dataset.title,
