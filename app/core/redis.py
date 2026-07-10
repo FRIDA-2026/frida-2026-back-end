@@ -27,6 +27,25 @@ class RedisClient:
         if self.client is None:
             await self.connect()
         return self.client
+    
+    async def is_rate_limited(self, action: str, identifier: str, expires: int = 60) -> bool:
+        """
+        Checks if a specific action is on cooldown for a given identifier (e.g., email).
+        If not, sets the cooldown lock.
+        Returns True if the action is currently rate-limited (on cooldown).
+        """
+        try:
+            client = await self.get_client()
+            key = f"cooldown:{action}:{identifier}"
+            was_set = await client.set(key, "1", ex=expires, nx=True)
+            return was_set is None
+
+        except Exception as e:
+            logger.error(
+                f"Redis error during rate limiting for action '{action}'. Failing open.", 
+                exc_info=True
+            )
+            return False
 
 redis_client = RedisClient()
 

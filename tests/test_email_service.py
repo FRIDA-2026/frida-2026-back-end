@@ -2,68 +2,70 @@ import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 from app.services.email import EmailService
 
-# Tests call EmailService.send_activation_email directly because email sending
-# happens in a BackgroundTask and depends on external SMTP configuration.
+@pytest.fixture
+def valid_email_settings():
+    """Mocka e retorna as configurações de email válidas como padrão para os testes."""
+    with patch("app.services.email.settings") as mock_settings:
+        mock_settings.MAIL_SERVER = "smtp.test.com"
+        mock_settings.MAIL_USERNAME = "user"
+        mock_settings.MAIL_PASSWORD = "pass"
+        mock_settings.MAIL_FROM = "from@test.com"
+        mock_settings.MAIL_PORT = 587
+        mock_settings.MAIL_FROM_NAME = "Test"
+        mock_settings.MAIL_STARTTLS = True
+        mock_settings.MAIL_SSL_TLS = False
+        mock_settings.USE_CREDENTIALS = True
+        mock_settings.VALIDATE_CERTS = True
+        mock_settings.FRONTEND_URL = "http://localhost:3000"
+        yield mock_settings
+
+
+@pytest.fixture
+def mock_fastmail():
+    """Mocka a classe FastMail e retorna a instância simulada para validação de chamadas."""
+    with patch("app.services.email.FastMail") as mock_fastmail_class:
+        mock_fm_instance = MagicMock()
+        mock_fm_instance.send_message = AsyncMock(return_value=None)
+        mock_fastmail_class.return_value = mock_fm_instance
+        yield mock_fm_instance
 
 @pytest.mark.asyncio
-async def test_send_activation_email_not_configured():
-    with patch("app.services.email.settings") as mock_settings:
-        mock_settings.MAIL_SERVER = None
-        mock_settings.MAIL_USERNAME = None
-        mock_settings.MAIL_PASSWORD = None
-        mock_settings.MAIL_FROM = None
+async def test_send_activation_email_not_configured(valid_email_settings):
+    valid_email_settings.MAIL_SERVER = None
 
-        result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
-
+    result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
     assert result is False
 
 
 @pytest.mark.asyncio
-async def test_send_activation_email_success():
-    with patch("app.services.email.settings") as mock_settings:
-        mock_settings.MAIL_SERVER = "smtp.test.com"
-        mock_settings.MAIL_USERNAME = "user"
-        mock_settings.MAIL_PASSWORD = "pass"
-        mock_settings.MAIL_FROM = "from@test.com"
-        mock_settings.MAIL_PORT = 587
-        mock_settings.MAIL_FROM_NAME = "Test"
-        mock_settings.MAIL_STARTTLS = True
-        mock_settings.MAIL_SSL_TLS = False
-        mock_settings.USE_CREDENTIALS = True
-        mock_settings.VALIDATE_CERTS = True
-        mock_settings.FRONTEND_URL = "http://localhost:3000"
-
-        with patch("app.services.email.FastMail") as mock_fastmail:
-            mock_fm_instance = MagicMock()
-            mock_fm_instance.send_message = AsyncMock(return_value=None)
-            mock_fastmail.return_value = mock_fm_instance
-
-            result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
-
+async def test_send_activation_email_success(valid_email_settings, mock_fastmail):
+    result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
+    
     assert result is True
-    mock_fm_instance.send_message.assert_called_once()
+    mock_fastmail.send_message.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_send_activation_email_smtp_failure():
-    with patch("app.services.email.settings") as mock_settings:
-        mock_settings.MAIL_SERVER = "smtp.test.com"
-        mock_settings.MAIL_USERNAME = "user"
-        mock_settings.MAIL_PASSWORD = "pass"
-        mock_settings.MAIL_FROM = "from@test.com"
-        mock_settings.MAIL_PORT = 587
-        mock_settings.MAIL_FROM_NAME = "Test"
-        mock_settings.MAIL_STARTTLS = True
-        mock_settings.MAIL_SSL_TLS = False
-        mock_settings.USE_CREDENTIALS = True
-        mock_settings.VALIDATE_CERTS = True
-        mock_settings.FRONTEND_URL = "http://localhost:3000"
+async def test_send_activation_email_smtp_failure(valid_email_settings, mock_fastmail):
+    mock_fastmail.send_message.side_effect = Exception("SMTP error")
+    
+    result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
+    assert result is False
 
-        with patch("app.services.email.FastMail") as mock_fastmail:
-            mock_fm_instance = MagicMock()
-            mock_fm_instance.send_message = AsyncMock(side_effect=Exception("SMTP error"))
-            mock_fastmail.return_value = mock_fm_instance
+@pytest.mark.asyncio
+async def test_send_password_reset_email_success(valid_email_settings, mock_fastmail):
+    result = await EmailService.send_password_reset_email("reset@example.com", "token_reset_123", "John", "Doe")
 
-            result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
+    assert result is True
+    mock_fastmail.send_message.assert_called_once()
+    
+    call_args = mock_fastmail.send_message.call_args
+    assert call_args[1]["template_name"] == "password_reset.html"
 
+
+@pytest.mark.asyncio
+async def test_send_password_reset_email_not_configured(valid_email_settings):
+    valid_email_settings.MAIL_SERVER = None
+
+    result = await EmailService.send_password_reset_email("reset@example.com", "token_reset_123", "John", "Doe")
     assert result is False

@@ -68,6 +68,7 @@ REFRESH_TOKEN_EXPIRE_MINUTES=
 DEBUG=False
 APP_ENV=docker
 RUN_SEED_DATA=False
+RELOAD=False
 
 DB=
 DB_USER=
@@ -88,9 +89,9 @@ VALIDATE_CERTS=True
 
 CELERY_BROKER_URL=
 CELERY_RESULT_BACKEND=
+REDIS_URL=
 
 FRONTEND_URL=
-BACKEND_URL=
 ```
 
 Adjust the values according to your database and SMTP configuration.

@@ -10,5 +10,7 @@ class Token(BaseModel):
 class TokenPayload(BaseModel):
     sub: str  
     role: Optional[UserRole] = None
-    type: Literal["access", "refresh","email_verification"]
+    type: Literal["access", "refresh", "email_verification", "password_reset"]
     jti: Optional[str] = None
+    iat: Optional[int] = None
+    exp: Optional[int] = None

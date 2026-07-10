@@ -7,7 +7,7 @@ import pytest
 import tempfile
 import os
 from httpx import AsyncClient
-
+from pathlib import Path
 from app.core.config import settings
 from app.models.dataset import Dataset, DatasetStatus
 from app.core.exceptions import DatasetValidationException, EntityNotFoundException
@@ -31,21 +31,22 @@ class TestDatasetDownloadService:
                 owners_number=0,
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
-                status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test_download.csv"
+                
+                status=DatasetStatus.PROCESSED.value, 
+                file_path="/tmp/test_download.csv" 
             )
             session.add(dataset)
             await session.commit()
             await session.refresh(dataset)
             
-            # Mock the Path.exists() method to return True
             from unittest.mock import patch
             with patch("pathlib.Path.exists", return_value=True):
                 service = make_dataset_service(session)
                 
                 file_path, filename = await service.download_dataset(dataset.id, test_user)
+                expected_path = "/tmp/test_download.csv"
                 
-                assert file_path == "/tmp/test_download.csv"
+                assert Path(file_path) == Path(expected_path)
                 assert "Download_Test_Dataset" in filename
                 assert filename.endswith(".csv")
 
