@@ -105,6 +105,33 @@ class TestDifferentialPrivacyNumeric:
         dist_high = (high_priv["x"] - orig).abs().mean()
         assert dist_high > dist_low
 
+    def test_explicit_bounds_clamp_output(self):
+        """
+        Public per-column bounds define the clamp range (data-independent),
+        regardless of the column's actual min/max.
+        """
+        df = _df_num({"x": [0.0, 25.0, 50.0, 75.0, 100.0]})
+        result = DifferentialPrivacyMasking(
+            epsilon=2.0, bounds={"x": (40.0, 60.0)}
+        ).apply_dataframe(df, ["x"])
+        out = result["x"].to_list()
+        assert all(40.0 <= v <= 60.0 for v in out)
+
+    def test_explicit_bounds_ignore_observed_range(self):
+        """
+        With bounds wider than the data, the sensitivity/scale comes from the
+        public bounds — so noisy values can leave the observed [min, max].
+        """
+        df = _df_num({"x": [50.0] * 200})
+        result = DifferentialPrivacyMasking(
+            epsilon=0.5, bounds={"x": (0.0, 100.0)}
+        ).apply_dataframe(df, ["x"])
+        out = result["x"].to_list()
+        # A constant column would be untouched under the min/max fallback (no
+        # range). With explicit bounds it gets real Laplace noise instead.
+        assert any(v != 50.0 for v in out)
+        assert all(0.0 <= v <= 100.0 for v in out)
+
 
 class TestDifferentialPrivacyCategorical:
 
@@ -201,6 +228,23 @@ class TestDifferentialPrivacyRegistry:
     def test_params_schema_accepts_positive_epsilon(self):
         assert DifferentialPrivacyParams(epsilon=0.5).epsilon == 0.5
 
+    def test_params_schema_rejects_epsilon_above_max(self):
+        """epsilon above the safe cap (would overflow math.exp) is rejected."""
+        with pytest.raises(ValidationError):
+            DifferentialPrivacyParams(epsilon=25.0)
+
+    def test_params_schema_accepts_epsilon_at_max(self):
+        assert DifferentialPrivacyParams(epsilon=20.0).epsilon == 20.0
+
+    def test_params_schema_accepts_valid_bounds(self):
+        params = DifferentialPrivacyParams(epsilon=1.0, bounds={"age": [0, 120]})
+        assert params.bounds == {"age": (0.0, 120.0)}
+
+    def test_params_schema_rejects_inverted_bounds(self):
+        """bounds with lower >= upper are rejected."""
+        with pytest.raises(ValidationError):
+            DifferentialPrivacyParams(epsilon=1.0, bounds={"age": [120, 0]})
+
 
 class TestDifferentialPrivacyEndpoint:
 
@@ -236,6 +280,59 @@ class TestDifferentialPrivacyEndpoint:
         file_content = b"name,age\nAlice,30"
         files = {"file": ("test.csv", file_content, "text/csv")}
         data = {"columns": "age", "epsilon": "0"}
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
+            headers=normal_user_token_headers,
+            files=files,
+            data=data,
+        )
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_submit_epsilon_above_max(self, client, db_dataset, normal_user_token_headers):
+        """epsilon above the safe cap must be rejected with 400."""
+        file_content = b"name,age\nAlice,30"
+        files = {"file": ("test.csv", file_content, "text/csv")}
+        data = {"columns": "age", "epsilon": "25"}
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
+            headers=normal_user_token_headers,
+            files=files,
+            data=data,
+        )
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_submit_with_bounds(self, client, db_dataset, normal_user_token_headers):
+        """A valid explicit-bounds request is accepted and dispatched."""
+        with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
+             patch("app.services.anonymization.generate_and_store_key") as mock_key:
+
+            mock_key.return_value = os.urandom(32)
+
+            file_content = b"name,age,city\nAlice,30,SP\nBob,45,RJ\nCarol,25,BH"
+            files = {"file": ("test.csv", file_content, "text/csv")}
+            data = {"columns": "age", "epsilon": "1.0", "bounds": '{"age": [0, 120]}'}
+
+            response = await client.post(
+                f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
+                headers=normal_user_token_headers,
+                files=files,
+                data=data,
+            )
+
+        assert response.status_code == 200
+        mock_chain.assert_called_once()
+        assert mock_chain.call_args.kwargs["params"]["bounds"] == {"age": (0.0, 120.0)}
+
+    @pytest.mark.asyncio
+    async def test_submit_invalid_bounds_json(self, client, db_dataset, normal_user_token_headers):
+        """Malformed bounds JSON must be rejected with 400."""
+        file_content = b"name,age\nAlice,30"
+        files = {"file": ("test.csv", file_content, "text/csv")}
+        data = {"columns": "age", "epsilon": "1.0", "bounds": "not-json"}
 
         response = await client.post(
             f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
@@ -335,3 +432,15 @@ class TestDifferentialPrivacyTaskRouting:
         strategy = strategy_cls(**config.params)
         assert isinstance(strategy, DifferentialPrivacyMasking)
         assert strategy.epsilon == 2.0
+
+    def test_bounds_round_trip_through_masking_config(self):
+        """
+        bounds survive a MaskingConfig round-trip (as they would after Celery's
+        JSON serialization, where tuples arrive as lists) and build the strategy.
+        """
+        config = MaskingConfig(
+            method="differential_privacy",
+            params={"epsilon": 1.0, "bounds": {"age": [0, 120]}},
+        )
+        strategy = MaskingRegistry.get(config.method)(**config.params)
+        assert strategy.bounds == {"age": [0, 120]}
