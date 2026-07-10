@@ -386,13 +386,6 @@ class TestDatasetsAPI:
         
         assert response.status_code == 401
 
-
-
-
-
-
-
-
     @pytest.mark.asyncio
     async def test_upload_image_api(self, client: AsyncClient, auth_headers, db_dataset):
         """Test: POST /datasets/{id}/image"""
