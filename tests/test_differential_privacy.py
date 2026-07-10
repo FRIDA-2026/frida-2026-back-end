@@ -563,6 +563,41 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         # Categorical column stays within the global domain.
         assert set(result["city"].to_list()) <= {"SP", "RJ", "BH"}
 
+    def test_streaming_honours_public_bounds(self, tmp_path, monkeypatch):
+        """
+        Public per-column bounds must flow through the two-pass streaming path,
+        overriding the observed min/max used for sensitivity.
+
+        The age column is constant (50), so under the observed-range fallback it
+        has no range and would be left untouched. With explicit wider bounds the
+        Laplace scale comes from those bounds instead, so values actually get
+        perturbed while staying clipped to the bounds — proving the override
+        reaches _laplace_column even in streaming mode.
+        """
+        monkeypatch.setattr(settings, "STREAM_BATCH_SIZE", 2)
+
+        key = os.urandom(32)
+        enc_path = str(tmp_path / "data.csv.enc")
+        _encrypt_csv_to_file(
+            enc_path,
+            "name,age\nAlice,50\nBob,50\nCarol,50\nDave,50\nEve,50\nFrank,50\n",
+            key,
+        )
+
+        config = MaskingConfig(
+            method="differential_privacy",
+            params={"epsilon": 0.5, "bounds": {"age": [0, 100]}},
+        )
+        output_path = _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
+
+        result = pl.read_csv(output_path)
+        ages = result["age"].to_list()
+        assert len(ages) == 6
+        # Bounds drive the sensitivity, so a constant column still gets noise...
+        assert any(a != 50.0 for a in ages)
+        # ...and every value stays clipped to the public bounds.
+        assert all(0.0 <= a <= 100.0 for a in ages)
+
     def test_streaming_preserves_empty_numeric_cells_as_null(self, tmp_path, monkeypatch):
         monkeypatch.setattr(settings, "STREAM_BATCH_SIZE", 2)
 
