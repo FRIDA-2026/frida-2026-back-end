@@ -324,18 +324,29 @@ class DatasetService:
                 self.repository.db.add(audit_log) 
                 await self.repository.db.commit()
 
-                # cleanup files after commit to ensure database integrity
-                if image_to_delete:
-                    await self._remove_file(image_to_delete)
-                if dataset_file_to_delete:
-                    await self._remove_file(dataset_file_to_delete)
-
-                return GenericMessage(message="Dataset and all associated files have been permanently deleted.")
-
             except Exception as e:
                 await self.repository.db.rollback()
                 logger.error(f"Critical Database Error during hard deletion of dataset {dataset_id}: {e}")
                 raise InternalServerException("Hard Deletion failed.")
+
+            # Cleanup failures are non-critical after commit and should not fail the request.
+            if image_to_delete:
+                try:
+                    await self._remove_file(image_to_delete)
+                except Exception as e:
+                    logger.warning(
+                        f"Dataset {dataset_id} deleted from DB, but failed to remove image file '{image_to_delete}': {e}"
+                    )
+
+            if dataset_file_to_delete:
+                try:
+                    await self._remove_file(dataset_file_to_delete)
+                except Exception as e:
+                    logger.warning(
+                        f"Dataset {dataset_id} deleted from DB, but failed to remove dataset file '{dataset_file_to_delete}': {e}"
+                    )
+
+            return GenericMessage(message="Dataset and all associated files have been permanently deleted.")
 
 
 
