@@ -10,6 +10,7 @@ from app.core.exceptions import (
     FileNotFoundException,
     ColumnsNotFoundException,
     MalformedDatasetException,
+    DatasetValidationException,
 )
 from app.schemas.anonymization import MaskingConfig
 from app.services.strategies.base import MaskingRegistry, MaskingStrategy, DatasetMaskingStrategy
@@ -125,6 +126,13 @@ def anonymize_and_persist_task(
         # independent, so large files are masked batch-by-batch to bound memory.
         is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
         file_size_mb = process_result.get("file_size_mb", 0)
+
+        # Pre-flight memory guard: dataset-level strategies (k-anonymity) load
+        # the full DataFrame. CSV strings inflate ~10x in Polars memory, so
+        # reject files whose estimated memory exceeds the Polars budget.
+        if is_dataset_level:
+            _check_memory_budget(file_size_mb, method, dataset_id)
+
         use_streaming = (
             not is_dataset_level
             and file_size_mb >= settings.LARGE_DATASET_THRESHOLD_MB
@@ -392,3 +400,34 @@ def _safe_remove(path: str | None, dataset_id: int) -> None:
             logger.info(f"Dataset {dataset_id}: File removed {path}")
     except OSError as e:
         logger.warning(f"Dataset {dataset_id}: Failed to remove file {path}: {e}")
+
+
+def _check_memory_budget(
+    file_size_mb: float,
+    method: str,
+    dataset_id: int,
+) -> None:
+    """
+    Reject dataset-level anonymization jobs whose estimated in-memory size
+    exceeds the Polars memory budget.
+
+    CSV strings inflate ~12x in a Polars DataFrame (columnar metadata +
+    string heap). This is a heuristic, not exact — it errs on the safe side
+    to prevent OOM crashes on the worker.
+    """
+    CSV_TO_POLARS_INFLATION = 12
+    estimated_mb = file_size_mb * CSV_TO_POLARS_INFLATION
+    budget_mb = settings.POLARS_MAX_MEMORY_MB
+
+    if estimated_mb > budget_mb:
+        raise DatasetValidationException(
+            f"Dataset too large for {method}. "
+            f"Estimated in-memory size: ~{estimated_mb:.0f} MB "
+            f"(Polars budget: {budget_mb} MB). "
+            f"Try a column-level algorithm (proportional / structure-aware) instead."
+        )
+
+    logger.info(
+        f"Dataset {dataset_id}: Memory budget OK — "
+        f"estimated ~{estimated_mb:.0f} MB / {budget_mb} MB"
+    )

@@ -2,6 +2,13 @@ from celery import Celery
 from kombu import Queue, Exchange
 from app.core.config import settings
 
+# Set Polars memory cap to prevent OOM on medium datasets.
+import os
+os.environ.setdefault(
+    "POLARS_MAX_MEMORY_MB",
+    str(settings.POLARS_MAX_MEMORY_MB),
+)
+
 celery_app = Celery(
     "dataset_processor",
     broker=settings.CELERY_BROKER_URL,
