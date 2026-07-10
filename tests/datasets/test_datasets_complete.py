@@ -361,7 +361,7 @@ class TestDatasetsAPI:
         payload = {"password": "password123"}
 
         response = await client.request(
-            "DELETE", 
+            "DELETE",
             f"{settings.API_V1_STR}/datasets/{db_dataset.id}",
             json=payload,
             headers=auth_headers
