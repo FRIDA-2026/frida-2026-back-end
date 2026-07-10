@@ -1,5 +1,4 @@
 import io
-import csv
 import polars as pl
 import os
 import logging
@@ -217,10 +216,9 @@ def _apply_masking_streaming(
     """
     Masks a column-level strategy in a memory-bounded streaming pass.
 
-    Reads the decrypted CSV record by record (quote-safe, via the csv module),
-    masks it in batches of ``settings.STREAM_BATCH_SIZE`` rows, and appends each
-    masked batch to the output file. Only one batch is ever held in memory, so a
-    multi-GB upload doesn't require multi-GB of RAM.
+    Reads the decrypted CSV through Polars native batched reader, masks each
+    batch, and appends to the output file. Only one batch is ever held in
+    memory, so a multi-GB upload doesn't require multi-GB of RAM.
 
     Plaintext is never written to disk: decryption stays in memory and only the
     already-anonymized output is persisted.
@@ -231,35 +229,40 @@ def _apply_masking_streaming(
 
     with open(file_path, "rb") as f:
         reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
-        text = io.TextIOWrapper(reader, encoding="utf-8", newline="")
-        csv_reader = csv.reader(text)
 
         try:
-            header = next(csv_reader)
-        except StopIteration:
+            batched_reader = pl.read_csv_batched(
+                reader,
+                batch_size=settings.STREAM_BATCH_SIZE,
+                infer_schema=False,
+                has_header=True,
+                truncate_ragged_lines=False,
+            )
+        except pl.exceptions.ComputeError as e:
+            raise MalformedDatasetException(
+                "The file is not a valid, consistent CSV: some rows have a "
+                "different number of columns than the header. Please "
+                "re-export the file with a fixed schema (same columns and "
+                "order on every row)."
+            ) from e
+
+        batches = batched_reader.next_batches()
+        if not batches:
             raise MalformedDatasetException("The file is empty.")
 
+        header = list(batches[0].columns)
         _validate_columns(header, columns)
+
         schema = {name: pl.Utf8 for name in header}
+        wrote_header = False
 
         with open(output_path, "wb") as out:
-            wrote_header = False
-            batch: list[list[str]] = []
-
-            for line_no, row in enumerate(csv_reader, start=2):
-                if len(row) != len(header):
-                    raise MalformedDatasetException(
-                        f"Row {line_no} has {len(row)} columns, expected {len(header)}. "
-                        "The file is not a valid, consistent CSV."
-                    )
-                batch.append(row)
-                if len(batch) >= settings.STREAM_BATCH_SIZE:
-                    _flush_masked_batch(batch, schema, columns, strategy, out, not wrote_header)
-                    wrote_header = True
-                    batch.clear()
-
-            if batch:
-                _flush_masked_batch(batch, schema, columns, strategy, out, not wrote_header)
+            for batch_df in batches:
+                masked = batch_df.with_columns([
+                    strategy.apply_expr(pl.col(col)).alias(col)
+                    for col in columns
+                ])
+                masked.write_csv(out, include_header=not wrote_header)
                 wrote_header = True
 
             if not wrote_header:
@@ -269,23 +272,6 @@ def _apply_masking_streaming(
         raise FileNotFoundException(f"Failed to create output file at {output_path}")
 
     return output_path
-
-
-def _flush_masked_batch(
-    batch: list[list[str]],
-    schema: dict,
-    columns: list[str],
-    strategy: MaskingStrategy,
-    out,
-    include_header: bool,
-) -> None:
-    """Masks one batch of rows and appends it to the open output file handle."""
-    df = pl.DataFrame(batch, schema=schema, orient="row")
-    df = df.with_columns([
-        strategy.apply_expr(pl.col(col)).alias(col)
-        for col in columns
-    ])
-    df.write_csv(out, include_header=include_header)
 
 
 def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: MaskingConfig) -> str:
