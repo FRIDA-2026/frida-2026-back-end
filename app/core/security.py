@@ -144,48 +144,6 @@ def verify_password_reset_token(token: str) -> str:
     )
     return payload.sub
 
-async def revoke_jwt(raw_token: str, secret_key: str) -> None:
-    """
-    Decode a raw JWT and add its jti
-    to the Redis blacklist until the token's natural expiry.
- 
-    Silently skips if the token is already expired, malformed, or
-    if Redis is unavailable
-    """
-    try:
-        payload = jwt.decode(
-            raw_token,
-            secret_key,
-            algorithms=[settings.ALGORITHM],
-            options={"verify_exp": False},
-        )
-        jti = payload.get("jti")
-        exp = payload.get("exp")
- 
-        if not jti or not exp:
-            return
- 
-        now = int(datetime.now(timezone.utc).timestamp())
-        ttl = exp - now
- 
-        if ttl <= 0:
-            return 
- 
-        redis = await redis_client.get_client()
-        await redis.setex(f"blacklist:{jti}", ttl, "revoked")
- 
-    except Exception:
-        logger.error("Failed to revoke token", exc_info=True)
- 
- 
-async def revoke_user_tokens(access_token: str, refresh_token: str) -> None:
-    """
-    Revoke both access and refresh tokens for a user.
-    Convenience wrapper around revoke_jwt.
-    """
-    await revoke_jwt(access_token, settings.ACCESS_TOKEN_SECRET_KEY)
-    await revoke_jwt(refresh_token, settings.REFRESH_TOKEN_SECRET_KEY)
-
 async def invalidate_user_tokens(user_id: int) -> bool:
     """
     Record the current timestamp in Redis under 'tokens_valid_after:{user_id}'.
