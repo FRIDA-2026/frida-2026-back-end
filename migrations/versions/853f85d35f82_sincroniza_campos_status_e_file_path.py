@@ -1,4 +1,4 @@
-"""sincroniza campos status e file path
+"""create audit_logs table
 
 Revision ID: 853f85d35f82
 Revises: b7e2f1a4c9d0

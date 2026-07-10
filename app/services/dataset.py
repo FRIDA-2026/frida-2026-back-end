@@ -291,12 +291,12 @@ class DatasetService:
             
 
             if dataset.uploaded_by_user_id != user.id:
-                raise AuthenticationException("Strict rule: Only the creator of the dataset can delete it.")
+                raise AuthenticationException("Not authorized to delete this dataset.")
             
             if not verify_password(password, user.hashed_password):
                 raise AuthenticationException("Incorrect password.")
             
-            # mark dataset as deleted in the database (soft delete)
+            # collect related files for deletion after the dataset is hard-deleted
             image_to_delete = None
             if dataset.image_url:
                 image_to_delete = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
@@ -307,7 +307,7 @@ class DatasetService:
                 
             # prepare audit log entry before deletion
             audit_log = AuditLog(
-                action=AuditAction.DATASET_HARD_DELETE.value,
+                action=AuditAction.DATASET_HARD_DELETE,
                 user_id=user.id,
                 target_id=dataset.id,
                 target_name=dataset.title,
