@@ -1,14 +1,11 @@
 import math
-import secrets
+import numpy as np
 import polars as pl
 from pydantic import BaseModel, Field, field_validator
 
 from app.services.strategies.base import StreamableDatasetMaskingStrategy, register_strategy
 
 EPSILON_MAX = 20.0
-
-# Cryptographically secure RNG
-_rng = secrets.SystemRandom()
 
 NUMERIC_DTYPES = (
     pl.Int8, pl.Int16, pl.Int32, pl.Int64,
@@ -217,7 +214,7 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
         scale = (hi - lo) / self.epsilon
         noise = pl.Series(
             series.name,
-            [self._laplace_noise(scale) for _ in range(series.len())],
+            np.random.laplace(0.0, scale, size=series.len()),
             dtype=pl.Float64,
         )
         return (clamped + noise).clip(lo, hi).round(2)
@@ -232,34 +229,27 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
         p_keep = e_eps / (e_eps + n - 1)
         val_to_idx = {v: i for i, v in enumerate(vals)}
 
-        new_values = []
-        for orig in series.to_list():
-            if orig is None:
-                new_values.append(None)
-                continue
-            true_idx = val_to_idx.get(orig)
-            if true_idx is None or _rng.random() < p_keep:
-                new_values.append(orig)
-                continue
-            # Draw uniformly from the other n-1 values by sampling an index in
-            # [0, n-2] and skipping over the true value's index
-            drawn = _rng.randrange(n - 1)
-            shifted = drawn if drawn < true_idx else drawn + 1
-            new_values.append(vals[shifted])
+        # Index of each row's value within the domain; -1 for null (or any value
+        # outside the domain), which is passed through unchanged.
+        true_idx = np.array(
+            [val_to_idx.get(v, -1) for v in series.to_list()], dtype=np.int64
+        )
+        m = true_idx.shape[0]
 
-        return pl.Series(series.name, new_values, dtype=series.dtype)
+        keep = np.random.random(m) < p_keep
+        # Draw uniformly from the other n-1 values: sample an index in [0, n-2]
+        # and skip over the true index so it can never be re-selected.
+        drawn = np.random.randint(0, n - 1, size=m)
+        shifted = np.where(drawn < true_idx, drawn, drawn + 1)
 
-    @staticmethod
-    def _laplace_noise(scale: float) -> float:
-        """
-        Draws a sample from a Laplace(0, scale) distribution.
+        # Only rows that are in the domain and not kept get replaced.
+        replace = (~keep) & (true_idx >= 0)
+        final_idx = np.where(replace, shifted, true_idx)
 
-        Built as the difference of two i.i.d. exponential variates with mean
-        ``scale``, which is exactly Laplace(0, scale). This avoids the infinities
-        that inverse-CDF sampling can hit at the distribution tails.
-        """
-        rate = 1.0 / scale
-        return _rng.expovariate(rate) - _rng.expovariate(rate)
+        # Map indices back to values; index -1 -> None (null / out-of-domain).
+        lookup = np.array(vals + [None], dtype=object)
+        out = lookup[np.where(final_idx < 0, n, final_idx)]
+        return pl.Series(series.name, out.tolist(), dtype=series.dtype)
 
     @staticmethod
     def _is_numeric(series: pl.Series) -> bool:
