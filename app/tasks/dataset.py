@@ -234,7 +234,7 @@ def _apply_masking_streaming(
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
     batches = _iter_decrypted_batches(
-        file_path, key, columns, dataset_id, normalize_nulls=False
+        file_path, key, columns, normalize_nulls=False
     )
     return _stream_masked_batches_to_csv(
         batches,
@@ -285,7 +285,6 @@ def _iter_decrypted_batches(
     file_path: str,
     key: bytes,
     columns: list[str],
-    dataset_id: int,
     *,
     normalize_nulls: bool = True,
 ):
@@ -372,7 +371,7 @@ def _apply_dataset_streaming(
     # gather global stats.
     accumulator = strategy.new_stats_accumulator(columns)
     header = None
-    for hdr, batch_df in _iter_decrypted_batches(file_path, key, columns, dataset_id):
+    for hdr, batch_df in _iter_decrypted_batches(file_path, key, columns):
         header = hdr
         if batch_df is not None:
             strategy.update_stats(accumulator, batch_df, columns)
@@ -384,7 +383,7 @@ def _apply_dataset_streaming(
 
     # perturb batch by batch and stream to the output file.
     return _stream_masked_batches_to_csv(
-        _iter_decrypted_batches(file_path, key, columns, dataset_id),
+        _iter_decrypted_batches(file_path, key, columns),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
     )
 

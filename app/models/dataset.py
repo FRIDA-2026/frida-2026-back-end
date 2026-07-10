@@ -52,7 +52,7 @@ class Dataset(BaseModel):
     uploaded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     is_deleted: Mapped[bool] = mapped_column(default=False, nullable=False)
     status: Mapped[DatasetStatus] = mapped_column(
-        SQLAlchemyEnum(DatasetStatus), default=DatasetStatus.METADATA_ONLY, nullable=False
+        SQLAlchemyEnum(DatasetStatus, name="datasetstatus"), default=DatasetStatus.METADATA_ONLY, nullable=False
     )  # Dataset lifecycle status
     file_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)  # Path to processed CSV file for auditing
     anonymization_algorithm: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
