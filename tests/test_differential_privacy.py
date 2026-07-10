@@ -1,7 +1,7 @@
 import os
 import glob
 import uuid
-import random
+import numpy as np
 import pytest
 import polars as pl
 from unittest.mock import patch
@@ -38,7 +38,7 @@ def cleanup_generated_files():
 @pytest.fixture(autouse=True)
 def seeded_random():
     """Make the randomised mechanisms deterministic per test."""
-    random.seed(12345)
+    np.random.seed(12345)
     yield
 
 
@@ -98,9 +98,9 @@ class TestDifferentialPrivacyNumeric:
         values = list(range(0, 1000))
         df = _df_num({"x": values})
 
-        random.seed(7)
+        np.random.seed(7)
         low_priv = DifferentialPrivacyMasking(epsilon=5.0).apply_dataframe(df, ["x"])
-        random.seed(7)
+        np.random.seed(7)
         high_priv = DifferentialPrivacyMasking(epsilon=0.1).apply_dataframe(df, ["x"])
 
         orig = df["x"].cast(pl.Float64)
