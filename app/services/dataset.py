@@ -296,7 +296,7 @@ class DatasetService:
             if not verify_password(password, user.hashed_password):
                 raise AuthenticationException("Incorrect password.")
             
-            # mark dataset as deleted in the database (soft delete)
+            # collect related files for deletion after the dataset is hard-deleted
             image_to_delete = None
             if dataset.image_url:
                 image_to_delete = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
