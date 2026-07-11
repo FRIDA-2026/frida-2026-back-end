@@ -61,6 +61,8 @@ services:
       - .env.docker
     volumes:
       - ./app:/app/app
+      - ./tests:/app/tests
+      - ./migrations:/app/migrations
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
       - dataset_processed:/app/.processed

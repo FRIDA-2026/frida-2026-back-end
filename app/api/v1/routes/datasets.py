@@ -116,7 +116,7 @@ async def update_dataset_image(
     return DatasetUploadImageResponse(image_url=url)
 
 
-@router.post("/{dataset_id}/delete", response_model=GenericMessage, summary="Delete a dataset")
+@router.delete("/{dataset_id}", response_model=GenericMessage, summary="Permanently delete a dataset")
 async def delete_dataset(
     current_user: CurrentUser,
     dataset_id: int,
@@ -124,7 +124,9 @@ async def delete_dataset(
     dataset_service: DatasetServiceDep
 ):
     """
-    Soft-deletes a dataset after verifying the user's password. The dataset is not permanently removed from the database, but marked as deleted.
+    Permanently deletes a dataset after verifying the user's password.
+    Only the dataset creator can perform this action.
+    Associated files are also removed after the database deletion is committed.
     """
     return await dataset_service.delete_dataset(
         user=current_user,
