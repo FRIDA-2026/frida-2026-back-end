@@ -1,12 +1,14 @@
 from fastapi import APIRouter, UploadFile
+from fastapi import File, Depends
+
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
-from fastapi import File, Depends
 from app.schemas.anonymization import (
     ProportionalRequest,
     StructureAwareRequest,
     AnonymizationConfigRequest,
     KAnonymityRequest,
+    DifferentialPrivacyRequest,
 )
 
 router = APIRouter() 
@@ -100,5 +102,38 @@ async def anonymize_k_anonymity(
         columns=config.columns,
         method="k_anonymity",
         params={"k": config.k},
+        user=current_user,
+    )
+
+@router.post("/{dataset_id}/differential-privacy", summary="Upload a CSV and anonymize using Differential Privacy")
+async def anonymize_differential_privacy(
+    dataset_id: int,
+    current_user: CurrentUser,
+    service: AnonymizationServiceDep,
+    file: UploadFile = File(...),
+    config: DifferentialPrivacyRequest = Depends(DifferentialPrivacyRequest.as_form),
+):
+    """
+    Upload a CSV and apply Differential Privacy.
+
+    Numerical columns receive Laplace noise scaled by (range) / epsilon (clamped
+    to the range, rounded to 2 decimals); categorical columns are perturbed via
+    randomised response. Lower epsilon means stronger privacy and more noise.
+
+    Optionally pass public, data-independent `bounds` per numeric column (JSON,
+    e.g. `{"age": [0, 120]}`) so the Laplace sensitivity does not depend on the
+    private data. When omitted, sensitivity falls back to the observed min/max,
+    which is a heuristic without a formal DP guarantee.
+
+    Small files are masked in memory; files at or above the large-dataset
+    threshold are processed in two streaming passes (gather global stats, then
+    perturb batch by batch) so the whole file never has to be loaded into memory.
+    """
+    return await service.submit_anonymization(
+        dataset_id=dataset_id,
+        file=file,
+        columns=config.columns,
+        method="differential_privacy",
+        params={"epsilon": config.epsilon, "bounds": config.bounds},
         user=current_user,
     )

@@ -1,7 +1,7 @@
 """create audit_logs table
 
 Revision ID: 853f85d35f82
-Revises: b7e2f1a4c9d0
+Revises: 436c501e25d4
 Create Date: 2026-07-02 21:59:10.235766
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = '853f85d35f82'
-down_revision: Union[str, Sequence[str], None] = 'b7e2f1a4c9d0'
+down_revision: Union[str, Sequence[str], None] = '436c501e25d4'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

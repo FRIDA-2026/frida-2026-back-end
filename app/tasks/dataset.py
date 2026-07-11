@@ -1,5 +1,6 @@
-import io
 import csv
+import io
+import itertools
 import polars as pl
 import os
 import logging
@@ -10,10 +11,16 @@ from app.core.exceptions import (
     FileNotFoundException,
     ColumnsNotFoundException,
     MalformedDatasetException,
+    DatasetValidationException,
 )
 from app.schemas.anonymization import MaskingConfig
-from app.services.strategies.base import MaskingRegistry, MaskingStrategy, DatasetMaskingStrategy
-from app.services.strategies import proportional, structure_aware, k_anonymity
+from app.services.strategies.base import (
+    MaskingRegistry,
+    MaskingStrategy,
+    DatasetMaskingStrategy,
+    StreamableDatasetMaskingStrategy,
+)
+from app.services.strategies import proportional, structure_aware, k_anonymity, differential_privacy
 from app.core.database import SyncSessionLocal
 from app.core.config import settings
 from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream, DecryptedReader
@@ -120,19 +127,29 @@ def anonymize_and_persist_task(
         config = MaskingConfig(method=method, params=params)
         strategy_cls = MaskingRegistry.get(config.method)
 
-        # Dataset-level strategies (e.g. k-anonymity) need the whole dataset in
-        # memory, they can't be streamed. Column-level strategies are row-
-        # independent, so large files are masked batch-by-batch to bound memory.
+        # Strategy capabilities decide how a large file is processed:
+        #   - Column-level strategies are row-independent -> stream one pass.
+        #   - Streamable dataset-level strategies (differential privacy) need
+        #     global stats but nothing more, so they stream in two passes.
+        #   - Plain dataset-level strategies (k-anonymity) need the whole dataset
+        #     jointly in memory and cannot be streamed.
         is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
+        is_streamable_dataset = issubclass(strategy_cls, StreamableDatasetMaskingStrategy)
         file_size_mb = process_result.get("file_size_mb", 0)
-        use_streaming = (
-            not is_dataset_level
-            and file_size_mb >= settings.LARGE_DATASET_THRESHOLD_MB
-        )
+        # Pre-flight memory guard: non-streamable dataset-level strategies
+        # (k-anonymity) load the full DataFrame. Skip streamable strategies
+        # (differential privacy) — they never hold the full file in memory.
+        if is_dataset_level and not is_streamable_dataset:
+            _check_memory_budget(file_size_mb, method, dataset_id)
+
+        is_large = file_size_mb >= settings.LARGE_DATASET_THRESHOLD_MB
 
         key = get_key_sync(encryption_token)
 
-        if use_streaming:
+        if is_large and is_streamable_dataset:
+            logger.info(f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)")
+            output_path = _apply_dataset_streaming(file_path, key, columns, config, dataset_id)
+        elif is_large and not is_dataset_level:
             logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_masking_streaming(file_path, key, columns, config, dataset_id)
         else:
@@ -209,18 +226,101 @@ def _apply_masking_streaming(
     """
     Masks a column-level strategy in a memory-bounded streaming pass.
 
-    Reads the decrypted CSV record by record (quote-safe, via the csv module),
-    masks it in batches of ``settings.STREAM_BATCH_SIZE`` rows, and appends each
-    masked batch to the output file. Only one batch is ever held in memory, so a
-    multi-GB upload doesn't require multi-GB of RAM.
+    Streams the decrypted CSV in batches (via _iter_decrypted_batches), masks
+    each batch column by column, and appends it to the output. Only one batch is
+    ever held in memory, so a multi-GB upload doesn't require multi-GB of RAM.
+
+    Empty strings are left untouched (normalize_nulls=False) so a column-level
+    strategy's ``apply`` sees the raw field, preserving the pre-streaming
+    behaviour of this path.
 
     Plaintext is never written to disk: decryption stays in memory and only the
     already-anonymized output is persisted.
     """
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
-    output_path = _build_output_path("anonymized")
 
+    batches = _iter_decrypted_batches(
+        file_path, key, columns, normalize_nulls=False
+    )
+    return _stream_masked_batches_to_csv(
+        batches,
+        lambda batch_df: batch_df.with_columns(
+            [strategy.apply_expr(pl.col(col)).alias(col) for col in columns]
+        ),
+    )
+
+
+def _stream_masked_batches_to_csv(batches, transform) -> str:
+    """
+    Consumes a (header, batch_df) generator, applies ``transform`` to each
+    data batch, and streams the result to a fresh anonymized CSV.
+
+    Shared writer for every streaming path (column-level and the differential
+    privacy two-pass). Handles the header-only file (writes an empty CSV carrying
+    just the schema) and the fully empty file (raises), and never holds more than
+    one batch in memory. The output file is only created once the first batch is
+    in hand (so an empty input raises before any file exists), and a failure
+    after writing has started removes the partial file, so a malformed input
+    never leaves an orphan behind.
+    """
+    iterator = iter(batches)
+    try:
+        first = next(iterator)
+    except StopIteration:
+        raise MalformedDatasetException("The file is empty.")
+
+    header = first[0]
+    output_path = _build_output_path("anonymized")
+    try:
+        with open(output_path, "wb") as out:
+            wrote_header = False
+            for _, batch_df in itertools.chain([first], iterator):
+                if batch_df is None:
+                    continue
+                transform(batch_df).write_csv(out, include_header=not wrote_header)
+                wrote_header = True
+
+            if not wrote_header:
+                schema = {name: pl.Utf8 for name in header}
+                pl.DataFrame(schema=schema).write_csv(out, include_header=True)
+    except Exception:
+        try:
+            os.remove(output_path)
+        except OSError:
+            pass
+        raise
+
+    if not os.path.exists(output_path):
+        raise FileNotFoundException(f"Failed to create output file at {output_path}")
+
+    return output_path
+
+
+def _iter_decrypted_batches(
+    file_path: str,
+    key: bytes,
+    columns: list[str],
+    *,
+    normalize_nulls: bool = True,
+):
+    """
+    Streams the decrypted CSV, yielding (header, batch_df) pairs of at most
+    settings.STREAM_BATCH_SIZE rows.
+
+    batch_df is an all-Utf8 DataFrame. When normalize_nulls is true (the
+    default, used by the dataset-level two-pass path), the target columns' empty
+    strings are mapped to null so a batch is parsed exactly like the eager
+    pl.read_csv path. Column-level masking passes normalize_nulls=False to
+    keep empty fields as "", matching that path's long-standing behaviour. A
+    header-only file yields a single (header, None) pair so callers still
+    learn the schema.
+
+    Plaintext never touches disk: decryption stays in memory and the caller
+    persists only the already-masked output. The .enc file is re-opened and
+    re-decrypted on every call, so a two-pass strategy decrypts it twice.
+    """
+    norm_cols = columns if normalize_nulls else []
     with open(file_path, "rb") as f:
         reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
         text = io.TextIOWrapper(reader, encoding="utf-8", newline="")
@@ -229,55 +329,80 @@ def _apply_masking_streaming(
         try:
             header = next(csv_reader)
         except StopIteration:
-            raise MalformedDatasetException("The file is empty.")
+            return  # fully empty file (no header)
 
         _validate_columns(header, columns)
         schema = {name: pl.Utf8 for name in header}
 
-        with open(output_path, "wb") as out:
-            wrote_header = False
-            batch: list[list[str]] = []
+        batch: list[list[str]] = []
+        yielded = False
+        for line_no, row in enumerate(csv_reader, start=2):
+            if len(row) != len(header):
+                raise MalformedDatasetException(
+                    f"Row {line_no} has {len(row)} columns, expected {len(header)}. "
+                    "The file is not a valid, consistent CSV."
+                )
+            batch.append(row)
+            if len(batch) >= settings.STREAM_BATCH_SIZE:
+                yield header, _build_batch_df(batch, schema, norm_cols)
+                yielded = True
+                batch = []
 
-            for line_no, row in enumerate(csv_reader, start=2):
-                if len(row) != len(header):
-                    raise MalformedDatasetException(
-                        f"Row {line_no} has {len(row)} columns, expected {len(header)}. "
-                        "The file is not a valid, consistent CSV."
-                    )
-                batch.append(row)
-                if len(batch) >= settings.STREAM_BATCH_SIZE:
-                    _flush_masked_batch(batch, schema, columns, strategy, out, not wrote_header)
-                    wrote_header = True
-                    batch.clear()
+        if batch:
+            yield header, _build_batch_df(batch, schema, norm_cols)
+            yielded = True
 
-            if batch:
-                _flush_masked_batch(batch, schema, columns, strategy, out, not wrote_header)
-                wrote_header = True
-
-            if not wrote_header:
-                pl.DataFrame(schema=schema).write_csv(out, include_header=True)
-
-    if not os.path.exists(output_path):
-        raise FileNotFoundException(f"Failed to create output file at {output_path}")
-
-    return output_path
+        if not yielded:
+            yield header, None  # header only, no data rows
 
 
-def _flush_masked_batch(
-    batch: list[list[str]],
-    schema: dict,
-    columns: list[str],
-    strategy: MaskingStrategy,
-    out,
-    include_header: bool,
-) -> None:
-    """Masks one batch of rows and appends it to the open output file handle."""
+
+def _build_batch_df(batch: list[list[str]], schema: dict, columns: list[str]) -> pl.DataFrame:
+    """Builds a batch DataFrame, mapping the target columns' empty strings to null."""
     df = pl.DataFrame(batch, schema=schema, orient="row")
-    df = df.with_columns([
-        strategy.apply_expr(pl.col(col)).alias(col)
-        for col in columns
-    ])
-    df.write_csv(out, include_header=include_header)
+    if columns:
+        df = df.with_columns([
+            pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c)
+            for c in columns
+        ])
+    return df
+
+
+def _apply_dataset_streaming(
+    file_path: str,
+    key: bytes,
+    columns: list[str],
+    config: MaskingConfig,
+    dataset_id: int,
+) -> str:
+    """
+    Two-pass streaming for a StreamableDatasetMaskingStrategy (differential
+    privacy). Pass 1 streams the file to gather global per-column statistics;
+    pass 2 streams it again, perturbing each batch with those stats and appending
+    it to the output. Only one batch is ever held in memory, so a multi-GB upload
+    doesn't require multi-GB of RAM.
+    """
+    strategy_cls = MaskingRegistry.get(config.method)
+    strategy: StreamableDatasetMaskingStrategy = strategy_cls(**config.params)
+
+    # gather global stats.
+    accumulator = strategy.new_stats_accumulator(columns)
+    header = None
+    for hdr, batch_df in _iter_decrypted_batches(file_path, key, columns):
+        header = hdr
+        if batch_df is not None:
+            strategy.update_stats(accumulator, batch_df, columns)
+
+    if header is None:
+        raise MalformedDatasetException("The file is empty.")
+
+    stats = strategy.finalize_stats(accumulator)
+
+    # perturb batch by batch and stream to the output file.
+    return _stream_masked_batches_to_csv(
+        _iter_decrypted_batches(file_path, key, columns),
+        lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
+    )
 
 
 def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: MaskingConfig) -> str:
@@ -341,7 +466,7 @@ def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str,
 
             dataset.file_path = new_file_path
             dataset.anonymization_algorithm = algorithm
-            dataset.status = DatasetStatus.PROCESSED.value
+            dataset.status = DatasetStatus.PROCESSED
             db.commit()
         else:
             logger.warning(f"Dataset {dataset_id} not found for path update.")

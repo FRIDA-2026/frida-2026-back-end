@@ -26,8 +26,10 @@ class Settings(BaseSettings):
     ENCRYPTION_KEY_TTL_SECONDS: int = 60 * 15
 
     # Dataset processing.
-    LARGE_DATASET_THRESHOLD_MB: int = 50
+    LARGE_DATASET_THRESHOLD_MB: int = 20
+    MAX_UPLOAD_SIZE_MB: int = 500
     STREAM_BATCH_SIZE: int = 50_000
+    POLARS_MAX_MEMORY_MB: int = 2048
 
     ACCESS_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     REFRESH_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
@@ -51,7 +53,6 @@ class Settings(BaseSettings):
     VALIDATE_CERTS: bool = True
 
     FRONTEND_URL: str = "http://localhost:3000"
-    BACKEND_URL: str = "http://localhost:8000"
     RELOAD: bool = False
 
     # Database

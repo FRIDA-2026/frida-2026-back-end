@@ -8,14 +8,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 logger = logging.getLogger(__name__)
 
 class EmailService:
+ 
     @staticmethod
-    async def send_activation_email(email_to: str, token: str, first_name: str, last_name: str):
-
-        if not all([settings.MAIL_SERVER,settings.MAIL_USERNAME,settings.MAIL_PASSWORD,settings.MAIL_FROM]):
-            logger.warning("Email service not configured. Skipping sending activation email.")
-            return False
-        
-        conf = ConnectionConfig(
+    def _is_configured() -> bool:
+        return all((
+            settings.MAIL_SERVER,
+            settings.MAIL_USERNAME,
+            settings.MAIL_PASSWORD,
+            settings.MAIL_FROM,
+        ))
+ 
+    @staticmethod
+    def _get_conf() -> ConnectionConfig:
+        return ConnectionConfig(
             MAIL_USERNAME=settings.MAIL_USERNAME,
             MAIL_PASSWORD=settings.MAIL_PASSWORD,
             MAIL_FROM=settings.MAIL_FROM,
@@ -26,30 +31,60 @@ class EmailService:
             MAIL_SSL_TLS=settings.MAIL_SSL_TLS,
             USE_CREDENTIALS=settings.USE_CREDENTIALS,
             VALIDATE_CERTS=settings.VALIDATE_CERTS,
-
             TEMPLATE_FOLDER=BASE_DIR / 'templates',
         )
 
-        backend_url = settings.BACKEND_URL.rstrip("/")
-        api_v1_prefix = settings.API_V1_STR.strip("/")
-        activation_url = f"{backend_url}/{api_v1_prefix}/users/activate?token={token}"
+    @staticmethod
+    async def _send_email(email_to: str, subject: str, template_name: str, template_body: dict) -> bool:
+
+        if not EmailService._is_configured():
+            logger.warning(f"Email service not configured. Skipping sending '{subject}' email.")
+            return False
 
         message = MessageSchema(
-            subject="email verification",
+            subject=subject,
             recipients=[email_to],
-            template_body={
-                "activation_url": activation_url, 
-                "email": email_to,
-                "name": f"{first_name} {last_name}"
-            },
-            subtype=MessageType.html
+            template_body=template_body,
+            subtype=MessageType.html,
         )
 
         try:
-            fm = FastMail(conf)
-            await fm.send_message(message, template_name="activation.html")
+            fm = FastMail(EmailService._get_conf())
+            await fm.send_message(message, template_name=template_name)
             return True
-        
-        except Exception as exc:
-            logger.exception("Failed to send activation email", extra={"email": email_to})
+        except Exception:
+            logger.exception(f"Failed to send '{subject}' email", extra={"email": email_to})
             return False
+ 
+    @staticmethod
+    async def send_activation_email(email_to: str, token: str, first_name: str, last_name: str) -> bool:
+
+        frontend_url = settings.FRONTEND_URL.rstrip("/")
+        activation_url = f"{frontend_url}/activate?token={token}"
+ 
+        return await EmailService._send_email(
+            email_to=email_to,
+            subject="Email Verification",
+            template_name="activation.html",
+            template_body={
+                "activation_url": activation_url,
+                "email": email_to,
+                "name": f"{first_name} {last_name}",
+            }
+        )
+ 
+    @staticmethod
+    async def send_password_reset_email(email_to: str, token: str, first_name: str, last_name: str) -> bool:
+        frontend_url = settings.FRONTEND_URL.rstrip("/")
+        reset_url = f"{frontend_url}/recovery/reset-password?token={token}"
+ 
+        return await EmailService._send_email(
+            email_to=email_to,
+            subject="Password Reset",
+            template_name="password_reset.html",
+            template_body={
+                "reset_url": reset_url,
+                "email": email_to,
+                "name": f"{first_name} {last_name}",
+            }
+        )

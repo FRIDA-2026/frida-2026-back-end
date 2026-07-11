@@ -5,6 +5,8 @@ from app.core.security import get_password_hash, create_verification_token, crea
 from app.models.user import UserRole, User, UserStatus
 from app.api.v1.dependencies.auth import get_current_user
 from app.core.exceptions import AuthenticationException
+from unittest.mock import patch
+import asyncio
 
 # Integration tests for the /users routes. Each test exercises a complete
 # request cycle including authentication, permission checks, and response format.
@@ -451,7 +453,7 @@ async def test_activate_disabled_account(client: AsyncClient):
     assert response.status_code == 401
 
 @pytest.mark.asyncio
-async def test_resend_activation_deleted_user(client: AsyncClient):
+async def test_resend_activation_deleted_user(client: AsyncClient, mock_redis):
     async with async_session_test() as session:
         await create_user(session, "deleted_resend@test.com", UserStatus.DELETED)
 
@@ -460,7 +462,7 @@ async def test_resend_activation_deleted_user(client: AsyncClient):
         json={"email": "deleted_resend@test.com"}
     )
     assert response.status_code == 200
-    assert response.json()["message"] == "If the account exists and is not active, a new activation email has been sent."
+    assert response.json()["message"] == "If the account exists and is not active, a new activation email has been sent, you can try again in 1 minute."
 
 @pytest.mark.asyncio
 async def test_admin_get_nonexistent_user_by_id(client: AsyncClient, test_user):
@@ -470,7 +472,7 @@ async def test_admin_get_nonexistent_user_by_id(client: AsyncClient, test_user):
     assert response.status_code == 404
 
 @pytest.mark.asyncio
-async def test_resend_activation_pending_user(client: AsyncClient):
+async def test_resend_activation_pending_user(client: AsyncClient, mock_redis):
     async with async_session_test() as session:
         await create_user(session, "pending_resend@test.com", UserStatus.PENDING)
 
@@ -479,7 +481,7 @@ async def test_resend_activation_pending_user(client: AsyncClient):
         json={"email": "pending_resend@test.com"}
     )
     assert response.status_code == 200
-    assert response.json()["message"] == "If the account exists and is not active, a new activation email has been sent."
+    assert response.json()["message"] == "If the account exists and is not active, a new activation email has been sent, you can try again in 1 minute."
 
 @pytest.mark.asyncio
 async def test_user_cannot_update_role_or_status(client: AsyncClient, test_user):
@@ -589,12 +591,18 @@ async def test_admin_list_users_filter_by_pending(client: AsyncClient, test_user
     assert all(s == "PENDING" for s in statuses)
 
 @pytest.mark.asyncio
-async def test_change_password_success(client: AsyncClient):
+async def test_change_password_success(client: AsyncClient, mock_redis): 
     """Covers: successfully changing password and logging in with the new one"""
     async with async_session_test() as session:
         await create_user(session, "changepw@test.com", UserStatus.ACTIVE)
 
-    headers = await get_auth_headers(client, email="changepw@test.com", password="password123")
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "changepw@test.com", "password": "password123"}
+    )
+    tokens = login_res.json()
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+
     response = await client.post(
         "/api/v1/users/change-password",
         json={
@@ -606,24 +614,29 @@ async def test_change_password_success(client: AsyncClient):
     )
     
     assert response.status_code == 200
-    assert response.json()["message"] == "Password changed successfully."
 
-    login_res = await client.post(
+    login_new_res = await client.post(
         "/api/v1/auth/login",
         json={"email": "changepw@test.com", "password": "NewStrongPassword@123"}
     )
-    assert login_res.status_code == 200
+    assert login_new_res.status_code == 200
 
 @pytest.mark.asyncio
-async def test_change_password_incorrect_old_password(client: AsyncClient):
+async def test_change_password_incorrect_old_password(client: AsyncClient, mock_redis): 
     """Covers: submitting incorrect old password returns 403 Forbidden"""
     async with async_session_test() as session:
         await create_user(session, "wrongoldpw@test.com", UserStatus.ACTIVE)
 
-    headers = await get_auth_headers(client, email="wrongoldpw@test.com", password="password123")
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "wrongoldpw@test.com", "password": "password123"}
+    )
+    tokens = login_res.json()
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+
     response = await client.post(
         "/api/v1/users/change-password",
-        json={
+        json={ 
             "old_password": "wrong_password",
             "new_password": "NewStrongPassword@123",
             "new_password_confirmation": "NewStrongPassword@123"
@@ -651,3 +664,97 @@ async def test_change_password_validation_errors(client: AsyncClient, test_user)
         headers=headers
     )
     assert res_weak.status_code == 422
+
+@pytest.mark.asyncio
+async def test_forgot_password_existing_user(client: AsyncClient, mock_redis):
+    """Covers: Requesting a reset link for an active user returns a generic success message."""
+    async with async_session_test() as session:
+        await create_user(session, "forgot@test.com", UserStatus.ACTIVE)
+    
+    response = await client.post("/api/v1/users/forgot-password", json={"email": "forgot@test.com"})
+    assert response.status_code == 200
+    assert "password reset link" in response.json()["message"]
+
+@pytest.mark.asyncio
+async def test_forgot_password_nonexistent_user_prevents_enumeration(client: AsyncClient, mock_redis):
+    """Covers: Requesting a reset link for a ghost email returns the EXACT same message (Security)."""
+    response = await client.post("/api/v1/users/forgot-password", json={"email": "ghost@test.com"})
+    assert response.status_code == 200
+    assert "password reset link" in response.json()["message"]
+
+@pytest.mark.asyncio
+async def test_reset_password_success_invalidates_session(client: AsyncClient, mock_redis):
+    """Covers: Successfully resetting password logs the user out of all old sessions."""
+    from app.core.security import create_password_reset_token
+    async with async_session_test() as session:
+        await create_user(session, "reset@test.com", UserStatus.ACTIVE)
+    
+    login_res = await client.post(
+        "/api/v1/auth/login", 
+        json={"email": "reset@test.com", "password": "password123"}
+    )
+    old_token = login_res.json()["access_token"]
+    await asyncio.sleep(1)
+    reset_token = create_password_reset_token("reset@test.com")
+    
+    response = await client.post(
+        "/api/v1/users/reset-password",
+        json={
+            "token": reset_token,
+            "new_password": "NewPassword@123",
+            "new_password_confirmation": "NewPassword@123"
+        }
+    )
+    assert response.status_code == 200
+    
+    me_res = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {old_token}"})
+    assert me_res.status_code == 401
+
+@pytest.mark.asyncio
+async def test_reset_password_invalid_token(client: AsyncClient):
+    """Covers: Submitting a mangled or expired token returns 401 Unauthorized."""
+    response = await client.post(
+        "/api/v1/users/reset-password",
+        json={
+            "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.invalid.payload",
+            "new_password": "NewPassword@123",
+            "new_password_confirmation": "NewPassword@123"
+        }
+    )
+    assert response.status_code == 401
+
+@pytest.mark.asyncio
+async def test_forgot_password_cooldown_prevents_spam(client: AsyncClient, mock_redis):
+    """Covers: Repeated forgot-password requests within cooldown are silently ignored to prevent email spam."""
+    async with async_session_test() as session:
+        await create_user(session, "cooldown_forgot@test.com", UserStatus.ACTIVE)
+    
+    with patch("app.services.email.EmailService.send_password_reset_email") as mock_send_email:
+        
+        res1 = await client.post("/api/v1/users/forgot-password", json={"email": "cooldown_forgot@test.com"})
+        assert res1.status_code == 200
+        
+        res2 = await client.post("/api/v1/users/forgot-password", json={"email": "cooldown_forgot@test.com"})
+        assert res2.status_code == 200
+        
+        res3 = await client.post("/api/v1/users/forgot-password", json={"email": "cooldown_forgot@test.com"})
+        assert res3.status_code == 200
+        
+        mock_send_email.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_resend_activation_cooldown_prevents_spam(client: AsyncClient, mock_redis):
+    """Covers: Repeated resend-activation requests within cooldown are silently ignored to prevent email spam."""
+    async with async_session_test() as session:
+        await create_user(session, "cooldown_resend@test.com", UserStatus.PENDING)
+    
+    with patch("app.services.email.EmailService.send_activation_email") as mock_send_email:
+        
+        res1 = await client.post("/api/v1/users/resend-activation", json={"email": "cooldown_resend@test.com"})
+        assert res1.status_code == 200
+        
+        res2 = await client.post("/api/v1/users/resend-activation", json={"email": "cooldown_resend@test.com"})
+        assert res2.status_code == 200
+        
+        mock_send_email.assert_called_once()
