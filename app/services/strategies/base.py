@@ -50,10 +50,38 @@ class DatasetMaskingStrategy(ABC):
     """
     Dataset-level strategy, requires the full DataFrame to work correctly.
     """
- 
+
     metadata: dict = {}
     params_schema = None
- 
+
     @abstractmethod
     def apply_dataframe(self, df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
         pass
+
+
+class StreamableDatasetMaskingStrategy(DatasetMaskingStrategy):
+    """
+    A dataset-level strategy whose per-row transform is independent once global
+    per-column statistics are known. That lets it run in two streaming passes
+    instead of loading the whole file into memory: one pass gathers the stats,
+    a second perturbs the data batch by batch.
+
+    Subclasses still provide ``apply_dataframe`` (the in-memory path used for
+    small files) and add the four streaming hooks below.
+    """
+
+    @abstractmethod
+    def new_stats_accumulator(self, columns: list[str]) -> Any:
+        """Return a fresh, mutable accumulator for the stats pass."""
+
+    @abstractmethod
+    def update_stats(self, accumulator: Any, df: pl.DataFrame, columns: list[str]) -> None:
+        """Fold one batch DataFrame into the accumulator."""
+
+    @abstractmethod
+    def finalize_stats(self, accumulator: Any) -> dict:
+        """Turn the accumulator into the per-column stats used by apply_with_stats."""
+
+    @abstractmethod
+    def apply_with_stats(self, df: pl.DataFrame, columns: list[str], stats: dict) -> pl.DataFrame:
+        """Perturb one batch DataFrame using precomputed global stats."""

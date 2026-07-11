@@ -90,3 +90,16 @@ class AlgorithmNotFoundException(ValidationException):
 
 class InvalidPasswordResetToken(AuthenticationException):
     default_code = "invalid_password_reset_token"
+
+class HighCardinalityColumnException(ValidationException):
+    default_code = "high_cardinality_column"
+
+    def __init__(self, column: str, distinct_limit: int):
+        self.column = column
+        self.distinct_limit = distinct_limit
+        super().__init__(
+            f"Column '{column}' has more than {distinct_limit} distinct values, "
+            "too many for differential-privacy randomised response to anonymise "
+            "meaningfully. Refusing to leave it unmasked. Pick a lower-cardinality "
+            "column or a different method."
+        )
