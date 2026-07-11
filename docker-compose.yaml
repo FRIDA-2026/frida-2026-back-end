@@ -71,11 +71,19 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "http://localhost:8000/api/v1/health/ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   worker_small:
     container_name: frida-worker-small
     build: .
     command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q small_datasets --concurrency=4 -l info
+    mem_limit: 1536m
+    mem_reservation: 512m
     networks:
       - frida-network
     env_file:
@@ -94,6 +102,8 @@ services:
     container_name: frida-worker-large
     build: .
     command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q large_datasets --concurrency=2 -l info
+    mem_limit: 2560m
+    mem_reservation: 1024m
     networks:
       - frida-network
     env_file:

@@ -70,11 +70,14 @@ class AuthService:
             user_id = int(raw["sub"])
             jti = raw.get("jti")
             exp = raw.get("exp")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("logout: failed to decode JWT: %s", e)
 
         if user_id is not None:
-            await invalidate_user_tokens(user_id)
+            if not await invalidate_user_tokens(user_id):
+                logger.warning(
+                    "logout: session invalidation failed for user %s", user_id
+                )
 
         if jti and exp:
             try:

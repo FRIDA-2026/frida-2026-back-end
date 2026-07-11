@@ -163,10 +163,17 @@ class AnonymizationService:
                     if not chunk:
                         break
                     file_size_bytes += len(chunk)
+                    if file_size_bytes > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+                        raise DatasetFileTypeException(
+                            f"File exceeds maximum size of {settings.MAX_UPLOAD_SIZE_MB}MB."
+                        )
                     await enc_file.write(encrypt_chunk(aesgcm, chunk, seq, is_last=False))
                     seq += 1
                 # Empty sentinel marks a complete stream so truncation is detectable.
                 await enc_file.write(encrypt_chunk(aesgcm, b"", seq, is_last=True))
+        except DatasetFileTypeException:
+            await self._remove_file(str(temp_path))
+            raise
         except Exception as e:
             await self._remove_file(str(temp_path))
             logger.error(f"Failed to save encrypted temp file: {e}")

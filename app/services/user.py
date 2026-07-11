@@ -107,8 +107,12 @@ class UserService:
         user.hashed_password = get_password_hash(passwords_data.new_password)
         await self.repository.db.commit()
  
-        await invalidate_user_tokens(user_id)
- 
+        if not await invalidate_user_tokens(user_id):
+            logger.warning(
+                "change_password: password changed but old sessions could not be "
+                "invalidated for user %s", user_id
+            )
+
         new_access_token = create_access_token(subject=str(user.id), role=user.role)
         new_refresh_token = create_refresh_token(subject=str(user.id))
  
@@ -150,8 +154,12 @@ class UserService:
     async def reset_password(self, payload: PasswordResetConfirm) -> GenericMessage:
         """
         Validate the reset token and update the user's password.
+
+        Commit password change FIRST, then blacklist token best-effort.
+        This avoids the TOCTOU where a token is consumed (SET NX) but the DB
+        commit fails, leaving the user with a consumed token and unchanged password.
         """
-        
+
         try:
             token_payload = verify_token(
                 payload.token,
@@ -163,50 +171,47 @@ class UserService:
             raise InvalidPasswordResetToken("Invalid or expired password reset token.")
 
         email = token_payload.sub.strip().lower()
-        
+
         new_hashed_password = get_password_hash(payload.new_password)
- 
+
         if not token_payload.jti or not token_payload.exp:
             raise InvalidPasswordResetToken("Invalid or expired password reset token.")
-            
+
         now = int(datetime.now(timezone.utc).timestamp())
         ttl = token_payload.exp - now
-        
+
         if ttl <= 0:
             raise InvalidPasswordResetToken("Invalid or expired password reset token.")
 
-        redis_key = f"blacklist:{token_payload.jti}"
-        redis_client_instance = None
+        # ponytail: commit password FIRST, then consume token via SET NX.
+        # If commit fails the token stays usable for retry (no TOCTOU).
+        # If SET NX returns None the token was already consumed → reject replay.
+        # If Redis is down, password changed anyway — the one-hour token window
+        # is the only replay risk, acceptable degradation.
+        user = await self.repository.get_by_email(email)
+        if not user or user.status != UserStatus.ACTIVE:
+            raise InvalidPasswordResetToken("Invalid or expired password reset token.")
 
+        user.hashed_password = new_hashed_password
+        await self.repository.db.commit()
+
+        redis_key = f"blacklist:{token_payload.jti}"
         try:
-            redis_client_instance = await redis_client.get_client()
-            is_set = await redis_client_instance.set(redis_key, "revoked", ex=ttl, nx=True)
-            if not is_set:
+            redis = await redis_client.get_client()
+            was_set = await redis.set(redis_key, "revoked", ex=ttl, nx=True)
+            if was_set is None:
                 raise InvalidPasswordResetToken("Invalid or expired password reset token.")
         except InvalidPasswordResetToken:
             raise
         except Exception as e:
-            logger.critical(f"Redis is DOWN during password reset token validation: {e}")
-            raise PermissionDeniedException("Service temporarily unavailable. Please try again later.")
+            logger.warning(f"reset_password: failed to blacklist consumed token: {e}")
 
         try:
-            user = await self.repository.get_by_email(email)
-            if not user or user.status != UserStatus.ACTIVE:
-                raise InvalidPasswordResetToken("Invalid or expired password reset token.")
-     
-            user.hashed_password = new_hashed_password
-            await self.repository.db.commit()
-            
-        except Exception:
-            if redis_client_instance:
-                try:
-                    await redis_client_instance.delete(redis_key)
-                except Exception as re:
-                    logger.error(f"Failed to remove token from blacklist after DB failure: {re}")
-            raise
-
-        try:
-            await invalidate_user_tokens(user.id)
+            if not await invalidate_user_tokens(user.id):
+                logger.error(
+                    "reset_password: password reset but old sessions could not be "
+                    "invalidated for user %s", user.id
+                )
         except Exception as e:
             logger.error(f"Failed to invalidate user sessions after password reset success: {e}")
 

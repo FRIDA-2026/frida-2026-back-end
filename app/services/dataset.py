@@ -201,7 +201,7 @@ class DatasetService:
         """Update dataset data (title, abstract, description, keywords, owners)."""
         db_dataset = await self.repository.get_by_id(dataset_id)
 
-        if not db_dataset or (user.role != UserRole.ADMIN and db_dataset.uploaded_by_user_id != user.id):
+        if not db_dataset or db_dataset.is_deleted or (user.role != UserRole.ADMIN and db_dataset.uploaded_by_user_id != user.id):
             raise EntityNotFoundException("Dataset")
         
         await self._validate_all_orcids(dataset_in.owners)

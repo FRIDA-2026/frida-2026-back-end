@@ -12,6 +12,8 @@ class UserGetResponse(BaseModel):
     first_name: str
     middle_name: Optional[str] = None
     last_name: str
+    role: UserRole
+    status: UserStatus
 
 class AdminUserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
