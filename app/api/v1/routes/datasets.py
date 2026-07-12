@@ -175,11 +175,14 @@ async def get_active_task(
     dataset_service: DatasetServiceDep
 ):
     """
-    Returns the active (PENDING or PROCESSING) task for a dataset, if any.
+    Returns the active (PENDING or PROCESSING) task for a dataset.
+    Falls back to the most recent task so the frontend can show its final state.
     """
     from app.models.background_task import BackgroundTask, TaskStatus
 
     task = await dataset_service.task_repository.get_active_by_dataset(dataset_id)
+    if not task:
+        task = await dataset_service.task_repository.get_latest_by_dataset(dataset_id)
     if not task:
         return {"task_id": None}
 

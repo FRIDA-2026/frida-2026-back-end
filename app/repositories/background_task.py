@@ -36,3 +36,19 @@ class BackgroundTaskRepository(BaseRepository[BackgroundTask]):
             if meta.get("dataset_id") == dataset_id:
                 return task
         return None
+
+    async def get_latest_by_dataset(self, dataset_id: int) -> Optional[BackgroundTask]:
+        """
+        Retrieve the most recently created task for a dataset, regardless of status.
+        """
+        query = (
+            select(BackgroundTask)
+            .order_by(BackgroundTask.created_at.desc())
+            .limit(50)
+        )
+        result = await self.db.execute(query)
+        for task in result.scalars():
+            meta = task.meta_data or {}
+            if meta.get("dataset_id") == dataset_id:
+                return task
+        return None
