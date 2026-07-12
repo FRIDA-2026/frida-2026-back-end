@@ -13,7 +13,6 @@ do not exist yet. Implement in order:
 import hashlib
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.dataset import Dataset, DatasetStatus
 from app.models.user import UserRole
