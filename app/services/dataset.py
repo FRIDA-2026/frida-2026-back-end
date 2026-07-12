@@ -376,4 +376,76 @@ class DatasetService:
         safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
         filename = f"{safe_title}_{dataset_id}.csv"
         return str(file_path), filename
-        
+
+    async def preview_dataset(self, dataset_id: int, user: User) -> dict:
+        """
+        Returns a preview of the processed dataset: first 5 rows and
+        per-column statistics.
+        """
+        dataset = await self.get_dataset(dataset_id, user)
+
+        if not dataset.file_path:
+            raise DatasetValidationException(
+                "This dataset has not been processed yet."
+            )
+
+        file_path = Path(dataset.file_path)
+        if not file_path.exists():
+            raise DatasetValidationException(
+                "The dataset file is no longer available."
+            )
+
+        import polars as pl
+
+        df = pl.read_csv(str(file_path), infer_schema=True)
+        total_rows = df.shape[0]
+        total_columns = df.shape[1]
+
+        # First 5 rows
+        preview_rows = df.head(5).to_dicts()
+
+        # Per-column stats
+        columns_stats = []
+        for col_name in df.columns:
+            series = df[col_name]
+            null_count = series.null_count()
+            count = total_rows - null_count
+            unique = series.n_unique()
+
+            dtype_str = str(series.dtype)
+            if dtype_str in ("Int64", "Float64", "Int32", "Float32"):
+                dtype = "numeric"
+                min_val = series.min()
+                max_val = series.max()
+                mean_val = series.mean()
+            else:
+                dtype = "categorical"
+                min_val = None
+                max_val = None
+                mean_val = None
+
+            # Top 5 most frequent values
+            value_counts = series.drop_nulls().value_counts().sort("count", descending=True).head(5)
+            top_values = [
+                {"value": str(row[col_name]), "count": row["count"]}
+                for row in value_counts.to_dicts()
+            ]
+
+            columns_stats.append({
+                "name": col_name,
+                "dtype": dtype,
+                "count": count,
+                "unique": unique,
+                "null_count": null_count,
+                "top_values": top_values,
+                "min_value": float(min_val) if min_val is not None else None,
+                "max_value": float(max_val) if max_val is not None else None,
+                "mean": float(mean_val) if mean_val is not None else None,
+            })
+
+        return {
+            "total_rows": total_rows,
+            "total_columns": total_columns,
+            "preview_rows": preview_rows,
+            "columns": columns_stats,
+        }

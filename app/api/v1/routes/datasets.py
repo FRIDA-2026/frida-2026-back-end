@@ -13,6 +13,7 @@ from app.core.exceptions import DatasetValidationException
 from app.schemas.dataset.response import (
     DatasetGetResponse,
     DatasetUploadImageResponse,
+    DatasetPreviewResponse,
 )
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.common import GenericMessage
@@ -152,3 +153,16 @@ async def download_dataset(
         media_type="text/csv",
         filename=filename
     )
+
+
+@router.get("/{dataset_id}/preview", response_model=DatasetPreviewResponse, summary="Preview dataset contents")
+async def preview_dataset(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep
+):
+    """
+    Returns a preview of the processed dataset: first 5 rows and
+    per-column statistics (count, unique, dtype, top values, etc.).
+    """
+    return await dataset_service.preview_dataset(dataset_id, current_user)
