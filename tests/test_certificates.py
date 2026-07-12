@@ -125,7 +125,8 @@ class TestCertificateModel:
             owner_user_id=ds2.uploaded_by_user_id,
         )
         db_session.add(c2)
-        with pytest.raises(Exception):
+        from sqlalchemy.exc import IntegrityError
+        with pytest.raises(IntegrityError):
             await db_session.commit()
         await db_session.rollback()
 
