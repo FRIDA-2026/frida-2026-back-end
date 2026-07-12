@@ -27,7 +27,6 @@ from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream, 
 from app.models.dataset import Dataset, DatasetStatus
 from app.models.background_task import BackgroundTask, TaskStatus
 from sqlalchemy import select
-from sqlalchemy.orm import flag_modified
 
 logger = logging.getLogger(__name__)
 
@@ -517,7 +516,6 @@ def _update_task_status(
             if stage is not None:
                 meta["stage"] = stage
             task.meta_data = meta
-            flag_modified(task, "meta_data")
             db.commit()
     except Exception as e:
         logger.warning(f"Failed to update BackgroundTask {task_id} status to {status}: {e}")
