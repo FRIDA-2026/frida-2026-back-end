@@ -82,6 +82,7 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
     except FileNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: {str(e)}")
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
         _safe_remove(file_path, dataset_id)
         raise
@@ -89,6 +90,7 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during processing: {str(e)}", exc_info=True)
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
         _safe_remove(file_path, dataset_id)
         raise
@@ -202,12 +204,14 @@ def anonymize_and_persist_task(
     except ColumnsNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: Columns not found {str(e)}")
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
 
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during anonymization: {str(e)}", exc_info=True)
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
 
@@ -496,6 +500,22 @@ def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str,
             db.commit()
         else:
             logger.warning(f"Dataset {dataset_id} not found for path update.")
+
+
+def _reset_dataset_on_failure(dataset_id: int) -> None:
+    """Reset dataset status to METADATA_ONLY so the detail page doesn't show a stuck progress bar."""
+    from app.models.dataset import Dataset
+    try:
+        with SyncSessionLocal() as db:
+            dataset = db.execute(
+                select(Dataset).where(Dataset.id == dataset_id)
+            ).scalar_one_or_none()
+            if dataset:
+                dataset.status = "METADATA_ONLY"
+                db.commit()
+                logger.info(f"Dataset {dataset_id}: status reset on task failure")
+    except Exception as e:
+        logger.warning(f"Failed to reset dataset {dataset_id} status: {e}")
 
 
 def _update_task_status(
