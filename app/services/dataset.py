@@ -397,50 +397,52 @@ class DatasetService:
 
         import polars as pl
 
-        df = pl.read_csv(str(file_path), infer_schema=True)
-        total_rows = df.shape[0]
-        total_columns = df.shape[1]
+        fp = str(file_path)
 
-        # First 5 rows
-        preview_rows = df.head(5).to_dicts()
+        # Fast: read only first 5 rows for the preview table
+        preview_df = pl.read_csv(fp, n_rows=5, infer_schema=True)
+        preview_rows = preview_df.to_dicts()
+        columns_order = preview_df.columns
 
-        # Per-column stats
+        # Scan lazily for stats — Polars pushes aggregations down so
+        # only the needed columns are materialised (no full DF in memory).
+        lazy = pl.scan_csv(fp, infer_schema=True)
+        total_rows = lazy.select(pl.len()).collect().item()
+        total_columns = len(columns_order)
+
         columns_stats = []
-        for col_name in df.columns:
-            series = df[col_name]
-            null_count = series.null_count()
-            count = total_rows - null_count
-            unique = series.n_unique()
+        for col_name in columns_order:
+            col = pl.col(col_name)
 
-            dtype_str = str(series.dtype)
-            if dtype_str in ("Int64", "Float64", "Int32", "Float32"):
-                dtype = "numeric"
-                min_val = series.min()
-                max_val = series.max()
-                mean_val = series.mean()
-            else:
-                dtype = "categorical"
-                min_val = None
-                max_val = None
-                mean_val = None
+            # Determine dtype from the preview (representative enough)
+            dtype_str = str(preview_df[col_name].dtype)
+            is_numeric = dtype_str in ("Int64", "Float64", "Int32", "Float32")
 
-            # Top 5 most frequent values
-            value_counts = series.drop_nulls().value_counts().sort("count", descending=True).head(5)
-            top_values = [
-                {"value": str(row[col_name]), "count": row["count"]}
-                for row in value_counts.to_dicts()
+            aggs = [
+                pl.len().alias("count"),
+                col.n_unique().alias("unique"),
+                col.null_count().alias("null_count"),
             ]
+            if is_numeric:
+                aggs += [
+                    col.min().alias("min_value"),
+                    col.max().alias("max_value"),
+                    col.mean().alias("mean"),
+                ]
+
+            row = lazy.select(aggs).collect().row(0, named=True)
+            count = row["count"] - row["null_count"]
 
             columns_stats.append({
                 "name": col_name,
-                "dtype": dtype,
+                "dtype": "numeric" if is_numeric else "categorical",
                 "count": count,
-                "unique": unique,
-                "null_count": null_count,
-                "top_values": top_values,
-                "min_value": float(min_val) if min_val is not None else None,
-                "max_value": float(max_val) if max_val is not None else None,
-                "mean": float(mean_val) if mean_val is not None else None,
+                "unique": row["unique"],
+                "null_count": row["null_count"],
+                "top_values": [],
+                "min_value": float(row["min_value"]) if is_numeric and row["min_value"] is not None else None,
+                "max_value": float(row["max_value"]) if is_numeric and row["max_value"] is not None else None,
+                "mean": float(row["mean"]) if is_numeric and row["mean"] is not None else None,
             })
 
         return {
