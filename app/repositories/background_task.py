@@ -33,6 +33,6 @@ class BackgroundTaskRepository(BaseRepository[BackgroundTask]):
         result = await self.db.execute(query)
         for task in result.scalars():
             meta = task.meta_data or {}
-            if str(meta.get("dataset_id")) == str(dataset_id):
+            if meta.get("dataset_id") == dataset_id:
                 return task
         return None
