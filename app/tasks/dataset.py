@@ -44,7 +44,7 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
     logger.info(f"Started processing dataset {dataset_id} from {file_path}")
 
     try:
-        _update_task_status(task_id, TaskStatus.PROCESSING.value)
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=5, stage="validating")
 
         if not os.path.exists(file_path):
             raise FileNotFoundException(f"File not found at {file_path}")
@@ -67,6 +67,8 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
 
         columns = header_df.columns
         logger.info(f"Dataset {dataset_id}: Validated CSV with columns {columns}")
+
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=25, stage="processing")
 
         return {
             "status": "validated",
@@ -110,6 +112,8 @@ def anonymize_and_persist_task(
     """
     file_path = process_result["file_path"]
     logger.info(f"Started anonymization of dataset {dataset_id} using method '{method}' on columns {columns}")
+
+    _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="anonymizing")
 
     output_path = None
 
@@ -167,6 +171,8 @@ def anonymize_and_persist_task(
 
         logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
 
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving")
+
         _update_dataset_file_path_and_algorithm(dataset_id, output_path, algorithm=method)
 
         logger.info(f"Dataset {dataset_id}: file_path updated in database")
@@ -178,7 +184,7 @@ def anonymize_and_persist_task(
             "method": method,
             "columns": columns,
         }
-        _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result)
+        _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result, progress=100, stage="complete")
         return result
 
     except ColumnsNotFoundException as e:
@@ -477,6 +483,8 @@ def _update_task_status(
     status: str,
     error_message: str | None = None,
     result: dict | None = None,
+    progress: int | None = None,
+    stage: str | None = None,
 ) -> None:
     """
     Records the task's outcome on its BackgroundTask row so the status endpoint
@@ -498,11 +506,15 @@ def _update_task_status(
             task.status = status
             if error_message is not None:
                 task.error_message = error_message
+            # Merge progress info into meta_data
+            meta = dict(task.meta_data or {})
             if result is not None:
-                # JSON column: reassign a new dict so SQLAlchemy detects the change.
-                meta = dict(task.meta_data or {})
                 meta["result"] = result
-                task.meta_data = meta
+            if progress is not None:
+                meta["progress"] = progress
+            if stage is not None:
+                meta["stage"] = stage
+            task.meta_data = meta
             db.commit()
     except Exception as e:
         logger.warning(f"Failed to update BackgroundTask {task_id} status to {status}: {e}")
