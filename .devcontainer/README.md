@@ -98,7 +98,7 @@ O contêiner `web_app` inicia "dormindo" (através de um loop infinito) para man
 1. Abra o terminal integrado do VS Code (que já estará na pasta `/app`).
 2. Execute o servidor de desenvolvimento:
    ```bash
-   uvicorn app.main:app --reload
+   uvicorn app.main:app --host 0.0.0.0 --reload
 
 *(O projeto já está configurado para o recurso de Hot Reload no salvamento)*.
 
