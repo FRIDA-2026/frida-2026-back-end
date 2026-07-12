@@ -220,13 +220,34 @@ class TestCertificatesAPI:
             owner_user_id=dataset.uploaded_by_user_id,
         )
         db_session.add(c)
+
+        # Add a certificate for a different user to verify server-side filtering
+        from app.models.user import User
+        other_user = User(
+            email="other-list@test.com", first_name="Other", last_name="User",
+            hashed_password=get_password_hash("pw"),
+            security_question="What's your pet name?",
+            hashed_security_answer=get_password_hash("Rex"),
+            status="ACTIVE", role=UserRole.CLIENT,
+        )
+        db_session.add(other_user)
+        await db_session.commit()
+        await db_session.refresh(other_user)
+
+        other_dataset = await dataset_factory(title="Other DS", uploaded_by_user_id=other_user.id)
+        other_cert = Certificate(
+            cert_type="anonymization", dataset_id=other_dataset.id, dataset_name=other_dataset.title,
+            hash="sha256:other", cert_id="list-test-2",
+            owner_user_id=other_user.id,
+        )
+        db_session.add(other_cert)
         await db_session.commit()
 
         response = await client.get("/api/v1/certificates/", headers=normal_user_token_headers)
         assert response.status_code == 200
         data = response.json()
-        assert len(data["data"]) >= 1
-        assert data["data"][0]["cert_id"] == "list-test-1"
+        cert_ids = {item["cert_id"] for item in data["data"]}
+        assert cert_ids == {"list-test-1"}
 
     async def test_list_certificates_empty(self, client, normal_user_token_headers):
         """GET /certificates returns empty list for user with no certs."""
