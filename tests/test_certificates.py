@@ -133,6 +133,9 @@ class TestCertificateModel:
     async def test_deletion_cert_survives_dataset_delete(self, db_session, dataset_factory):
         """Certificate row persists after dataset is deleted (no FK cascade)."""
         from app.models.certificate import Certificate
+        from sqlalchemy import text
+
+        await db_session.execute(text("PRAGMA foreign_keys=ON"))
 
         dataset = await dataset_factory(title="ToBeDeleted")
         cert = Certificate(
