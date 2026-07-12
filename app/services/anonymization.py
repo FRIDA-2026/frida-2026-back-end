@@ -7,6 +7,7 @@ from pydantic import ValidationError as PydanticValidationError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
+from app.models.dataset import DatasetStatus
 from app.services.strategies.base import MaskingRegistry
 from app.services.strategies import proportional, structure_aware, k_anonymity, differential_privacy
 from app.schemas.anonymization import MaskingConfig
@@ -81,6 +82,11 @@ class AnonymizationService:
         key = await generate_and_store_key(encryption_token)
 
         temp_path, file_size_mb = await self._save_temp_file(file, key)
+
+        # Set dataset status to PROCESSING so the frontend shows the
+        # "Processing" badge immediately, before the Celery chain finishes.
+        dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
+        dataset.status = DatasetStatus.PROCESSING
 
         # The task_id is our own correlation id (not Celery's). The workers locate
         # this BackgroundTask row by it to record PROCESSING/SUCCESS/FAILURE, so it
