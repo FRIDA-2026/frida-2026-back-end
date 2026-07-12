@@ -150,12 +150,24 @@ def anonymize_and_persist_task(
 
         key = get_key_sync(encryption_token)
 
+        # Progress reporter: interpolates 40→90% based on batch count.
+        # Estimate batches from file size (~200 bytes/row, STREAM_BATCH_SIZE rows/batch).
+        estimated_total = max(1, int(file_size_mb * 1024 * 1024 / 200 / settings.STREAM_BATCH_SIZE))
+
+        def make_reporter():
+            batch = [0]
+            def report(count):
+                batch[0] = count
+                pct = 40 + min(50, int(50 * count / estimated_total))
+                _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=pct, stage="anonymizing")
+            return report
+
         if is_large and is_streamable_dataset:
             logger.info(f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)")
-            output_path = _apply_dataset_streaming(file_path, key, columns, config, dataset_id)
+            output_path = _apply_dataset_streaming(file_path, key, columns, config, dataset_id, reporter=make_reporter())
         elif is_large and not is_dataset_level:
             logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
-            output_path = _apply_masking_streaming(file_path, key, columns, config, dataset_id)
+            output_path = _apply_masking_streaming(file_path, key, columns, config, dataset_id, reporter=make_reporter())
         else:
             # Single full decryption, streamed straight into Polars via the
             # file-like reader.
@@ -228,6 +240,7 @@ def _apply_masking_streaming(
     columns: list[str],
     config: MaskingConfig,
     dataset_id: int,
+    reporter: "callable | None" = None,
 ) -> str:
     """
     Masks a column-level strategy in a memory-bounded streaming pass.
@@ -254,10 +267,11 @@ def _apply_masking_streaming(
         lambda batch_df: batch_df.with_columns(
             [strategy.apply_expr(pl.col(col)).alias(col) for col in columns]
         ),
+        reporter=reporter,
     )
 
 
-def _stream_masked_batches_to_csv(batches, transform) -> str:
+def _stream_masked_batches_to_csv(batches, transform, reporter: "callable | None" = None) -> str:
     """
     Consumes a (header, batch_df) generator, applies ``transform`` to each
     data batch, and streams the result to a fresh anonymized CSV.
@@ -278,6 +292,7 @@ def _stream_masked_batches_to_csv(batches, transform) -> str:
 
     header = first[0]
     output_path = _build_output_path("anonymized")
+    batch_count = 0
     try:
         with open(output_path, "wb") as out:
             wrote_header = False
@@ -286,6 +301,9 @@ def _stream_masked_batches_to_csv(batches, transform) -> str:
                     continue
                 transform(batch_df).write_csv(out, include_header=not wrote_header)
                 wrote_header = True
+                batch_count += 1
+                if reporter:
+                    reporter(batch_count)
 
             if not wrote_header:
                 schema = {name: pl.Utf8 for name in header}
@@ -380,6 +398,7 @@ def _apply_dataset_streaming(
     columns: list[str],
     config: MaskingConfig,
     dataset_id: int,
+    reporter: "callable | None" = None,
 ) -> str:
     """
     Two-pass streaming for a StreamableDatasetMaskingStrategy (differential
@@ -408,6 +427,7 @@ def _apply_dataset_streaming(
     return _stream_masked_batches_to_csv(
         _iter_decrypted_batches(file_path, key, columns),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
+        reporter=reporter,
     )
 
 
