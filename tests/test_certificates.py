@@ -36,7 +36,7 @@ async def dataset_factory(test_user):
     async def _make(**kwargs):
         defaults = dict(
             title="Test Dataset",
-            abstract="This is a test dataset for testing purporses.",
+            abstract="This is a test dataset for testing purposes.",
             description="A longer description for the test dataset.",
             keywords=["test", "dataset", "certificate"],
             keywords_number=3,
