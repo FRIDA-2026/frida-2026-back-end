@@ -83,11 +83,6 @@ class AnonymizationService:
 
         temp_path, file_size_mb = await self._save_temp_file(file, key)
 
-        # Set dataset status to PROCESSING so the frontend shows the
-        # "Processing" badge immediately, before the Celery chain finishes.
-        dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
-        dataset.status = DatasetStatus.PROCESSING
-
         # The task_id is our own correlation id (not Celery's). The workers locate
         # this BackgroundTask row by it to record PROCESSING/SUCCESS/FAILURE, so it
         # must be threaded into the chain. The row is created BEFORE dispatch so a
@@ -126,6 +121,12 @@ class AnonymizationService:
                 encryption_token=encryption_token,
                 task_id=task_id,
             )
+
+            # Only set dataset to PROCESSING after chain is successfully dispatched.
+            # If dispatch fails, the dataset stays at its previous status.
+            dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
+            dataset.status = DatasetStatus.PROCESSING
+            await self.dataset_service.repository.db.commit()
         except Exception as e:
             await self._remove_file(temp_path)
             await destroy_key(encryption_token)
