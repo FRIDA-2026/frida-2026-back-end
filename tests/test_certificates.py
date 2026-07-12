@@ -43,7 +43,7 @@ async def dataset_factory(test_user):
             owners_number=0,
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
-            status="METADATA_ONLY",
+            status=DatasetStatus.METADATA_ONLY.value,
             file_path=None,
         )
         defaults.update(kwargs)
