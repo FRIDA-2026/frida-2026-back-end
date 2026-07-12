@@ -22,17 +22,17 @@ from app.core.redis import redis_client
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 engine_test = create_async_engine(
-    TEST_DATABASE_URL, 
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool
+    TEST_DATABASE_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool
 )
 async_session_test = async_sessionmaker(engine_test, expire_on_commit=False)
+
 
 @pytest.fixture(scope="session")
 def event_loop():
     loop = asyncio.get_event_loop_policy().new_event_loop()
     yield loop
     loop.close()
+
 
 @pytest.fixture(scope="function", autouse=True)
 async def setup_db():
@@ -42,32 +42,39 @@ async def setup_db():
     async with engine_test.begin() as conn:
         await conn.run_sync(BaseModel.metadata.drop_all)
 
+
 async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
     async with async_session_test() as session:
         yield session
 
+
 def make_dataset_service(session):
-    return DatasetService(
-        DatasetRepository(session),
-        BackgroundTaskRepository(session)
-    )
+    return DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
+
 
 app.dependency_overrides[get_db] = override_get_db
+
 
 @pytest.fixture
 async def client() -> AsyncGenerator[AsyncClient, None]:
     async with AsyncClient(
-        transport=ASGITransport(app=app), 
-        base_url="http://test"
+        transport=ASGITransport(app=app), base_url="http://test"
     ) as ac:
         yield ac
+
 
 @pytest.fixture(autouse=True)
 def cleanup_processed_dir():
     yield
     processed_path = Path(__file__).resolve().parents[1] / ".processed"
     if processed_path.exists() and processed_path.is_dir():
-        shutil.rmtree(processed_path)
+        # only remove the contents of the directory, not the directory itself
+        for item in processed_path.iterdir():
+            if item.is_dir():
+                shutil.rmtree(item)
+            else:
+                item.unlink(missing_ok=True)
+
 
 @pytest.fixture
 async def test_user(setup_db):
@@ -87,7 +94,8 @@ async def test_user(setup_db):
         await session.commit()
         await session.refresh(user)
         return user
-    
+
+
 @pytest.fixture
 async def db_dataset(test_user):
     async with async_session_test() as session:
@@ -99,22 +107,25 @@ async def db_dataset(test_user):
             keywords_number=3,
             owners_number=0,
             uploaded_by_user_id=test_user.id,
-            is_deleted=False
+            is_deleted=False,
         )
         session.add(dataset)
         await session.commit()
         await session.refresh(dataset)
         return dataset
-    
+
+
 @pytest.fixture
 def normal_user_token_headers(test_user):
     token = create_access_token(subject=str(test_user.id), role=test_user.role.value)
     return {"Authorization": f"Bearer {token}"}
 
+
 @pytest.fixture
 def admin_token_headers(admin_user):
     token = create_access_token(subject=str(admin_user.id), role=admin_user.role.value)
     return {"Authorization": f"Bearer {token}"}
+
 
 class FakeRedis:
     def __init__(self):
@@ -131,18 +142,18 @@ class FakeRedis:
     async def set(self, name, value, ex=None, nx=False):
 
         if nx and name in self.storage:
-            return None  
-            
+            return None
+
         self.storage[name] = str(value)
-        return True 
- 
- 
+        return True
+
+
 @pytest.fixture(autouse=True)
 async def mock_redis(monkeypatch):
     fake_redis = FakeRedis()
- 
+
     async def fake_get_client():
         return fake_redis
- 
+
     monkeypatch.setattr(redis_client, "get_client", fake_get_client)
     yield fake_redis
