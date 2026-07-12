@@ -55,3 +55,22 @@ class DatasetUploadedResponse(BaseModel):
     status: str
     task_id: str
     message: str
+
+
+class ColumnStatResponse(BaseModel):
+    name: str
+    dtype: str  # "numeric" | "categorical" | "datetime"
+    count: int
+    unique: int
+    null_count: int
+    top_values: List[dict]  # [{"value": ..., "count": ...}, ...]
+    min_value: Optional[float] = None
+    max_value: Optional[float] = None
+    mean: Optional[float] = None
+
+
+class DatasetPreviewResponse(BaseModel):
+    total_rows: int
+    total_columns: int
+    preview_rows: List[dict]  # First 5 rows
+    columns: List[ColumnStatResponse]

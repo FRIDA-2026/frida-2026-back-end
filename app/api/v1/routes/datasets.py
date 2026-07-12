@@ -13,6 +13,7 @@ from app.core.exceptions import DatasetValidationException
 from app.schemas.dataset.response import (
     DatasetGetResponse,
     DatasetUploadImageResponse,
+    DatasetPreviewResponse,
 )
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.common import GenericMessage
@@ -152,3 +153,41 @@ async def download_dataset(
         media_type="text/csv",
         filename=filename
     )
+
+
+@router.get("/{dataset_id}/preview", response_model=DatasetPreviewResponse, summary="Preview dataset contents")
+async def preview_dataset(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep
+):
+    """
+    Returns a preview of the processed dataset: first 5 rows and
+    per-column statistics (count, unique, dtype, top values, etc.).
+    """
+    return await dataset_service.preview_dataset(dataset_id, current_user)
+
+
+@router.get("/{dataset_id}/active-task", summary="Get active processing task for a dataset")
+async def get_active_task(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep
+):
+    """
+    Returns the active (PENDING or PROCESSING) task for a dataset.
+    Falls back to the most recent task so the frontend can show its final state.
+    """
+    from app.models.background_task import BackgroundTask, TaskStatus
+
+    task = await dataset_service.task_repository.get_active_by_dataset(dataset_id)
+    if not task:
+        task = await dataset_service.task_repository.get_latest_by_dataset(dataset_id)
+    if not task:
+        return {"task_id": None}
+
+    return {
+        "task_id": task.task_id,
+        "status": task.status,
+        "meta_data": task.meta_data,
+    }

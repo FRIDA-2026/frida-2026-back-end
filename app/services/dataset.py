@@ -376,4 +376,81 @@ class DatasetService:
         safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
         filename = f"{safe_title}_{dataset_id}.csv"
         return str(file_path), filename
-        
+
+    async def preview_dataset(self, dataset_id: int, user: User) -> dict:
+        """
+        Returns a preview of the processed dataset: first 5 rows and
+        per-column statistics.
+        """
+        dataset = await self.get_dataset(dataset_id, user)
+
+        if not dataset.file_path:
+            raise DatasetValidationException(
+                "This dataset has not been processed yet."
+            )
+
+        file_path = Path(dataset.file_path)
+        if not file_path.exists():
+            raise DatasetValidationException(
+                "The dataset file is no longer available."
+            )
+
+        import polars as pl
+
+        fp = str(file_path)
+
+        # Fast: read only first 5 rows for the preview table
+        preview_df = pl.read_csv(fp, n_rows=5, infer_schema=True)
+        preview_rows = preview_df.to_dicts()
+        columns_order = preview_df.columns
+        total_columns = len(columns_order)
+
+        # Single lazy scan computes all column stats in one pass.
+        # Per-column .collect() would re-scan the file N times.
+        lazy = pl.scan_csv(fp, infer_schema=True)
+
+        all_aggs = [pl.len().alias("__total_rows")]
+        for col_name in columns_order:
+            col = pl.col(col_name)
+            dtype_str = str(preview_df[col_name].dtype)
+            is_numeric = dtype_str in ("Int64", "Float64", "Int32", "Float32")
+
+            all_aggs += [
+                col.n_unique().alias(f"{col_name}__unique"),
+                col.null_count().alias(f"{col_name}__null_count"),
+            ]
+            if is_numeric:
+                all_aggs += [
+                    col.min().alias(f"{col_name}__min"),
+                    col.max().alias(f"{col_name}__max"),
+                    col.mean().alias(f"{col_name}__mean"),
+                ]
+
+        stats_row = lazy.select(all_aggs).collect().row(0, named=True)
+        total_rows = stats_row["__total_rows"]
+
+        columns_stats = []
+        for col_name in columns_order:
+            dtype_str = str(preview_df[col_name].dtype)
+            is_numeric = dtype_str in ("Int64", "Float64", "Int32", "Float32")
+
+            count = total_rows - stats_row[f"{col_name}__null_count"]
+
+            columns_stats.append({
+                "name": col_name,
+                "dtype": "numeric" if is_numeric else "categorical",
+                "count": count,
+                "unique": stats_row[f"{col_name}__unique"],
+                "null_count": stats_row[f"{col_name}__null_count"],
+                "top_values": [],
+                "min_value": float(stats_row[f"{col_name}__min"]) if is_numeric and stats_row[f"{col_name}__min"] is not None else None,
+                "max_value": float(stats_row[f"{col_name}__max"]) if is_numeric and stats_row[f"{col_name}__max"] is not None else None,
+                "mean": float(stats_row[f"{col_name}__mean"]) if is_numeric and stats_row[f"{col_name}__mean"] is not None else None,
+            })
+
+        return {
+            "total_rows": total_rows,
+            "total_columns": total_columns,
+            "preview_rows": preview_rows,
+            "columns": columns_stats,
+        }

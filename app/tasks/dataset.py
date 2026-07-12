@@ -44,7 +44,7 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
     logger.info(f"Started processing dataset {dataset_id} from {file_path}")
 
     try:
-        _update_task_status(task_id, TaskStatus.PROCESSING.value)
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=5, stage="validating")
 
         if not os.path.exists(file_path):
             raise FileNotFoundException(f"File not found at {file_path}")
@@ -68,6 +68,8 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
         columns = header_df.columns
         logger.info(f"Dataset {dataset_id}: Validated CSV with columns {columns}")
 
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=25, stage="processing")
+
         return {
             "status": "validated",
             "dataset_id": dataset_id,
@@ -80,6 +82,7 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
     except FileNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: {str(e)}")
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
         _safe_remove(file_path, dataset_id)
         raise
@@ -87,6 +90,7 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during processing: {str(e)}", exc_info=True)
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
         _safe_remove(file_path, dataset_id)
         raise
@@ -110,6 +114,8 @@ def anonymize_and_persist_task(
     """
     file_path = process_result["file_path"]
     logger.info(f"Started anonymization of dataset {dataset_id} using method '{method}' on columns {columns}")
+
+    _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="anonymizing")
 
     output_path = None
 
@@ -146,12 +152,24 @@ def anonymize_and_persist_task(
 
         key = get_key_sync(encryption_token)
 
+        # Progress reporter: interpolates 40→90% based on batch count.
+        # Estimate batches from file size (~200 bytes/row, STREAM_BATCH_SIZE rows/batch).
+        estimated_total = max(1, int(file_size_mb * 1024 * 1024 / 200 / settings.STREAM_BATCH_SIZE))
+
+        def make_reporter():
+            batch = [0]
+            def report(count):
+                batch[0] = count
+                pct = 40 + min(50, int(50 * count / estimated_total))
+                _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=pct, stage="anonymizing")
+            return report
+
         if is_large and is_streamable_dataset:
             logger.info(f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)")
-            output_path = _apply_dataset_streaming(file_path, key, columns, config, dataset_id)
+            output_path = _apply_dataset_streaming(file_path, key, columns, config, dataset_id, reporter=make_reporter())
         elif is_large and not is_dataset_level:
             logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
-            output_path = _apply_masking_streaming(file_path, key, columns, config, dataset_id)
+            output_path = _apply_masking_streaming(file_path, key, columns, config, dataset_id, reporter=make_reporter())
         else:
             # Single full decryption, streamed straight into Polars via the
             # file-like reader.
@@ -167,6 +185,8 @@ def anonymize_and_persist_task(
 
         logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
 
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving")
+
         _update_dataset_file_path_and_algorithm(dataset_id, output_path, algorithm=method)
 
         logger.info(f"Dataset {dataset_id}: file_path updated in database")
@@ -178,18 +198,20 @@ def anonymize_and_persist_task(
             "method": method,
             "columns": columns,
         }
-        _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result)
+        _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result, progress=100, stage="complete")
         return result
 
     except ColumnsNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: Columns not found {str(e)}")
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
 
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during anonymization: {str(e)}", exc_info=True)
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
 
@@ -222,6 +244,7 @@ def _apply_masking_streaming(
     columns: list[str],
     config: MaskingConfig,
     dataset_id: int,
+    reporter: "callable | None" = None,
 ) -> str:
     """
     Masks a column-level strategy in a memory-bounded streaming pass.
@@ -248,10 +271,11 @@ def _apply_masking_streaming(
         lambda batch_df: batch_df.with_columns(
             [strategy.apply_expr(pl.col(col)).alias(col) for col in columns]
         ),
+        reporter=reporter,
     )
 
 
-def _stream_masked_batches_to_csv(batches, transform) -> str:
+def _stream_masked_batches_to_csv(batches, transform, reporter: "callable | None" = None) -> str:
     """
     Consumes a (header, batch_df) generator, applies ``transform`` to each
     data batch, and streams the result to a fresh anonymized CSV.
@@ -272,6 +296,7 @@ def _stream_masked_batches_to_csv(batches, transform) -> str:
 
     header = first[0]
     output_path = _build_output_path("anonymized")
+    batch_count = 0
     try:
         with open(output_path, "wb") as out:
             wrote_header = False
@@ -280,6 +305,9 @@ def _stream_masked_batches_to_csv(batches, transform) -> str:
                     continue
                 transform(batch_df).write_csv(out, include_header=not wrote_header)
                 wrote_header = True
+                batch_count += 1
+                if reporter:
+                    reporter(batch_count)
 
             if not wrote_header:
                 schema = {name: pl.Utf8 for name in header}
@@ -374,6 +402,7 @@ def _apply_dataset_streaming(
     columns: list[str],
     config: MaskingConfig,
     dataset_id: int,
+    reporter: "callable | None" = None,
 ) -> str:
     """
     Two-pass streaming for a StreamableDatasetMaskingStrategy (differential
@@ -402,6 +431,7 @@ def _apply_dataset_streaming(
     return _stream_masked_batches_to_csv(
         _iter_decrypted_batches(file_path, key, columns),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
+        reporter=reporter,
     )
 
 
@@ -472,11 +502,29 @@ def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str,
             logger.warning(f"Dataset {dataset_id} not found for path update.")
 
 
+def _reset_dataset_on_failure(dataset_id: int) -> None:
+    """Reset dataset status to METADATA_ONLY so the detail page doesn't show a stuck progress bar."""
+    from app.models.dataset import Dataset
+    try:
+        with SyncSessionLocal() as db:
+            dataset = db.execute(
+                select(Dataset).where(Dataset.id == dataset_id)
+            ).scalar_one_or_none()
+            if dataset:
+                dataset.status = "METADATA_ONLY"
+                db.commit()
+                logger.info(f"Dataset {dataset_id}: status reset on task failure")
+    except Exception as e:
+        logger.warning(f"Failed to reset dataset {dataset_id} status: {e}")
+
+
 def _update_task_status(
     task_id: str | None,
     status: str,
     error_message: str | None = None,
     result: dict | None = None,
+    progress: int | None = None,
+    stage: str | None = None,
 ) -> None:
     """
     Records the task's outcome on its BackgroundTask row so the status endpoint
@@ -487,6 +535,7 @@ def _update_task_status(
     if not task_id:
         return
     try:
+        logger.info(f"Updating task {task_id} status={status} progress={progress} stage={stage}")
         with SyncSessionLocal() as db:
             task = db.execute(
                 select(BackgroundTask).where(BackgroundTask.task_id == task_id)
@@ -498,11 +547,15 @@ def _update_task_status(
             task.status = status
             if error_message is not None:
                 task.error_message = error_message
+            # Merge progress info into meta_data
+            meta = dict(task.meta_data or {})
             if result is not None:
-                # JSON column: reassign a new dict so SQLAlchemy detects the change.
-                meta = dict(task.meta_data or {})
                 meta["result"] = result
-                task.meta_data = meta
+            if progress is not None:
+                meta["progress"] = progress
+            if stage is not None:
+                meta["stage"] = stage
+            task.meta_data = meta
             db.commit()
     except Exception as e:
         logger.warning(f"Failed to update BackgroundTask {task_id} status to {status}: {e}")
