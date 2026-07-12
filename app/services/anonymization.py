@@ -100,6 +100,8 @@ class AnonymizationService:
                         "method": method,
                         "columns": columns,
                         "file_size_mb": round(file_size_mb, 2),
+                        "progress": 0,
+                        "stage": "queued",
                     }
                 )
             )
