@@ -36,4 +36,5 @@ class TaskService:
             "type": db_task.task_type,
             "status": db_task.status,
             "result": task_result,
+            "meta_data": db_task.meta_data,
         }
