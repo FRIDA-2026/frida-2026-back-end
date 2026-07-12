@@ -403,46 +403,49 @@ class DatasetService:
         preview_df = pl.read_csv(fp, n_rows=5, infer_schema=True)
         preview_rows = preview_df.to_dicts()
         columns_order = preview_df.columns
-
-        # Scan lazily for stats — Polars pushes aggregations down so
-        # only the needed columns are materialised (no full DF in memory).
-        lazy = pl.scan_csv(fp, infer_schema=True)
-        total_rows = lazy.select(pl.len()).collect().item()
         total_columns = len(columns_order)
 
-        columns_stats = []
+        # Single lazy scan computes all column stats in one pass.
+        # Per-column .collect() would re-scan the file N times.
+        lazy = pl.scan_csv(fp, infer_schema=True)
+
+        all_aggs = [pl.len().alias("__total_rows")]
         for col_name in columns_order:
             col = pl.col(col_name)
-
-            # Determine dtype from the preview (representative enough)
             dtype_str = str(preview_df[col_name].dtype)
             is_numeric = dtype_str in ("Int64", "Float64", "Int32", "Float32")
 
-            aggs = [
-                pl.len().alias("count"),
-                col.n_unique().alias("unique"),
-                col.null_count().alias("null_count"),
+            all_aggs += [
+                col.n_unique().alias(f"{col_name}__unique"),
+                col.null_count().alias(f"{col_name}__null_count"),
             ]
             if is_numeric:
-                aggs += [
-                    col.min().alias("min_value"),
-                    col.max().alias("max_value"),
-                    col.mean().alias("mean"),
+                all_aggs += [
+                    col.min().alias(f"{col_name}__min"),
+                    col.max().alias(f"{col_name}__max"),
+                    col.mean().alias(f"{col_name}__mean"),
                 ]
 
-            row = lazy.select(aggs).collect().row(0, named=True)
-            count = row["count"] - row["null_count"]
+        stats_row = lazy.select(all_aggs).collect().row(0, named=True)
+        total_rows = stats_row["__total_rows"]
+
+        columns_stats = []
+        for col_name in columns_order:
+            dtype_str = str(preview_df[col_name].dtype)
+            is_numeric = dtype_str in ("Int64", "Float64", "Int32", "Float32")
+
+            count = total_rows - stats_row[f"{col_name}__null_count"]
 
             columns_stats.append({
                 "name": col_name,
                 "dtype": "numeric" if is_numeric else "categorical",
                 "count": count,
-                "unique": row["unique"],
-                "null_count": row["null_count"],
+                "unique": stats_row[f"{col_name}__unique"],
+                "null_count": stats_row[f"{col_name}__null_count"],
                 "top_values": [],
-                "min_value": float(row["min_value"]) if is_numeric and row["min_value"] is not None else None,
-                "max_value": float(row["max_value"]) if is_numeric and row["max_value"] is not None else None,
-                "mean": float(row["mean"]) if is_numeric and row["mean"] is not None else None,
+                "min_value": float(stats_row[f"{col_name}__min"]) if is_numeric and stats_row[f"{col_name}__min"] is not None else None,
+                "max_value": float(stats_row[f"{col_name}__max"]) if is_numeric and stats_row[f"{col_name}__max"] is not None else None,
+                "mean": float(stats_row[f"{col_name}__mean"]) if is_numeric and stats_row[f"{col_name}__mean"] is not None else None,
             })
 
         return {
