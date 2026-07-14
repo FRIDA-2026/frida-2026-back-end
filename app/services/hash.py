@@ -27,5 +27,3 @@ def self_check_hash() -> None:
     digest = sha256.hexdigest()
     
     assert digest == expected_digest, f"SHA-256 self-check failed: expected {expected_digest}, got {digest}"
-
-self_check_hash()

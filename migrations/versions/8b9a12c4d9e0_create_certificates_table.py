@@ -23,19 +23,22 @@ def upgrade() -> None:
     bind = op.get_bind()
     
     if bind.dialect.name == "postgresql":
-        op.execute("DROP TYPE IF EXISTS certificatetype CASCADE;")
-        op.execute("DROP TYPE IF EXISTS certificatestatus CASCADE;")
+        op.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'certificatetype') THEN CREATE TYPE certificatetype AS ENUM ('anonymization', 'deletion'); END IF; END $$;")
+        op.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'certificatestatus') THEN CREATE TYPE certificatestatus AS ENUM ('pending', 'processing', 'completed', 'failure'); END IF; END $$;")
+        
+        from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
+        cert_type_col = PG_ENUM('anonymization', 'deletion', name='certificatetype', create_type=False)
+        status_col = PG_ENUM('pending', 'processing', 'completed', 'failure', name='certificatestatus', create_type=False)
+    else:
+        cert_type_col = sa.Enum('anonymization', 'deletion', name='certificatetype')
+        status_col = sa.Enum('pending', 'processing', 'completed', 'failure', name='certificatestatus')
 
     op.create_table(
         'certificates',
         sa.Column('id', sa.Integer(), nullable=False),
         sa.Column('dataset_id', sa.Integer(), nullable=True),
         sa.Column('dataset_name', sa.String(length=255), nullable=False),
-        sa.Column(
-            'certificate_type',
-            sa.Enum('anonymization', 'deletion', name='certificatetype'),
-            nullable=False
-        ),
+        sa.Column('certificate_type', cert_type_col, nullable=False),
         sa.Column('algorithm', sa.String(length=100), nullable=True),
         sa.Column(
             'execution_timestamp',
@@ -43,11 +46,7 @@ def upgrade() -> None:
             server_default=sa.text('now()'),
             nullable=False
         ),
-        sa.Column(
-            'status',
-            sa.Enum('pending', 'processing', 'completed', 'failure', name='certificatestatus'),
-            nullable=False
-        ),
+        sa.Column('status', status_col, nullable=False),
         sa.Column('hash_sha256', sa.String(length=255), nullable=False),
         sa.Column('certificate_identifier', sa.String(length=255), nullable=False),
         sa.Column('pdf_path', sa.String(length=512), nullable=True),
