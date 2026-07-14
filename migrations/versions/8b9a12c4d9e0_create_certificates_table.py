@@ -43,7 +43,7 @@ def upgrade() -> None:
         sa.Column(
             'execution_timestamp',
             sa.DateTime(timezone=True),
-            server_default=sa.text('now()'),
+            server_default=sa.func.now(),
             nullable=False
         ),
         sa.Column('status', status_col, nullable=False),
@@ -54,13 +54,13 @@ def upgrade() -> None:
         sa.Column(
             'created_at',
             sa.DateTime(timezone=True),
-            server_default=sa.text('now()'),
+            server_default=sa.func.now(),
             nullable=False
         ),
         sa.Column(
             'updated_at',
             sa.DateTime(timezone=True),
-            server_default=sa.text('now()'),
+            server_default=sa.func.now(),
             nullable=False
         ),
         sa.ForeignKeyConstraint(['dataset_id'], ['datasets.id'], ondelete='SET NULL'),

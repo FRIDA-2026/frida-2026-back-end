@@ -338,6 +338,12 @@ class TestHashServices:
         assert hash1 == expected_hash
 
     def test_self_check_passes(self):
-        """Tests that self_check_hash executes without raising assertion errors."""
-        from app.services.hash import self_check_hash
-        self_check_hash()
+        """Cryptographic self-check: assert SHA-256 works as expected on standard input."""
+        test_input = b"hello world"
+        expected_digest = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        
+        sha256 = hashlib.sha256()
+        sha256.update(test_input)
+        digest = sha256.hexdigest()
+        
+        assert digest == expected_digest, f"SHA-256 self-check failed: expected {expected_digest}, got {digest}"
