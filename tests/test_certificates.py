@@ -65,12 +65,12 @@ class TestCertificateModel:
 
         dataset = await dataset_factory(status=DatasetStatus.PROCESSED, file_path="/tmp/test.csv")
         cert = Certificate(
-            cert_type="anonymization",
+            certificate_type="anonymization",
             dataset_id=dataset.id,
             dataset_name=dataset.title,
             algorithm="proportional_masking",
-            hash="sha256:abc123",
-            cert_id="uuid-1",
+            hash_sha256="sha256:abc123",
+            certificate_identifier="uuid-1",
             owner_user_id=dataset.uploaded_by_user_id,
         )
         db_session.add(cert)
@@ -78,9 +78,9 @@ class TestCertificateModel:
         await db_session.refresh(cert)
 
         assert cert.id is not None
-        assert cert.cert_type == "anonymization"
+        assert cert.certificate_type == "anonymization"
         assert cert.dataset_id == dataset.id
-        assert cert.hash == "sha256:abc123"
+        assert cert.hash_sha256 == "sha256:abc123"
         assert cert.status == "completed"
 
     async def test_create_deletion_cert(self, db_session, dataset_factory):
@@ -89,39 +89,39 @@ class TestCertificateModel:
 
         dataset = await dataset_factory(status=DatasetStatus.PROCESSED)
         cert = Certificate(
-            cert_type="deletion",
+            certificate_type="deletion",
             dataset_id=dataset.id,
             dataset_name=dataset.title,
-            hash="sha256:deletion_record_hash",
-            cert_id="uuid-2",
+            hash_sha256="sha256:deletion_record_hash",
+            certificate_identifier="uuid-2",
             owner_user_id=dataset.uploaded_by_user_id,
             algorithm=None,
         )
         db_session.add(cert)
         await db_session.commit()
         await db_session.refresh(cert)
-        assert cert.cert_type == "deletion"
+        assert cert.certificate_type == "deletion"
         assert cert.dataset_id == dataset.id
 
     async def test_certificate_has_unique_cert_id(self, db_session, dataset_factory):
-        """cert_id is unique across all certificates."""
+        """certificate_identifier is unique across all certificates."""
         from app.models.certificate import Certificate
 
         ds1 = await dataset_factory(title="DS1")
         ds2 = await dataset_factory(title="DS2")
         c1 = Certificate(
-            cert_type="anonymization",
+            certificate_type="anonymization",
             dataset_id=ds1.id, dataset_name=ds1.title,
-            hash="h1", cert_id="same-uuid", status="completed",
+            hash_sha256="h1", certificate_identifier="same-uuid", status="completed",
             owner_user_id=ds1.uploaded_by_user_id,
         )
         db_session.add(c1)
         await db_session.commit()
 
         c2 = Certificate(
-            cert_type="deletion",
+            certificate_type="deletion",
             dataset_id=ds2.id, dataset_name=ds2.title,
-            hash="h2", cert_id="same-uuid", status="completed",
+            hash_sha256="h2", certificate_identifier="same-uuid", status="completed",
             owner_user_id=ds2.uploaded_by_user_id,
         )
         db_session.add(c2)
@@ -139,11 +139,11 @@ class TestCertificateModel:
 
         dataset = await dataset_factory(title="ToBeDeleted")
         cert = Certificate(
-            cert_type="deletion",
+            certificate_type="deletion",
             dataset_id=dataset.id,
             dataset_name=dataset.title,
-            hash="sha256:del",
-            cert_id="uuid-survive",
+            hash_sha256="sha256:del",
+            certificate_identifier="uuid-survive",
             owner_user_id=dataset.uploaded_by_user_id,
         )
         db_session.add(cert)
@@ -153,7 +153,7 @@ class TestCertificateModel:
         await db_session.commit()
 
         result = await db_session.execute(
-            select(Certificate).where(Certificate.cert_id == "uuid-survive")
+            select(Certificate).where(Certificate.certificate_identifier == "uuid-survive")
         )
         saved_cert = result.scalar_one_or_none()
         assert saved_cert is not None
@@ -176,10 +176,10 @@ class TestGenerateAnonymizationCertificate:
 
         cert = await generate_anonymization_certificate(db_session, dataset.id)
         assert cert is not None
-        assert cert.cert_type == "anonymization"
+        assert cert.certificate_type == "anonymization"
         assert cert.dataset_id == dataset.id
         expected_hash = hashlib.sha256(b"fake,data\n1,2\n").hexdigest()
-        assert cert.hash == f"sha256:{expected_hash}"
+        assert cert.hash_sha256 == f"sha256:{expected_hash}"
 
     async def test_skip_if_no_file(self, db_session, dataset_factory):
         """Anonymization cert generation skips (no error) if dataset has no file_path."""
@@ -201,7 +201,7 @@ class TestGenerateDeletionCertificate:
             owner_user_id=dataset.uploaded_by_user_id,
         )
         assert cert is not None
-        assert cert.cert_type == "deletion"
+        assert cert.certificate_type == "deletion"
         assert cert.dataset_id == dataset.id
         assert cert.dataset_name == "DelMe"
 
@@ -215,8 +215,8 @@ class TestCertificatesAPI:
 
         dataset = await dataset_factory()
         c = Certificate(
-            cert_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
-            hash="sha256:xyz", cert_id="list-test-1",
+            certificate_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
+            hash_sha256="sha256:xyz", certificate_identifier="list-test-1",
             owner_user_id=dataset.uploaded_by_user_id,
         )
         db_session.add(c)
@@ -236,8 +236,8 @@ class TestCertificatesAPI:
 
         other_dataset = await dataset_factory(title="Other DS", uploaded_by_user_id=other_user.id)
         other_cert = Certificate(
-            cert_type="anonymization", dataset_id=other_dataset.id, dataset_name=other_dataset.title,
-            hash="sha256:other", cert_id="list-test-2",
+            certificate_type="anonymization", dataset_id=other_dataset.id, dataset_name=other_dataset.title,
+            hash_sha256="sha256:other", certificate_identifier="list-test-2",
             owner_user_id=other_user.id,
         )
         db_session.add(other_cert)
@@ -246,7 +246,7 @@ class TestCertificatesAPI:
         response = await client.get("/api/v1/certificates/", headers=normal_user_token_headers)
         assert response.status_code == 200
         data = response.json()
-        cert_ids = {item["cert_id"] for item in data["data"]}
+        cert_ids = {item["certificate_identifier"] for item in data["data"]}
         assert cert_ids == {"list-test-1"}
 
     async def test_list_certificates_empty(self, client, normal_user_token_headers):
@@ -266,8 +266,8 @@ class TestCertificatesAPI:
 
         dataset = await dataset_factory()
         c = Certificate(
-            cert_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
-            hash="sha256:abc1223", cert_id="dl-test-1",
+            certificate_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
+            hash_sha256="sha256:abc1223", certificate_identifier="dl-test-1",
             owner_user_id=dataset.uploaded_by_user_id,
         )
         db_session.add(c)
@@ -276,8 +276,8 @@ class TestCertificatesAPI:
         response = await client.get(f"/api/v1/certificates/{c.id}/download", headers=normal_user_token_headers)
         assert response.status_code == 200
         body = response.json()
-        assert body["cert_id"] == "dl-test-1"
-        assert body["cert_type"] == "anonymization"
+        assert body["certificate_identifier"] == "dl-test-1"
+        assert body["certificate_type"] == "anonymization"
 
     async def test_download_other_users_cert_returns_404(self, client, normal_user_token_headers, db_session, dataset_factory):
         """Cannot download another user's certificate."""
@@ -297,8 +297,8 @@ class TestCertificatesAPI:
 
         dataset = await dataset_factory()
         c = Certificate(
-            cert_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
-            hash="sha256:zzz", cert_id="dl-test-2",
+            certificate_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
+            hash_sha256="sha256:zzz", certificate_identifier="dl-test-2",
             owner_user_id=other_user.id,
         )
         db_session.add(c)
@@ -306,3 +306,38 @@ class TestCertificatesAPI:
 
         response = await client.get(f"/api/v1/certificates/{c.id}/download", headers=normal_user_token_headers)
         assert response.status_code == 404
+
+# Hash & Utility Service Tests
+
+class TestHashServices:
+    def test_compute_sha256_streaming(self, tmp_path):
+        """Tests that compute_sha256 computes correct hash using chunks."""
+        from app.services.hash import compute_sha256
+        file_content = b"streaming read test contents for sha256"
+        temp_file = tmp_path / "test_file.csv"
+        temp_file.write_bytes(file_content)
+
+        expected_hash = hashlib.sha256(file_content).hexdigest()
+        computed_hash = compute_sha256(str(temp_file), chunk_size=4)
+        assert computed_hash == expected_hash
+
+    def test_compute_deletion_hash_deterministic(self):
+        """Tests that compute_deletion_hash is deterministic and correct."""
+        from app.services.hash import compute_deletion_hash
+        from datetime import datetime, timezone
+        dataset_id = 42
+        ts = datetime(2026, 7, 14, 13, 0, 0, tzinfo=timezone.utc)
+        status = "PROCESSED"
+
+        hash1 = compute_deletion_hash(dataset_id, ts, status)
+        hash2 = compute_deletion_hash(dataset_id, ts, status)
+        assert hash1 == hash2
+
+        expected_raw = f"{dataset_id}:{ts.isoformat()}:{status}"
+        expected_hash = hashlib.sha256(expected_raw.encode("utf-8")).hexdigest()
+        assert hash1 == expected_hash
+
+    def test_self_check_passes(self):
+        """Tests that self_check_hash executes without raising assertion errors."""
+        from app.services.hash import self_check_hash
+        self_check_hash()
