@@ -23,15 +23,15 @@ def upgrade() -> None:
     bind = op.get_bind()
     
     if bind.dialect.name == "postgresql":
-        op.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'certificatetype') THEN CREATE TYPE certificatetype AS ENUM ('anonymization', 'deletion'); END IF; END $$;")
-        op.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'certificatestatus') THEN CREATE TYPE certificatestatus AS ENUM ('pending', 'processing', 'completed', 'failure'); END IF; END $$;")
+        op.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'certificatetype') THEN CREATE TYPE certificatetype AS ENUM ('ANONYMIZATION', 'DELETION'); END IF; END $$;")
+        op.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'certificatestatus') THEN CREATE TYPE certificatestatus AS ENUM ('PENDING', 'PROCESSING', 'COMPLETED', 'FAILURE'); END IF; END $$;")
         
         from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
-        cert_type_col = PG_ENUM('anonymization', 'deletion', name='certificatetype', create_type=False)
-        status_col = PG_ENUM('pending', 'processing', 'completed', 'failure', name='certificatestatus', create_type=False)
+        cert_type_col = PG_ENUM('ANONYMIZATION', 'DELETION', name='certificatetype', create_type=False)
+        status_col = PG_ENUM('PENDING', 'PROCESSING', 'COMPLETED', 'FAILURE', name='certificatestatus', create_type=False)
     else:
-        cert_type_col = sa.Enum('anonymization', 'deletion', name='certificatetype')
-        status_col = sa.Enum('pending', 'processing', 'completed', 'failure', name='certificatestatus')
+        cert_type_col = sa.Enum('ANONYMIZATION', 'DELETION', name='certificatetype')
+        status_col = sa.Enum('PENDING', 'PROCESSING', 'COMPLETED', 'FAILURE', name='certificatestatus')
 
     op.create_table(
         'certificates',
@@ -46,8 +46,8 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False
         ),
-        sa.Column('status', status_col, nullable=False),
-        sa.Column('hash_sha256', sa.String(length=255), nullable=False),
+        sa.Column('status', status_col, nullable=False, server_default="COMPLETED"),
+        sa.Column('hash_sha256', sa.String(length=64), nullable=False),
         sa.Column('certificate_identifier', sa.String(length=255), nullable=False),
         sa.Column('pdf_path', sa.String(length=512), nullable=True),
         sa.Column('owner_user_id', sa.Integer(), nullable=False),

@@ -12,14 +12,23 @@ do not exist yet. Implement in order:
 """
 import hashlib
 import pytest
-from sqlalchemy import select
+import socket
+import os
+import subprocess
+import asyncpg
 
-from app.models.dataset import Dataset, DatasetStatus
-from app.models.user import UserRole
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+
 from app.core.security import get_password_hash
+from app.core.config import settings
+from app.models.dataset import Dataset, DatasetStatus
+from app.models.user import User, UserRole, UserStatus
+from app.models.certificate import Certificate, CertificateType, CertificateStatus
+from app.services.hash import compute_deletion_hash
 
 from tests.conftest import async_session_test
-
+from datetime import datetime, timezone, timedelta
 
 # ── Local fixtures ────────────────────────────────────────────────────────────
 
@@ -65,7 +74,7 @@ class TestCertificateModel:
 
         dataset = await dataset_factory(status=DatasetStatus.PROCESSED, file_path="/tmp/test.csv")
         cert = Certificate(
-            certificate_type="anonymization",
+            certificate_type="ANONYMIZATION",
             dataset_id=dataset.id,
             dataset_name=dataset.title,
             algorithm="proportional_masking",
@@ -78,10 +87,10 @@ class TestCertificateModel:
         await db_session.refresh(cert)
 
         assert cert.id is not None
-        assert cert.certificate_type == "anonymization"
+        assert cert.certificate_type == "ANONYMIZATION"
         assert cert.dataset_id == dataset.id
         assert cert.hash_sha256 == "sha256:abc123"
-        assert cert.status == "completed"
+        assert cert.status == "COMPLETED"
 
     async def test_create_deletion_cert(self, db_session, dataset_factory):
         """Deletion certificate stores deletion metadata."""
@@ -89,7 +98,7 @@ class TestCertificateModel:
 
         dataset = await dataset_factory(status=DatasetStatus.PROCESSED)
         cert = Certificate(
-            certificate_type="deletion",
+            certificate_type="DELETION",
             dataset_id=dataset.id,
             dataset_name=dataset.title,
             hash_sha256="sha256:deletion_record_hash",
@@ -100,7 +109,7 @@ class TestCertificateModel:
         db_session.add(cert)
         await db_session.commit()
         await db_session.refresh(cert)
-        assert cert.certificate_type == "deletion"
+        assert cert.certificate_type == "DELETION"
         assert cert.dataset_id == dataset.id
 
     async def test_certificate_has_unique_cert_id(self, db_session, dataset_factory):
@@ -110,18 +119,18 @@ class TestCertificateModel:
         ds1 = await dataset_factory(title="DS1")
         ds2 = await dataset_factory(title="DS2")
         c1 = Certificate(
-            certificate_type="anonymization",
+            certificate_type="ANONYMIZATION",
             dataset_id=ds1.id, dataset_name=ds1.title,
-            hash_sha256="h1", certificate_identifier="same-uuid", status="completed",
+            hash_sha256="h1", certificate_identifier="same-uuid", status="COMPLETED",
             owner_user_id=ds1.uploaded_by_user_id,
         )
         db_session.add(c1)
         await db_session.commit()
 
         c2 = Certificate(
-            certificate_type="deletion",
+            certificate_type="DELETION",
             dataset_id=ds2.id, dataset_name=ds2.title,
-            hash_sha256="h2", certificate_identifier="same-uuid", status="completed",
+            hash_sha256="h2", certificate_identifier="same-uuid", status="COMPLETED",
             owner_user_id=ds2.uploaded_by_user_id,
         )
         db_session.add(c2)
@@ -139,7 +148,7 @@ class TestCertificateModel:
 
         dataset = await dataset_factory(title="ToBeDeleted")
         cert = Certificate(
-            certificate_type="deletion",
+            certificate_type="DELETION",
             dataset_id=dataset.id,
             dataset_name=dataset.title,
             hash_sha256="sha256:del",
@@ -176,7 +185,7 @@ class TestGenerateAnonymizationCertificate:
 
         cert = await generate_anonymization_certificate(db_session, dataset.id)
         assert cert is not None
-        assert cert.certificate_type == "anonymization"
+        assert cert.certificate_type == "ANONYMIZATION"
         assert cert.dataset_id == dataset.id
         expected_hash = hashlib.sha256(b"fake,data\n1,2\n").hexdigest()
         assert cert.hash_sha256 == f"sha256:{expected_hash}"
@@ -201,7 +210,7 @@ class TestGenerateDeletionCertificate:
             owner_user_id=dataset.uploaded_by_user_id,
         )
         assert cert is not None
-        assert cert.certificate_type == "deletion"
+        assert cert.certificate_type == "DELETION"
         assert cert.dataset_id == dataset.id
         assert cert.dataset_name == "DelMe"
 
@@ -215,7 +224,7 @@ class TestCertificatesAPI:
 
         dataset = await dataset_factory()
         c = Certificate(
-            certificate_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
+            certificate_type="ANONYMIZATION", dataset_id=dataset.id, dataset_name=dataset.title,
             hash_sha256="sha256:xyz", certificate_identifier="list-test-1",
             owner_user_id=dataset.uploaded_by_user_id,
         )
@@ -236,7 +245,7 @@ class TestCertificatesAPI:
 
         other_dataset = await dataset_factory(title="Other DS", uploaded_by_user_id=other_user.id)
         other_cert = Certificate(
-            certificate_type="anonymization", dataset_id=other_dataset.id, dataset_name=other_dataset.title,
+            certificate_type="ANONYMIZATION", dataset_id=other_dataset.id, dataset_name=other_dataset.title,
             hash_sha256="sha256:other", certificate_identifier="list-test-2",
             owner_user_id=other_user.id,
         )
@@ -266,7 +275,7 @@ class TestCertificatesAPI:
 
         dataset = await dataset_factory()
         c = Certificate(
-            certificate_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
+            certificate_type="ANONYMIZATION", dataset_id=dataset.id, dataset_name=dataset.title,
             hash_sha256="sha256:abc1223", certificate_identifier="dl-test-1",
             owner_user_id=dataset.uploaded_by_user_id,
         )
@@ -277,7 +286,7 @@ class TestCertificatesAPI:
         assert response.status_code == 200
         body = response.json()
         assert body["certificate_identifier"] == "dl-test-1"
-        assert body["certificate_type"] == "anonymization"
+        assert body["certificate_type"] == "ANONYMIZATION"
 
     async def test_download_other_users_cert_returns_404(self, client, normal_user_token_headers, db_session, dataset_factory):
         """Cannot download another user's certificate."""
@@ -297,7 +306,7 @@ class TestCertificatesAPI:
 
         dataset = await dataset_factory()
         c = Certificate(
-            certificate_type="anonymization", dataset_id=dataset.id, dataset_name=dataset.title,
+            certificate_type="ANONYMIZATION", dataset_id=dataset.id, dataset_name=dataset.title,
             hash_sha256="sha256:zzz", certificate_identifier="dl-test-2",
             owner_user_id=other_user.id,
         )
@@ -321,10 +330,19 @@ class TestHashServices:
         computed_hash = compute_sha256(str(temp_file), chunk_size=4)
         assert computed_hash == expected_hash
 
+    def test_compute_sha256_invalid_chunk_size(self):
+        from app.services.hash import compute_sha256
+        with pytest.raises(ValueError):
+            compute_sha256("any_path", chunk_size=0)
+
+    def test_compute_sha256_file_not_found(self):
+        from app.services.hash import compute_sha256
+        with pytest.raises(FileNotFoundError):
+            compute_sha256("/nonexistent/file.csv")
+
     def test_compute_deletion_hash_deterministic(self):
         """Tests that compute_deletion_hash is deterministic and correct."""
-        from app.services.hash import compute_deletion_hash
-        from datetime import datetime, timezone
+        
         dataset_id = 42
         ts = datetime(2026, 7, 14, 13, 0, 0, tzinfo=timezone.utc)
         status = "PROCESSED"
@@ -337,6 +355,20 @@ class TestHashServices:
         expected_hash = hashlib.sha256(expected_raw.encode("utf-8")).hexdigest()
         assert hash1 == expected_hash
 
+        # Test timezone normalization to UTC
+        ts_offset = datetime(2026, 7, 14, 10, 0, 0, tzinfo=timezone(timedelta(hours=-3)))
+        hash_offset = compute_deletion_hash(dataset_id, ts_offset, status)
+        assert hash_offset == hash1
+
+        # Test status enum serialization
+        hash_enum = compute_deletion_hash(dataset_id, ts, DatasetStatus.PROCESSED)
+        assert hash_enum == hash1
+
+        # Test rejection of naive timestamp
+        ts_naive = datetime(2026, 7, 14, 13, 0, 0)
+        with pytest.raises(ValueError, match="deletion_timestamp must be timezone-aware"):
+            compute_deletion_hash(dataset_id, ts_naive, status)
+
     def test_self_check_passes(self):
         """Cryptographic self-check: assert SHA-256 works as expected on standard input."""
         test_input = b"hello world"
@@ -347,3 +379,135 @@ class TestHashServices:
         digest = sha256.hexdigest()
         
         assert digest == expected_digest, f"SHA-256 self-check failed: expected {expected_digest}, got {digest}"
+
+
+class TestCertificatesPostgresIntegration:
+    @pytest.mark.asyncio
+    async def test_alembic_postgres_migration_integration(self):
+        """Verify the Alembic migration on a real Postgres database and round-trip data."""
+
+        # 1. Resolve host
+        db_host = "localhost"
+        try:
+            socket.gethostbyname("postgres")
+            db_host = "postgres"
+        except socket.gaierror:
+            db_host = "127.0.0.1"
+
+        # 2. Check connection to template DB
+        db_user = settings.DB_USER
+        db_pass = settings.DB_PASSWORD
+        try:
+            conn = await asyncpg.connect(
+                user=db_user,
+                password=db_pass,
+                host=db_host,
+                port=settings.DB_PORT,
+                database="postgres"
+            )
+        except Exception as e:
+            pytest.skip(f"Docker PostgreSQL database not accessible at {db_host}: {e}")
+            return
+
+        # 3. Create temp DB
+        temp_db_name = "frida_migration_test"
+        try:
+            await conn.execute(f"DROP DATABASE IF EXISTS {temp_db_name} WITH (FORCE)")
+            await conn.execute(f"CREATE DATABASE {temp_db_name}")
+        finally:
+            await conn.close()
+
+        try:
+            # 4. Run Alembic upgrade head on temp DB
+            env = os.environ.copy()
+            env["DB"] = temp_db_name
+            env["DB_HOST"] = db_host
+            
+            res = subprocess.run(
+                ["uv", "run", "alembic", "upgrade", "head"],
+                env=env,
+                capture_output=True,
+                text=True
+            )
+            assert res.returncode == 0, f"Alembic migration failed: {res.stderr}\n{res.stdout}"
+
+            # 5. Connect to temp DB and test insertions / FK constraints
+            pg_url = f"postgresql+asyncpg://{db_user}:{db_pass}@{db_host}:{settings.DB_PORT}/{temp_db_name}"
+            test_engine = create_async_engine(pg_url)
+            async_session_pg = async_sessionmaker(test_engine, expire_on_commit=False)
+
+            async with async_session_pg() as session:
+                # 5.1 Insert User
+                user = User(
+                    email="postgres_test@example.com",
+                    first_name="Postgres",
+                    last_name="Test",
+                    hashed_password=get_password_hash("pass"),
+                    security_question="Q?",
+                    hashed_security_answer=get_password_hash("A"),
+                    role=UserRole.CLIENT,
+                    status=UserStatus.ACTIVE
+                )
+                session.add(user)
+                await session.commit()
+                await session.refresh(user)
+
+                # 5.2 Insert Dataset
+                dataset = Dataset(
+                    title="Postgres Integration Dataset",
+                    abstract="An integration test dataset for migrations.",
+                    description="Integration test.",
+                    keywords=["integration", "postgres", "test"],
+                    keywords_number=3,
+                    owners_number=0,
+                    uploaded_by_user_id=user.id,
+                    status=DatasetStatus.PROCESSED,
+                    file_path="/tmp/test.csv"
+                )
+                session.add(dataset)
+                await session.commit()
+                await session.refresh(dataset)
+
+                # 5.3 Insert Certificate (with uppercase enums and validation)
+                cert = Certificate(
+                    certificate_type=CertificateType.ANONYMIZATION,
+                    dataset_id=dataset.id,
+                    dataset_name=dataset.title,
+                    algorithm="proportional_masking",
+                    hash_sha256="sha256:abc",
+                    owner_user_id=user.id,
+                    status=CertificateStatus.COMPLETED
+                )
+                session.add(cert)
+                await session.commit()
+                await session.refresh(cert)
+
+                # Assertions
+                assert cert.id is not None
+                assert cert.certificate_type == CertificateType.ANONYMIZATION
+                assert cert.status == CertificateStatus.COMPLETED
+
+                # 5.4 Test SET NULL behaviour on dataset deletion
+                await session.delete(dataset)
+                await session.commit()
+
+                # Fetch cert again
+                await session.refresh(cert)
+                assert cert.dataset_id is None
+                assert cert.dataset_name == "Postgres Integration Dataset"
+
+            await test_engine.dispose()
+
+        finally:
+            # 6. Cleanup DB
+            conn = await asyncpg.connect(
+                user=db_user,
+                password=db_pass,
+                host=db_host,
+                port=settings.DB_PORT,
+                database="postgres"
+            )
+            try:
+                await conn.execute(f"DROP DATABASE IF EXISTS {temp_db_name} WITH (FORCE)")
+            finally:
+                await conn.close()

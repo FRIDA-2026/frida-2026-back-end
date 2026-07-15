@@ -20,15 +20,15 @@ if TYPE_CHECKING:
 
 
 class CertificateType(str, Enum):
-    ANONYMIZATION = "anonymization"
-    DELETION = "deletion"
+    ANONYMIZATION = "ANONYMIZATION"
+    DELETION = "DELETION"
 
 
 class CertificateStatus(str, Enum):
-    PENDING = "pending"
-    PROCESSING = "processing"
-    COMPLETED = "completed"
-    FAILURE = "failure"
+    PENDING = "PENDING"
+    PROCESSING = "PROCESSING"
+    COMPLETED = "COMPLETED"
+    FAILURE = "FAILURE"
 
 
 class Certificate(BaseModel):
@@ -36,13 +36,15 @@ class Certificate(BaseModel):
 
     dataset_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("datasets.id", ondelete="SET NULL"),
-        nullable=True
+        nullable=True,
+        index=True
     )
     dataset_name: Mapped[str] = mapped_column(String(255), nullable=False)
     
     certificate_type: Mapped[CertificateType] = mapped_column(
         SQLAlchemyEnum(CertificateType, name="certificatetype"),
-        nullable=False
+        nullable=False,
+        index=True
     )
     
     algorithm: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -59,7 +61,7 @@ class Certificate(BaseModel):
         nullable=False
     )
     
-    hash_sha256: Mapped[str] = mapped_column(String(255), nullable=False)
+    hash_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     
     certificate_identifier: Mapped[str] = mapped_column(
         String(255),
@@ -72,7 +74,8 @@ class Certificate(BaseModel):
     
     owner_user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id"),
-        nullable=False
+        nullable=False,
+        index=True
     )
 
     # Relationships
