@@ -5,6 +5,8 @@ from pypdf import PdfReader
 
 from app.models.certificate import CertificateStatus
 from app.models.dataset import Dataset, DatasetStatus
+from app.repositories.certificate import CertificateRepository
+from app.services.certificate import CertificateService
 from tests.conftest import async_session_test
 
 ANONYMIZED_CSV = b"name,age\n***,30\n***,41\n"
@@ -49,12 +51,15 @@ def _pdf_text(path: str) -> str:
     return " ".join(raw.split())
 
 
+def _service(db_session) -> CertificateService:
+    """Composes the service the way the worker and the API dependencies do."""
+    return CertificateService(CertificateRepository(db_session))
+
+
 async def test_certificate_carries_a_pdf_that_attests_its_own_record(db_session, anonymized_dataset):
     """The row and the document must agree: a certificate whose PDF quotes a
     different hash would attest nothing."""
-    from app.services.certificate import generate_anonymization_certificate
-
-    cert = await generate_anonymization_certificate(db_session, anonymized_dataset.id)
+    cert = await _service(db_session).generate_anonymization_certificate(anonymized_dataset.id)
 
     assert cert.pdf_path is not None
     assert Path(cert.pdf_path).exists()
@@ -69,9 +74,7 @@ async def test_certificate_carries_a_pdf_that_attests_its_own_record(db_session,
 async def test_issued_certificate_is_completed(db_session, anonymized_dataset):
     """The model defaults to PENDING; a certificate that got its hash and its
     document is done, and must say so."""
-    from app.services.certificate import generate_anonymization_certificate
-
-    cert = await generate_anonymization_certificate(db_session, anonymized_dataset.id)
+    cert = await _service(db_session).generate_anonymization_certificate(anonymized_dataset.id)
 
     assert cert.status == CertificateStatus.COMPLETED
 
@@ -83,14 +86,13 @@ async def test_pdf_failure_still_records_what_was_certified(
     take it down with it. The record survives, marked FAILURE, and the PDF can be
     reissued from it later."""
     from app.services import certificate as certificate_service
-    from app.services.certificate import generate_anonymization_certificate
 
     def _explode(**kwargs):
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(certificate_service, "generate_certificate_pdf", _explode)
 
-    cert = await generate_anonymization_certificate(db_session, anonymized_dataset.id)
+    cert = await _service(db_session).generate_anonymization_certificate(anonymized_dataset.id)
 
     assert cert is not None
     assert cert.status == CertificateStatus.FAILURE

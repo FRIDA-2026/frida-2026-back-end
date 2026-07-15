@@ -7,7 +7,8 @@ from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.models.certificate import Certificate, CertificateStatus
 from app.models.user import User
-from app.services.certificate import generate_anonymization_certificate
+from app.repositories.certificate import CertificateRepository
+from app.services.certificate import CertificateService
 from app.services.email import EmailService
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,8 @@ async def _issue_certificate(dataset_id: int) -> None:
     engine = create_async_engine(settings.DATABASE_URI)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            certificate = await generate_anonymization_certificate(db, dataset_id)
+            service = CertificateService(CertificateRepository(db))
+            certificate = await service.generate_anonymization_certificate(dataset_id)
             await db.commit()
     finally:
         await engine.dispose()
