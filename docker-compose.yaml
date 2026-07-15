@@ -123,6 +123,23 @@ services:
       redis:
         condition: service_healthy
 
+  worker_notifications:
+    container_name: frida-worker-notifications
+    build: .
+    command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q notifications --concurrency=2 -l info
+    mem_limit: 512m
+    networks:
+      - frida-network
+    env_file:
+      - .env.docker
+    volumes:
+      - dataset_certificates:/app/.certificates
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   flower:
     image: mher/flower:2.0.1
     container_name: frida-flower
