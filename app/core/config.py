@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     TEMP_DIR: Path = BASE_DIR / ".temp"
     PROCESSED_DIR: Path = BASE_DIR / ".processed"
 
+    # Certificates
+    PLATFORM_NAME: str = "FRIDA"
+
     # Celery
     CELERY_BROKER_URL: str = "amqp://guest:guest@localhost:5672//"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
