@@ -1,24 +1,33 @@
 import logging
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from fpdf import FPDF
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, Template
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 TITLE = "Anonymization Certificate"
-TEMPLATE_NAME = "certificate.html"
-TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "certificate.html"
 
-# autoescape is what keeps a dataset title from injecting markup into the layout:
-# the name is free user text and lands in the template unfiltered otherwise.
-_env = Environment(
-    loader=FileSystemLoader(TEMPLATES_DIR),
-    autoescape=select_autoescape(default_for_string=True, default=True),
-)
+
+@lru_cache(maxsize=1)
+def _template() -> Template:
+    """
+    Compiles the certificate template once, on first use.
+
+    The layout never changes at runtime, so there is nothing to gain from
+    re-reading it per certificate. Loading lazily rather than at import keeps a
+    missing template from breaking module import.
+
+    autoescape is what stops a dataset title from injecting markup into the
+    layout: the name is free user text and lands in the template unfiltered.
+    """
+    source = TEMPLATE_PATH.read_text(encoding="utf-8")
+    return Environment(autoescape=True).from_string(source)
 
 
 def _sanitize(text: str) -> str:
@@ -43,7 +52,7 @@ def _render_html(
 ) -> str:
     """Builds the certificate's markup. Kept separate so the layout can be
     reworked in the template without touching the PDF plumbing."""
-    return _env.get_template(TEMPLATE_NAME).render(
+    return _template().render(
         platform_name=settings.PLATFORM_NAME,
         title=TITLE,
         dataset_name=dataset_name,

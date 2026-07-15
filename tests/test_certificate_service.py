@@ -1,0 +1,98 @@
+from pathlib import Path
+
+import pytest
+from pypdf import PdfReader
+
+from app.models.certificate import CertificateStatus
+from app.models.dataset import Dataset, DatasetStatus
+from tests.conftest import async_session_test
+
+ANONYMIZED_CSV = b"name,age\n***,30\n***,41\n"
+
+
+@pytest.fixture
+async def db_session():
+    async with async_session_test() as session:
+        yield session
+        await session.rollback()
+
+
+@pytest.fixture
+async def anonymized_dataset(test_user, tmp_path):
+    """A dataset whose anonymization finished: real file on disk, so the service
+    hashes real bytes instead of a patched open()."""
+    csv_path = tmp_path / "anonymized.csv"
+    csv_path.write_bytes(ANONYMIZED_CSV)
+
+    async with async_session_test() as session:
+        dataset = Dataset(
+            title="Censo Demografico 2026",
+            abstract="Abstract long enough to pass validation.",
+            description="Description",
+            keywords=["censo", "demografico", "2026"],
+            keywords_number=3,
+            owners_number=0,
+            uploaded_by_user_id=test_user.id,
+            is_deleted=False,
+            status=DatasetStatus.PROCESSED,
+            file_path=str(csv_path),
+            anonymization_algorithm="k_anonymity",
+        )
+        session.add(dataset)
+        await session.commit()
+        await session.refresh(dataset)
+        return dataset
+
+
+def _pdf_text(path: str) -> str:
+    raw = "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
+    return " ".join(raw.split())
+
+
+async def test_certificate_carries_a_pdf_that_attests_its_own_record(db_session, anonymized_dataset):
+    """The row and the document must agree: a certificate whose PDF quotes a
+    different hash would attest nothing."""
+    from app.services.certificate import generate_anonymization_certificate
+
+    cert = await generate_anonymization_certificate(db_session, anonymized_dataset.id)
+
+    assert cert.pdf_path is not None
+    assert Path(cert.pdf_path).exists()
+
+    text = _pdf_text(cert.pdf_path)
+    assert cert.hash_sha256 in text
+    assert cert.certificate_identifier in text
+    assert "Censo Demografico 2026" in text
+    assert "k_anonymity" in text
+
+
+async def test_issued_certificate_is_completed(db_session, anonymized_dataset):
+    """The model defaults to PENDING; a certificate that got its hash and its
+    document is done, and must say so."""
+    from app.services.certificate import generate_anonymization_certificate
+
+    cert = await generate_anonymization_certificate(db_session, anonymized_dataset.id)
+
+    assert cert.status == CertificateStatus.COMPLETED
+
+
+async def test_pdf_failure_still_records_what_was_certified(
+    db_session, anonymized_dataset, monkeypatch
+):
+    """The hash is what the certificate exists to prove; a failed render must not
+    take it down with it. The record survives, marked FAILURE, and the PDF can be
+    reissued from it later."""
+    from app.services import certificate as certificate_service
+    from app.services.certificate import generate_anonymization_certificate
+
+    def _explode(**kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(certificate_service, "generate_certificate_pdf", _explode)
+
+    cert = await generate_anonymization_certificate(db_session, anonymized_dataset.id)
+
+    assert cert is not None
+    assert cert.status == CertificateStatus.FAILURE
+    assert cert.pdf_path is None
+    assert len(cert.hash_sha256) == 64  # the hash survived the render failure
