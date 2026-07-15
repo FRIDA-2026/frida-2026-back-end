@@ -78,7 +78,7 @@ class TestCertificateModel:
             dataset_id=dataset.id,
             dataset_name=dataset.title,
             algorithm="proportional_masking",
-            hash_sha256="sha256:abc123",
+            hash_sha256="abc123",
             certificate_identifier="uuid-1",
             owner_user_id=dataset.uploaded_by_user_id,
         )
@@ -89,8 +89,8 @@ class TestCertificateModel:
         assert cert.id is not None
         assert cert.certificate_type == "ANONYMIZATION"
         assert cert.dataset_id == dataset.id
-        assert cert.hash_sha256 == "sha256:abc123"
-        assert cert.status == "COMPLETED"
+        assert cert.hash_sha256 == "abc123"
+        assert cert.status == "PENDING"
 
     async def test_create_deletion_cert(self, db_session, dataset_factory):
         """Deletion certificate stores deletion metadata."""
@@ -101,7 +101,7 @@ class TestCertificateModel:
             certificate_type="DELETION",
             dataset_id=dataset.id,
             dataset_name=dataset.title,
-            hash_sha256="sha256:deletion_record_hash",
+            hash_sha256="deletion_record_hash",
             certificate_identifier="uuid-2",
             owner_user_id=dataset.uploaded_by_user_id,
             algorithm=None,
@@ -151,7 +151,7 @@ class TestCertificateModel:
             certificate_type="DELETION",
             dataset_id=dataset.id,
             dataset_name=dataset.title,
-            hash_sha256="sha256:del",
+            hash_sha256="del",
             certificate_identifier="uuid-survive",
             owner_user_id=dataset.uploaded_by_user_id,
         )
@@ -188,7 +188,7 @@ class TestGenerateAnonymizationCertificate:
         assert cert.certificate_type == "ANONYMIZATION"
         assert cert.dataset_id == dataset.id
         expected_hash = hashlib.sha256(b"fake,data\n1,2\n").hexdigest()
-        assert cert.hash_sha256 == f"sha256:{expected_hash}"
+        assert cert.hash_sha256 == expected_hash
 
     async def test_skip_if_no_file(self, db_session, dataset_factory):
         """Anonymization cert generation skips (no error) if dataset has no file_path."""
@@ -225,7 +225,7 @@ class TestCertificatesAPI:
         dataset = await dataset_factory()
         c = Certificate(
             certificate_type="ANONYMIZATION", dataset_id=dataset.id, dataset_name=dataset.title,
-            hash_sha256="sha256:xyz", certificate_identifier="list-test-1",
+            hash_sha256="xyz", certificate_identifier="list-test-1",
             owner_user_id=dataset.uploaded_by_user_id,
         )
         db_session.add(c)
@@ -246,7 +246,7 @@ class TestCertificatesAPI:
         other_dataset = await dataset_factory(title="Other DS", uploaded_by_user_id=other_user.id)
         other_cert = Certificate(
             certificate_type="ANONYMIZATION", dataset_id=other_dataset.id, dataset_name=other_dataset.title,
-            hash_sha256="sha256:other", certificate_identifier="list-test-2",
+            hash_sha256="other", certificate_identifier="list-test-2",
             owner_user_id=other_user.id,
         )
         db_session.add(other_cert)
@@ -276,7 +276,7 @@ class TestCertificatesAPI:
         dataset = await dataset_factory()
         c = Certificate(
             certificate_type="ANONYMIZATION", dataset_id=dataset.id, dataset_name=dataset.title,
-            hash_sha256="sha256:abc1223", certificate_identifier="dl-test-1",
+            hash_sha256="abc1223", certificate_identifier="dl-test-1",
             owner_user_id=dataset.uploaded_by_user_id,
         )
         db_session.add(c)
@@ -307,7 +307,7 @@ class TestCertificatesAPI:
         dataset = await dataset_factory()
         c = Certificate(
             certificate_type="ANONYMIZATION", dataset_id=dataset.id, dataset_name=dataset.title,
-            hash_sha256="sha256:zzz", certificate_identifier="dl-test-2",
+            hash_sha256="zzz", certificate_identifier="dl-test-2",
             owner_user_id=other_user.id,
         )
         db_session.add(c)
@@ -474,7 +474,7 @@ class TestCertificatesPostgresIntegration:
                     dataset_id=dataset.id,
                     dataset_name=dataset.title,
                     algorithm="proportional_masking",
-                    hash_sha256="sha256:abc",
+                    hash_sha256="abc",
                     owner_user_id=user.id,
                     status=CertificateStatus.COMPLETED
                 )

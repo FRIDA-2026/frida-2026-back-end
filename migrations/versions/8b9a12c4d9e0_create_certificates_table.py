@@ -46,7 +46,7 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False
         ),
-        sa.Column('status', status_col, nullable=False, server_default="COMPLETED"),
+        sa.Column('status', status_col, nullable=False, server_default="PENDING"),
         sa.Column('hash_sha256', sa.String(length=64), nullable=False),
         sa.Column('certificate_identifier', sa.String(length=255), nullable=False),
         sa.Column('pdf_path', sa.String(length=512), nullable=True),

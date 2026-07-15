@@ -57,7 +57,7 @@ class Certificate(BaseModel):
     
     status: Mapped[CertificateStatus] = mapped_column(
         SQLAlchemyEnum(CertificateStatus, name="certificatestatus"),
-        default=CertificateStatus.COMPLETED,
+        default=CertificateStatus.PENDING,
         nullable=False
     )
     
