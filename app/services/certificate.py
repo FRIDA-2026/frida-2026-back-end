@@ -2,6 +2,8 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
+import anyio
+
 from app.core.config import settings
 from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.dataset import Dataset
@@ -27,15 +29,15 @@ class CertificateService:
         The caller owns the transaction: the repository flushes so constraint
         violations surface here, but nothing commits.
         """
-        # Read through the session rather than DatasetRepository on purpose: that
-        # repository hides soft-deleted datasets, and an anonymization that finished
-        # is a fact worth certifying even if the dataset was deleted while it ran.
-        dataset = await self.repository.db.get(Dataset, dataset_id)
+        dataset = await self.repository.get_dataset_including_deleted(dataset_id)
         if dataset is None or not dataset.file_path:
             logger.info(f"Dataset {dataset_id}: no anonymized file to certify, skipping certificate")
             return None
 
-        hash_sha256 = compute_sha256(dataset.file_path)
+        # Hashing streams the whole file, so it runs off the loop: a route calling
+        # this service would otherwise stall every request it serves while a
+        # multi-GB dataset is read.
+        hash_sha256 = await anyio.to_thread.run_sync(compute_sha256, dataset.file_path)
 
         # The model defaults these, but defaults only land on flush and the PDF needs
         # both values now. Generating them here keeps the document and the row

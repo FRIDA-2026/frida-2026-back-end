@@ -69,13 +69,6 @@ def cleanup_processed_dir():
     if processed_path.exists() and processed_path.is_dir():
         shutil.rmtree(processed_path)
 
-@pytest.fixture(autouse=True)
-def cleanup_certificates_dir():
-    yield
-    certificates_path = Path(__file__).resolve().parents[1] / ".certificates"
-    if certificates_path.exists() and certificates_path.is_dir():
-        shutil.rmtree(certificates_path)
-
 @pytest.fixture
 async def test_user(setup_db):
     async with async_session_test() as session:

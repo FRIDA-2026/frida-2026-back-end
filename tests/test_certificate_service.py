@@ -1,8 +1,11 @@
+import asyncio
+import time
 from pathlib import Path
 
 import pytest
 from pypdf import PdfReader
 
+from app.core.config import settings
 from app.models.certificate import CertificateStatus
 from app.models.dataset import Dataset, DatasetStatus
 from app.repositories.certificate import CertificateRepository
@@ -10,6 +13,18 @@ from app.services.certificate import CertificateService
 from tests.conftest import async_session_test
 
 ANONYMIZED_CSV = b"name,age\n***,30\n***,41\n"
+
+
+@pytest.fixture(autouse=True)
+def certificates_dir(tmp_path, monkeypatch):
+    """Issues certificates into the test's own tmp_path.
+
+    Nothing to clean up afterwards, and pytest keeps the last few runs' tmp_path
+    around, so a failing test's PDF is still on disk to look at.
+    """
+    target = tmp_path / "certificates"
+    monkeypatch.setattr(settings, "CERTIFICATES_DIR", target)
+    return target
 
 
 @pytest.fixture
@@ -69,6 +84,40 @@ async def test_certificate_carries_a_pdf_that_attests_its_own_record(db_session,
     assert cert.certificate_identifier in text
     assert "Censo Demografico 2026" in text
     assert "k_anonymity" in text
+
+
+async def test_hashing_does_not_freeze_the_event_loop(db_session, anonymized_dataset, monkeypatch):
+    """Hashing reads a whole file, which on a multi-GB dataset takes real time.
+    Run on the event loop, it would freeze every other request an API process is
+    serving while it works."""
+    from app.services import certificate as certificate_service
+
+    HASH_DURATION = 0.3
+
+    def _slow_hash(path, *args, **kwargs):
+        time.sleep(HASH_DURATION)  # blocking, the way hashing a large file is
+        return "a" * 64
+
+    monkeypatch.setattr(certificate_service, "compute_sha256", _slow_hash)
+
+    ticks: list[float] = []
+    stop = False
+
+    async def ticker():
+        while not stop:
+            ticks.append(time.monotonic())
+            await asyncio.sleep(0.01)
+
+    running = asyncio.create_task(ticker())
+    await _service(db_session).generate_anonymization_certificate(anonymized_dataset.id)
+    stop = True
+    await running
+
+    # A loop held by the hash leaves a gap the length of the hash between ticks.
+    longest_gap = max(b - a for a, b in zip(ticks, ticks[1:]))
+    assert longest_gap < HASH_DURATION / 2, (
+        f"event loop was frozen for {longest_gap:.2f}s while hashing"
+    )
 
 
 async def test_issued_certificate_is_completed(db_session, anonymized_dataset):

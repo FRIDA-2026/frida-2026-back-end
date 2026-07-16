@@ -30,7 +30,7 @@ def _template() -> Template:
     return Environment(autoescape=True).from_string(source)
 
 
-def _sanitize(text: str) -> str:
+def _sanitize(value: str) -> str:
     """
     Drops characters the core PDF fonts cannot encode.
 
@@ -39,7 +39,7 @@ def _sanitize(text: str) -> str:
     name; letting it raise would cost the whole certificate, and the hash and
     identifier are what the document exists to carry.
     """
-    return text.encode("latin-1", errors="replace").decode("latin-1")
+    return value.encode("latin-1", errors="replace").decode("latin-1")
 
 
 def _render_html(
@@ -52,15 +52,19 @@ def _render_html(
 ) -> str:
     """Builds the certificate's markup. Kept separate so the layout can be
     reworked in the template without touching the PDF plumbing."""
-    return _template().render(
-        platform_name=settings.PLATFORM_NAME,
-        title=TITLE,
-        dataset_name=dataset_name,
-        algorithm=algorithm or "N/A",
-        execution_timestamp=execution_timestamp.strftime("%Y-%m-%d %H:%M:%S %Z").strip(),
-        hash_sha256=hash_sha256,
-        certificate_identifier=certificate_identifier,
-    )
+    values = {
+        "platform_name": settings.PLATFORM_NAME,
+        "title": TITLE,
+        "dataset_name": dataset_name,
+        "algorithm": algorithm or "N/A",
+        "execution_timestamp": execution_timestamp.strftime("%Y-%m-%d %H:%M:%S %Z").strip(),
+        "hash_sha256": hash_sha256,
+        "certificate_identifier": certificate_identifier,
+    }
+    # Sanitize what goes into the layout, never the layout itself. Every value here
+    # arrives from outside this module — user input, config, the database — while
+    # the template's own markup is authored in-repo and stays untouched.
+    return _template().render(**{key: _sanitize(value) for key, value in values.items()})
 
 
 def generate_certificate_pdf(
@@ -93,7 +97,7 @@ def generate_certificate_pdf(
     pdf.set_title(TITLE)
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
-    pdf.write_html(_sanitize(html))
+    pdf.write_html(html)
     pdf.output(output_path)
 
     logger.info(f"Certificate {certificate_identifier}: PDF written to {output_path}")
