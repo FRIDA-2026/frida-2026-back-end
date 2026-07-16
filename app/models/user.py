@@ -9,6 +9,7 @@ from .base import BaseModel
 
 if TYPE_CHECKING:
     from .dataset import Dataset
+    from .certificate import Certificate
 
 class UserRole(str, enum.Enum):
     ADMIN = "ADMIN"
@@ -48,3 +49,4 @@ class User(BaseModel):
 
     # relationships
     datasets: Mapped[List["Dataset"]] = relationship("Dataset", back_populates="uploaded_by")
+    certificates: Mapped[List["Certificate"]] = relationship("Certificate", back_populates="owner")
