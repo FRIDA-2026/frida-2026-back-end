@@ -1,0 +1,75 @@
+{
+    "name": "FRIDA 2026",
+    "dockerComposeFile": "docker-compose.yml",
+    "service": "web_app",
+    "workspaceFolder": "/app",
+    "shutdownAction": "stopCompose",
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                // --- FRIDA Core ---
+                "ms-python.python",
+                "ms-python.vscode-pylance",
+                "tamasfe.even-better-toml",
+                // --- Qualidade de Código ---
+                "ms-python.black-formatter",
+                "charliermarsh.ruff",
+                // --- Data Science & Anonymization ---
+                "ms-toolsai.jupyter",
+                "mechatroner.rainbow-csv",
+                "ms-toolsai.datawrangler",
+                // --- Produtividade & IA ---
+                "github.copilot",
+                "github.copilot-chat",
+                "eamodio.gitlens"
+            ],
+            "settings": {
+                // INTEGRAÇÃO FRIDA 2026
+                "python.defaultInterpreterPath": "/app/.venv/bin/python",
+                "python.testing.pytestEnabled": true,
+                "python.testing.pytestArgs": [
+                    "tests/"
+                ],
+                // VISUAL & CONFORTO (ULTRAWIDE)
+                "editor.fontFamily": "JetBrains Mono, Fira Code, Cascadia Code, Consolas",
+                "editor.fontSize": 15,
+                "editor.fontLigatures": true,
+                "editor.smoothScrolling": true,
+                "editor.wordWrap": "bounded",
+                "editor.wordWrapColumn": 120,
+                "editor.rulers": [
+                    88,
+                    120
+                ],
+                "editor.renderWhitespace": "selection",
+                "editor.cursorBlinking": "smooth",
+                "workbench.colorTheme": "One Dark Modern",
+                // PYTHON — AUTO-FORMAT, LINTER & INTELLISENSE
+                "editor.formatOnSave": true,
+                "[python]": {
+                    "editor.defaultFormatter": "ms-python.black-formatter",
+                    "editor.formatOnSave": true
+                },
+                "python.analysis.autoImportCompletions": true,
+                "python.analysis.completeFunctionParens": true,
+                "python.analysis.useLibraryCodeForTypes": true,
+                "python.analysis.typeCheckingMode": "basic",
+                // RUFF (Configurado via pyproject.toml na raiz)
+                "ruff.lint.enable": true,
+                "ruff.nativeServer": "on",
+                // JUPYTER & MANIPULAÇÃO DE DADOS
+                "file:/**/*.csv": "jupyter-data-wrangler",
+                "jupyter.jupyterServerType": "local",
+                "jupyter.enableNotebookAutoSave": true,
+                "jupyter.sendSelectionToInteractiveWindow": true,
+                "jupyter.interactiveWindowMode": "perFile",
+                "jupyter.textOutputLimit": 500000,
+                // IA & GIT
+                "github.copilot.nextEditSuggestions.enabled": true,
+                "gitlens.ai.model": "vscode",
+                "gitlens.ai.vscode.model": "copilot:default"
+            }
+        }
+    },
+    "postCreateCommand": "uv sync --group dev && /app/.venv/bin/alembic upgrade head && /app/.venv/bin/python -m scripts.seed"
+}

@@ -1,0 +1,80 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=frida
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  web_app:
+    build:
+      context: .. 
+      dockerfile: .devcontainer/Dockerfile
+    environment:
+      - APP_ENV=docker
+    env_file:
+      - ../.env.docker
+    volumes:
+      - ..:/app:cached
+    command: /bin/sh -c "while sleep 1000; do :; done"
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - redis
+      - rabbitmq
+
+  worker_small:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    command: /bin/sh -c "while [ ! -f /app/.venv/bin/python ]; do sleep 2; done; /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q small_datasets --concurrency=4 -l info"
+    env_file:
+      - ../.env.docker
+    volumes:
+      - ..:/app:cached
+    depends_on:
+      - rabbitmq
+      - redis
+
+  worker_large:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    command: /bin/sh -c "while [ ! -f /app/.venv/bin/python ]; do sleep 2; done; /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q large_datasets --concurrency=2 -l info"
+    env_file:
+      - ../.env.docker
+    volumes:
+      - ..:/app:cached
+    depends_on:
+      - rabbitmq
+      - redis
+
+  flower:
+    image: mher/flower:2.0.1
+    ports:
+      - "5555:5555"
+    environment:
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      - rabbitmq
+      - redis
+
+volumes:
+  postgres_dev_data:

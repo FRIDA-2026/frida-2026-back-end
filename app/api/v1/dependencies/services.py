@@ -10,28 +10,43 @@ from app.services.dataset import DatasetService
 from app.services.anonymization import AnonymizationService
 from app.services.background_task import TaskService
 
+from app.repositories.certificate import CertificateRepository
+from app.services.certificate import CertificateService
+
 
 def get_auth_service(session: SessionDep) -> AuthService:
     return AuthService(UserRepository(session))
 
+
 def get_user_service(session: SessionDep) -> UserService:
     return UserService(UserRepository(session))
+
 
 def get_dataset_service(session: SessionDep) -> DatasetService:
     return DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
 
+
 def get_anonymization_service(
     session: SessionDep,
-    dataset_service: Annotated[DatasetService, Depends(get_dataset_service)]
+    dataset_service: Annotated[DatasetService, Depends(get_dataset_service)],
 ) -> AnonymizationService:
     return AnonymizationService(DatasetRepository(session), dataset_service)
+
 
 def get_task_service(session: SessionDep) -> TaskService:
     return TaskService(BackgroundTaskRepository(session))
 
 
+def get_certificate_service(session: SessionDep) -> CertificateService:
+    repository = CertificateRepository(session)
+    return CertificateService(repository)
+
+
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 DatasetServiceDep = Annotated[DatasetService, Depends(get_dataset_service)]
-AnonymizationServiceDep = Annotated[AnonymizationService, Depends(get_anonymization_service)]
+AnonymizationServiceDep = Annotated[
+    AnonymizationService, Depends(get_anonymization_service)
+]
 TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
+CertificateServiceDep = Annotated[CertificateService, Depends(get_certificate_service)]
