@@ -13,7 +13,7 @@ celery_app = Celery(
     "dataset_processor",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
-    include=["app.tasks.dataset"]
+    include=["app.tasks.dataset", "app.tasks.cleanup"]
 )
 
 # Queues and Exchanges

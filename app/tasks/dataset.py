@@ -238,6 +238,23 @@ def _read_csv_strict(reader, dataset_id: int, n_rows: int | None = None) -> pl.D
         ) from e
 
 
+def _check_memory_budget(file_size_mb: float, method: str, dataset_id: int) -> None:
+    """
+    Reject non-streamable dataset-level strategies (k-anonymity) when the file
+    is too large to safely load into memory.  CSV expands ~5x in a DataFrame,
+    so we guard before the eager path loads it.
+    """
+    estimated_df_mb = file_size_mb * 5
+    if estimated_df_mb > settings.POLARS_MAX_MEMORY_MB:
+        raise DatasetValidationException(
+            f"Dataset {dataset_id} ({file_size_mb:.1f} MB) is too large for the "
+            f"'{method}' method, which loads the full dataset into memory "
+            f"(~{estimated_df_mb:.0f} MB estimated). "
+            f"Use a streaming-compatible method (e.g. differential_privacy) "
+            f"or reduce the file size below ~{settings.POLARS_MAX_MEMORY_MB // 5} MB."
+        )
+
+
 def _apply_masking_streaming(
     file_path: str,
     key: bytes,
