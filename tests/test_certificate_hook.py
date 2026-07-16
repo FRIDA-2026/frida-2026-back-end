@@ -78,6 +78,51 @@ def test_email_task_is_quiet_when_delivered(monkeypatch):
     certificate_tasks.send_certificate_email_task(1)  # must not raise
 
 
+async def test_delivery_is_skipped_when_the_pdf_is_gone(monkeypatch, tmp_path):
+    """A PDF that vanished from disk won't come back, so this is a fact rather
+    than a transient failure: attaching it would raise and burn three retries."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.core.security import get_password_hash
+    from app.models.base import BaseModel
+    from app.models.certificate import Certificate
+    from app.models.user import User, UserRole, UserStatus
+    from app.services.email import EmailService
+    from app.tasks import certificate as certificate_tasks
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'certs.db'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.create_all)
+
+    async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        owner = User(
+            email="dono@test.com", first_name="Dono", last_name="Teste",
+            hashed_password=get_password_hash("pw"), security_question="q",
+            hashed_security_answer=get_password_hash("a"),
+            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
+        )
+        db.add(owner)
+        await db.commit()
+        await db.refresh(owner)
+        db.add(Certificate(
+            id=1, certificate_type="ANONYMIZATION", dataset_name="Censo 2026",
+            hash_sha256="a" * 64, certificate_identifier="gone-pdf",
+            pdf_path=str(tmp_path / "deleted_by_something_else.pdf"),  # never written
+            owner_user_id=owner.id,
+        ))
+        await db.commit()
+    await engine.dispose()
+
+    monkeypatch.setattr(EmailService, "_is_configured", staticmethod(lambda: True))
+    monkeypatch.setattr(
+        certificate_tasks,
+        "create_async_engine",
+        lambda *a, **kw: create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'certs.db'}"),
+    )
+
+    assert await certificate_tasks._deliver_certificate_email(1) is None
+
+
 async def test_delivery_is_skipped_when_email_is_not_configured(monkeypatch):
     """The mailer check comes before the database: an unconfigured environment
     must not pay for a connection to discover it has nothing to do."""

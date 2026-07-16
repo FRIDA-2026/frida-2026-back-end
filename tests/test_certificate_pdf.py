@@ -87,6 +87,16 @@ def test_dataset_name_cannot_inject_markup(tmp_path):
     assert HASH in text
 
 
+def test_non_string_values_reach_the_page_as_text(tmp_path):
+    """Values arrive from config and the database, and neither guarantees a string
+    at runtime — pydantic's Settings doesn't validate on assignment. A number must
+    render as text rather than sink the certificate."""
+    from app.services.certificate_pdf import _sanitize
+
+    assert _sanitize(42) == "42"
+    assert _sanitize(None) == "None"
+
+
 def test_missing_algorithm_is_rendered_explicitly(tmp_path):
     """Certificate.algorithm is nullable, so the renderer must say something
     rather than leave the field blank."""

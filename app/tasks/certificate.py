@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -117,6 +118,15 @@ async def _deliver_certificate_email(certificate_id: int) -> bool | None:
             if certificate is None or not certificate.pdf_path:
                 logger.warning(
                     f"Certificate {certificate_id}: no PDF on record, nothing to notify about"
+                )
+                return None
+
+            # Attaching reads the file, so a path pointing at nothing raises rather
+            # than reports, and a PDF that is gone won't come back on a retry.
+            if not Path(certificate.pdf_path).exists():
+                logger.warning(
+                    f"Certificate {certificate_id}: PDF missing at {certificate.pdf_path}, "
+                    f"nothing to attach"
                 )
                 return None
 

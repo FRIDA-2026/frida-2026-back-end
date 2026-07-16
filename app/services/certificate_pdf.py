@@ -30,16 +30,17 @@ def _template() -> Template:
     return Environment(autoescape=True).from_string(source)
 
 
-def _sanitize(value: str) -> str:
+def _sanitize(value: object) -> str:
     """
-    Drops characters the core PDF fonts cannot encode.
+    Renders a template value as text the core PDF fonts can encode.
 
     Those fonts are latin-1 only, which covers Portuguese but not every title a
     user may type. Losing an exotic character costs a few glyphs in the dataset
     name; letting it raise would cost the whole certificate, and the hash and
-    identifier are what the document exists to carry.
+    identifier are what the document exists to carry. Values arrive from config
+    and the database, so the same reasoning covers a non-string slipping in.
     """
-    return value.encode("latin-1", errors="replace").decode("latin-1")
+    return str(value).encode("latin-1", errors="replace").decode("latin-1")
 
 
 def _render_html(
