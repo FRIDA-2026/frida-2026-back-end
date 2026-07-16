@@ -99,7 +99,6 @@ class EmailService:
             subject="Your anonymization certificate",
             template_name="certificate_email.html",
             template_body={
-                "platform_name": settings.PLATFORM_NAME,
                 "name": f"{first_name} {last_name}",
                 "dataset_name": dataset_name,
                 "certificate_identifier": certificate_identifier,
