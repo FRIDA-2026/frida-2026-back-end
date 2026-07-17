@@ -13,13 +13,14 @@ celery_app = Celery(
     "dataset_processor",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
-    include=["app.tasks.dataset", "app.tasks.cleanup"]
+    include=["app.tasks.dataset", "app.tasks.cleanup", "app.tasks.certificate"]
 )
 
 # Queues and Exchanges
 celery_app.conf.task_queues = (
     Queue("small_datasets", Exchange("datasets"), routing_key="dataset.small"),
     Queue("large_datasets", Exchange("datasets"), routing_key="dataset.large"),
+    Queue("notifications", Exchange("notifications"), routing_key="notification.email"),
 )
 
 celery_app.conf.update(

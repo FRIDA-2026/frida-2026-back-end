@@ -35,7 +35,13 @@ class EmailService:
         )
 
     @staticmethod
-    async def _send_email(email_to: str, subject: str, template_name: str, template_body: dict) -> bool:
+    async def _send_email(
+        email_to: str,
+        subject: str,
+        template_name: str,
+        template_body: dict,
+        attachments: list | None = None,
+    ) -> bool:
 
         if not EmailService._is_configured():
             logger.warning(f"Email service not configured. Skipping sending '{subject}' email.")
@@ -46,6 +52,7 @@ class EmailService:
             recipients=[email_to],
             template_body=template_body,
             subtype=MessageType.html,
+            attachments=attachments or [],
         )
 
         try:
@@ -73,6 +80,32 @@ class EmailService:
             }
         )
  
+    @staticmethod
+    async def send_certificate_email(
+        email_to: str,
+        first_name: str,
+        last_name: str,
+        dataset_name: str,
+        pdf_path: str,
+        certificate_identifier: str = "",
+    ) -> bool:
+        """Delivers a finished anonymization certificate to the dataset's owner.
+
+        The PDF is passed by path: fastapi_mail reads it while building the
+        message, so the file must still be on disk when this runs.
+        """
+        return await EmailService._send_email(
+            email_to=email_to,
+            subject="Your anonymization certificate",
+            template_name="certificate_email.html",
+            template_body={
+                "name": f"{first_name} {last_name}",
+                "dataset_name": dataset_name,
+                "certificate_identifier": certificate_identifier,
+            },
+            attachments=[pdf_path],
+        )
+
     @staticmethod
     async def send_password_reset_email(email_to: str, token: str, first_name: str, last_name: str) -> bool:
         frontend_url = settings.FRONTEND_URL.rstrip("/")

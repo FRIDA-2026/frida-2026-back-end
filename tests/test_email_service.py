@@ -53,6 +53,51 @@ async def test_send_activation_email_smtp_failure(valid_email_settings, mock_fas
     assert result is False
 
 @pytest.mark.asyncio
+async def test_send_certificate_email_attaches_the_pdf(valid_email_settings, mock_fastmail, tmp_path):
+    """The certificate only reaches the owner if the PDF actually rides along."""
+    pdf = tmp_path / "certificate_abc123.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake certificate")
+
+    result = await EmailService.send_certificate_email(
+        email_to="dono@example.com",
+        first_name="Ana",
+        last_name="Silva",
+        dataset_name="Censo Demografico 2026",
+        pdf_path=str(pdf),
+    )
+
+    assert result is True
+    mock_fastmail.send_message.assert_called_once()
+
+    message = mock_fastmail.send_message.call_args.args[0]
+    upload, _ = message.attachments[0]
+    assert upload.filename == "certificate_abc123.pdf"
+    assert upload.headers["content-type"] == "application/pdf"
+
+
+@pytest.mark.asyncio
+async def test_send_certificate_email_not_configured(valid_email_settings, tmp_path):
+    valid_email_settings.MAIL_SERVER = None
+    pdf = tmp_path / "certificate_abc123.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake certificate")
+
+    result = await EmailService.send_certificate_email(
+        email_to="dono@example.com", first_name="Ana", last_name="Silva",
+        dataset_name="Censo", pdf_path=str(pdf),
+    )
+    assert result is False
+
+
+@pytest.mark.asyncio
+async def test_attachment_support_leaves_existing_emails_untouched(valid_email_settings, mock_fastmail):
+    """Attachments are opt-in: the activation mail must keep going out bare."""
+    await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
+
+    message = mock_fastmail.send_message.call_args.args[0]
+    assert message.attachments == []
+
+
+@pytest.mark.asyncio
 async def test_send_password_reset_email_success(valid_email_settings, mock_fastmail):
     result = await EmailService.send_password_reset_email("reset@example.com", "token_reset_123", "John", "Doe")
 
