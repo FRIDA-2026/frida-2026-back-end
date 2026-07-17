@@ -321,6 +321,120 @@ class TestCertificatesAPI:
         response = await client.get("/api/v1/certificates/")
         assert response.status_code == 401
 
+    async def test_filter_certificates_by_type(
+        self, client, normal_user_token_headers, db_session, dataset_factory
+    ):
+        """GET /certificates/ returns certificates filtered by certificate_type."""
+        from app.models.certificate import Certificate
+
+        dataset = await dataset_factory()
+
+        c1 = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
+            hash_sha256="hash1",
+            certificate_identifier="type-test-1",
+            owner_user_id=dataset.uploaded_by_user_id,
+        )
+        c2 = Certificate(
+            certificate_type="DELETION",
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
+            hash_sha256="hash2",
+            certificate_identifier="type-test-2",
+            owner_user_id=dataset.uploaded_by_user_id,
+        )
+        db_session.add_all([c1, c2])
+        await db_session.commit()
+
+        response = await client.get(
+            "/api/v1/certificates/?certificate_type=DELETION",
+            headers=normal_user_token_headers,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["items"]) == 1
+        assert data["items"][0]["certificate_identifier"] == "type-test-2"
+
+    async def test_filter_certificates_by_dataset_name(
+        self, client, normal_user_token_headers, db_session, dataset_factory
+    ):
+        """GET /certificates/ returns certificates filtered by dataset_name (case-insensitive partial match)."""
+        from app.models.certificate import Certificate
+
+        ds1 = await dataset_factory(title="Censo Demografico 2026")
+        ds2 = await dataset_factory(title="Dados Financeiros da Empresa")
+
+        c1 = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=ds1.id,
+            dataset_name=ds1.title,
+            hash_sha256="h1",
+            certificate_identifier="name-test-1",
+            owner_user_id=ds1.uploaded_by_user_id,
+        )
+        c2 = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=ds2.id,
+            dataset_name=ds2.title,
+            hash_sha256="h2",
+            certificate_identifier="name-test-2",
+            owner_user_id=ds2.uploaded_by_user_id,
+        )
+        db_session.add_all([c1, c2])
+        await db_session.commit()
+
+        response = await client.get(
+            "/api/v1/certificates/?dataset_name=censo",
+            headers=normal_user_token_headers,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["items"]) == 1
+        assert data["items"][0]["certificate_identifier"] == "name-test-1"
+
+    async def test_filter_certificates_by_algorithm(
+        self, client, normal_user_token_headers, db_session, dataset_factory
+    ):
+        """GET /certificates/ returns certificates filtered by anonymization algorithm."""
+        from app.models.certificate import Certificate
+
+        dataset = await dataset_factory()
+
+        c1 = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
+            algorithm="k_anonymity",
+            hash_sha256="ha1",
+            certificate_identifier="algo-test-1",
+            owner_user_id=dataset.uploaded_by_user_id,
+        )
+        c2 = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
+            algorithm="differential_privacy",
+            hash_sha256="ha2",
+            certificate_identifier="algo-test-2",
+            owner_user_id=dataset.uploaded_by_user_id,
+        )
+        db_session.add_all([c1, c2])
+        await db_session.commit()
+
+        response = await client.get(
+            "/api/v1/certificates/?algorithm=differential_privacy",
+            headers=normal_user_token_headers,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["items"]) == 1
+        assert data["items"][0]["certificate_identifier"] == "algo-test-2"
+
     async def test_download_certificate(
         self, client, normal_user_token_headers, db_session, dataset_factory
     ):

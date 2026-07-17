@@ -34,6 +34,21 @@ class CertificateRepository(BaseRepository[Certificate]):
 
         base_query = select(Certificate).where(Certificate.owner_user_id == user_id)
 
+        if options.filters:
+
+            if "dataset_name" in options.filters:
+                search_term = options.filters["dataset_name"]
+                base_query = base_query.where(Certificate.dataset_name.ilike(f"%{search_term}%"))
+            
+
+            if "certificate_type" in options.filters:
+                base_query = base_query.where(Certificate.certificate_type == options.filters["certificate_type"])
+                
+
+            if "algorithm" in options.filters:
+                base_query = base_query.where(Certificate.algorithm == options.filters["algorithm"])
+
+
         count_query = select(func.count()).select_from(base_query.subquery())
         total = (await self.db.execute(count_query)).scalar_one()
 
