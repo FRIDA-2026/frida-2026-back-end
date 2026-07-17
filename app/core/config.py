@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     UPLOAD_DIR: Path = STATIC_DIR / "uploads" / "datasets"
     TEMP_DIR: Path = BASE_DIR / ".temp"
     PROCESSED_DIR: Path = BASE_DIR / ".processed"
+    CERTIFICATES_DIR: Path = BASE_DIR / ".certificates"
+
+    # Certificates
+    PLATFORM_NAME: str = "FRIDA"
 
     # Celery
     CELERY_BROKER_URL: str = "amqp://guest:guest@localhost:5672//"

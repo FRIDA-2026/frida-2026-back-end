@@ -47,3 +47,6 @@ static/
 # encrypted uploads & anonymized outputs
 .temp/
 .processed/
+
+# generated certificate PDFs
+.certificates/

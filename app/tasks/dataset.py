@@ -26,6 +26,7 @@ from app.core.config import settings
 from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream, DecryptedReader
 from app.models.dataset import Dataset, DatasetStatus
 from app.models.background_task import BackgroundTask, TaskStatus
+from app.tasks.certificate import generate_certificate_for_dataset
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
@@ -199,7 +200,6 @@ def anonymize_and_persist_task(
             "columns": columns,
         }
         _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result, progress=100, stage="complete")
-        return result
 
     except ColumnsNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: Columns not found {str(e)}")
@@ -218,6 +218,12 @@ def anonymize_and_persist_task(
     finally:
         destroy_key_sync(encryption_token)  # always destroy the key
         _safe_remove(file_path, dataset_id)  # always remove the .enc
+
+    # Only reachable once the anonymization succeeded and its state is committed:
+    # both except branches re-raise.
+    generate_certificate_for_dataset(dataset_id)
+
+    return result
 
 
 # Helpers

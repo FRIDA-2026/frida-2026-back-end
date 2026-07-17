@@ -66,6 +66,7 @@ services:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
       - dataset_processed:/app/.processed
+      - dataset_certificates:/app/.certificates
     depends_on:
       postgres:
         condition: service_healthy
@@ -94,6 +95,7 @@ services:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
       - dataset_processed:/app/.processed
+      - dataset_certificates:/app/.certificates
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -114,6 +116,24 @@ services:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
       - dataset_processed:/app/.processed
+      - dataset_certificates:/app/.certificates
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker_notifications:
+    container_name: frida-worker-notifications
+    build: .
+    command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q notifications --concurrency=2 -l info
+    mem_limit: 512m
+    networks:
+      - frida-network
+    env_file:
+      - .env.docker
+    volumes:
+      - dataset_certificates:/app/.certificates
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -141,6 +161,7 @@ volumes:
   dataset_uploads:
   dataset_temp:
   dataset_processed:
+  dataset_certificates:
 
 networks:
   frida-network:

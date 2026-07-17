@@ -174,7 +174,8 @@ class TestCertificateModel:
 class TestGenerateAnonymizationCertificate:
     async def test_generate_after_anonymization(self, db_session, dataset_factory, monkeypatch):
         """Calling generate_anonymization_certificate creates a cert row with correct hash."""
-        from app.services.certificate import generate_anonymization_certificate
+        from app.repositories.certificate import CertificateRepository
+        from app.services.certificate import CertificateService
 
         dataset = await dataset_factory(
             status=DatasetStatus.PROCESSED,
@@ -183,7 +184,8 @@ class TestGenerateAnonymizationCertificate:
         monkeypatch.setattr("builtins.open", lambda *a, **k: __import__("io").BytesIO(b"fake,data\n1,2\n"))
         monkeypatch.setattr("os.path.exists", lambda p: True)
 
-        cert = await generate_anonymization_certificate(db_session, dataset.id)
+        service = CertificateService(CertificateRepository(db_session))
+        cert = await service.generate_anonymization_certificate(dataset.id)
         assert cert is not None
         assert cert.certificate_type == "ANONYMIZATION"
         assert cert.dataset_id == dataset.id
@@ -192,10 +194,12 @@ class TestGenerateAnonymizationCertificate:
 
     async def test_skip_if_no_file(self, db_session, dataset_factory):
         """Anonymization cert generation skips (no error) if dataset has no file_path."""
-        from app.services.certificate import generate_anonymization_certificate
+        from app.repositories.certificate import CertificateRepository
+        from app.services.certificate import CertificateService
 
         dataset = await dataset_factory(status=DatasetStatus.METADATA_ONLY, file_path=None)
-        cert = await generate_anonymization_certificate(db_session, dataset.id)
+        service = CertificateService(CertificateRepository(db_session))
+        cert = await service.generate_anonymization_certificate(dataset.id)
         assert cert is None
 
 
