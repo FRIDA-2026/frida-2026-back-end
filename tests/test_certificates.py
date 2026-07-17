@@ -255,14 +255,14 @@ class TestCertificatesAPI:
         response = await client.get("/api/v1/certificates/", headers=normal_user_token_headers)
         assert response.status_code == 200
         data = response.json()
-        cert_ids = {item["certificate_identifier"] for item in data["data"]}
+        cert_ids = {item["certificate_identifier"] for item in data["items"]}
         assert cert_ids == {"list-test-1"}
 
     async def test_list_certificates_empty(self, client, normal_user_token_headers):
         """GET /certificates returns empty list for user with no certs."""
         response = await client.get("/api/v1/certificates/", headers=normal_user_token_headers)
         assert response.status_code == 200
-        assert response.json()["data"] == []
+        assert response.json()["items"] == []
 
     async def test_list_certificates_requires_auth(self, client):
         """GET /certificates returns 401 without auth."""
@@ -284,9 +284,9 @@ class TestCertificatesAPI:
 
         response = await client.get(f"/api/v1/certificates/{c.id}/download", headers=normal_user_token_headers)
         assert response.status_code == 200
-        body = response.json()
-        assert body["certificate_identifier"] == "dl-test-1"
-        assert body["certificate_type"] == "ANONYMIZATION"
+        
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content.startswith(b"%PDF")
 
     async def test_download_other_users_cert_returns_404(self, client, normal_user_token_headers, db_session, dataset_factory):
         """Cannot download another user's certificate."""

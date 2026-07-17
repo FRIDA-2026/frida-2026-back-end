@@ -22,7 +22,7 @@ async def list_certificates(
 @router.get("/{certificate_id}", response_model=CertificateResponse, summary="Get certificate metadata")
 async def get_certificate(
     current_user: CurrentUser,
-    certificate_id: str,
+    certificate_id: int,
     certificate_service: CertificateServiceDep
 ):
     return await certificate_service.get_certificate(certificate_id, current_user)
@@ -31,7 +31,7 @@ async def get_certificate(
 @router.get("/{certificate_id}/download", summary="Download PDF certificate")
 async def download_certificate(
     current_user: CurrentUser,
-    certificate_id: str,
+    certificate_id: int,
     certificate_service: CertificateServiceDep
 ):
     file_path, filename = await certificate_service.download_certificate(certificate_id, current_user)
