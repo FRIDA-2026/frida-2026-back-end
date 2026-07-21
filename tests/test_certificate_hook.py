@@ -177,3 +177,75 @@ def test_completed_certificate_is_queued_for_delivery(monkeypatch):
     # The workers only consume their own queues; an unrouted task would sit in
     # the default queue that nobody listens to.
     assert dispatched[0]["queue"] == certificate_tasks.EMAIL_QUEUE
+
+
+async def test_anonymization_notification_still_reaches_the_real_mailer(monkeypatch, tmp_path):
+    """Deletion certificates share this task, so the anonymization branch has to
+    keep working through the real EmailService rather than a stand-in: signatures
+    drifting apart would only surface as a TypeError swallowed by the retry loop."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.core.security import get_password_hash
+    from app.models.base import BaseModel
+    from app.models.certificate import Certificate, CertificateType
+    from app.models.user import User, UserRole, UserStatus
+    from app.services.email import EmailService
+    from app.tasks import certificate as certificate_tasks
+
+    pdf = tmp_path / "certificate_abc.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'anon.db'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.create_all)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        owner = User(
+            email="dono@test.com", first_name="Ana", last_name="Silva",
+            hashed_password=get_password_hash("pw"), security_question="q",
+            hashed_security_answer=get_password_hash("a"),
+            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
+        )
+        db.add(owner)
+        await db.commit()
+        await db.refresh(owner)
+        db.add(Certificate(
+            id=1, certificate_type=CertificateType.ANONYMIZATION,
+            dataset_id=None, dataset_name="Censo 2026",
+            algorithm="k_anonymity", hash_sha256="a" * 64,
+            certificate_identifier="cert-anon-1", pdf_path=str(pdf),
+            owner_user_id=owner.id,
+        ))
+        await db.commit()
+    await engine.dispose()
+
+    monkeypatch.setattr(EmailService, "_is_configured", staticmethod(lambda: True))
+    monkeypatch.setattr(
+        certificate_tasks,
+        "create_async_engine",
+        lambda *a, **kw: create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'anon.db'}"),
+    )
+
+    with patch("app.services.email.settings") as mail_settings, \
+         patch("app.services.email.FastMail") as fastmail:
+        mail_settings.MAIL_SERVER = "smtp.test.com"
+        mail_settings.MAIL_USERNAME = "user"
+        mail_settings.MAIL_PASSWORD = "pass"
+        mail_settings.MAIL_FROM = "from@test.com"
+        mail_settings.MAIL_PORT = 587
+        mail_settings.MAIL_FROM_NAME = "Test"
+        mail_settings.MAIL_STARTTLS = True
+        mail_settings.MAIL_SSL_TLS = False
+        mail_settings.USE_CREDENTIALS = True
+        mail_settings.VALIDATE_CERTS = True
+
+        instance = MagicMock()
+        instance.send_message = AsyncMock(return_value=None)
+        fastmail.return_value = instance
+
+        assert await certificate_tasks._deliver_certificate_email(1) is True
+
+    message = instance.send_message.call_args.args[0]
+    assert "anonymization" in message.subject.lower()
+    assert message.attachments
