@@ -230,21 +230,22 @@ class TestGenerateAnonymizationCertificate:
 
 
 class TestGenerateDeletionCertificate:
-    @pytest.mark.skip(reason="Deletion certificates were not implemented")
     async def test_generate_after_deletion(self, db_session, dataset_factory):
         """Calling generate_deletion_certificate creates a cert row."""
-        from app.services.certificate import generate_deletion_certificate
+        from app.repositories.certificate import CertificateRepository
+        from app.services.certificate import CertificateService
 
         dataset = await dataset_factory(title="DelMe")
-        cert = await generate_deletion_certificate(
-            db_session,
-            dataset_id=dataset.id,
-            dataset_name=dataset.title,
+        service = CertificateService(CertificateRepository(db_session))
+        cert = await service.generate_deletion_certificate(
+            dataset_id=dataset.id, dataset_name=dataset.title,
             owner_user_id=dataset.uploaded_by_user_id,
         )
         assert cert is not None
         assert cert.certificate_type == "DELETION"
-        assert cert.dataset_id == dataset.id
+        # No foreign key: this runs after the dataset row is gone, so pointing at
+        # it violates the constraint. The id lives on the PDF instead.
+        assert cert.dataset_id is None
         assert cert.dataset_name == "DelMe"
 
 

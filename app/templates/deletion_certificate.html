@@ -1,0 +1,18 @@
+<h1 align="center">{{ platform_name }}</h1>
+<h2 align="center">{{ title }}</h2>
+
+<p><b>Dataset</b><br>{{ dataset_name }}</p>
+
+<p><b>Dataset identifier</b><br><font face="courier">{{ dataset_id }}</font></p>
+
+<p><b>Deletion timestamp</b><br>{{ deletion_timestamp }}</p>
+
+<p><b>Status</b><br>{{ status }}</p>
+
+<p><b>Deletion record hash (SHA-256)</b><br><font face="courier">{{ hash_sha256 }}</font></p>
+
+<p><b>Certificate identifier</b><br><font face="courier">{{ certificate_identifier }}</font></p>
+
+<p align="center"><font size="9"><i>Issued automatically by {{ platform_name }} when the dataset above was
+permanently deleted. The hash is computed over the dataset identifier, the deletion timestamp and the status,
+so recomputing it over those values must yield the digest above.</i></font></p>

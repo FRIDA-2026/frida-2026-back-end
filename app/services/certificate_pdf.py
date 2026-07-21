@@ -11,9 +11,11 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 TITLE = "Anonymization Certificate"
+DELETION_TITLE = "Deletion Certificate"
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 TEMPLATE_NAME = "certificate.html"
+DELETION_TEMPLATE_NAME = "deletion_certificate.html"
 
 
 @lru_cache(maxsize=4)
@@ -107,5 +109,44 @@ def generate_certificate_pdf(
     )
 
     logger.info(f"Certificate {certificate_identifier}: PDF written to {output_path}")
+
+    return output_path
+
+
+def generate_deletion_certificate_pdf(
+    *,
+    dataset_id: int,
+    dataset_name: str,
+    deletion_timestamp: datetime,
+    status: str,
+    hash_sha256: str,
+    certificate_identifier: str,
+    output_path: str,
+) -> str:
+    """
+    Renders the deletion certificate PDF and returns its path.
+
+    ``dataset_id`` is printed on the document because the record cannot keep it:
+    the dataset row is gone by the time this is issued, so the foreign key is
+    null. The id is an input to the deletion hash, so without it on the page
+    nobody could recompute and verify the digest.
+    """
+    _write_pdf(
+        template_name=DELETION_TEMPLATE_NAME,
+        title=DELETION_TITLE,
+        values={
+            "platform_name": settings.PLATFORM_NAME,
+            "title": DELETION_TITLE,
+            "dataset_id": dataset_id,
+            "dataset_name": dataset_name,
+            "deletion_timestamp": _format_timestamp(deletion_timestamp),
+            "status": status,
+            "hash_sha256": hash_sha256,
+            "certificate_identifier": certificate_identifier,
+        },
+        output_path=output_path,
+    )
+
+    logger.info(f"Certificate {certificate_identifier}: deletion PDF written to {output_path}")
 
     return output_path

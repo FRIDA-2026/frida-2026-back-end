@@ -14,13 +14,21 @@ from app.models.user import UserRole
 from app.repositories.certificate import CertificateRepository
 from app.schemas.certificate import CertificateResponse
 from app.schemas.pagination import PaginatedResponse, QueryOptions
-from app.services.certificate_pdf import generate_certificate_pdf
-from app.services.hash import compute_sha256
+from app.services.certificate_pdf import (
+    generate_certificate_pdf,
+    generate_deletion_certificate_pdf,
+)
+from app.services.hash import compute_deletion_hash, compute_sha256
 
 logger = logging.getLogger(__name__)
 
 
 class CertificateService:
+
+    # The status the deletion hash is computed over. It has to be a stable value:
+    # the certificate's own status is only known after the PDF is rendered and may
+    # end up FAILURE, which would leave the digest impossible to reproduce.
+    DELETION_STATUS = "DELETED"
 
     def __init__(self, repository: CertificateRepository):
         self.repository = repository
@@ -118,7 +126,6 @@ class CertificateService:
             )
             return None, CertificateStatus.FAILURE
 
-
     async def list_certificates_by_user(
         self, options: QueryOptions, current_user
     ) -> PaginatedResponse[CertificateResponse]:
@@ -171,3 +178,98 @@ class CertificateService:
             raise EntityNotFoundException("PDF file not generated yet or is missing.")
 
         return cert.pdf_path
+
+    async def generate_deletion_certificate(
+        self,
+        *,
+        dataset_id: int,
+        dataset_name: str,
+        owner_user_id: int,
+        deletion_timestamp: datetime | None = None,
+    ) -> Certificate:
+        """
+        Issues the certificate attesting that a dataset was permanently deleted.
+
+        Everything it attests arrives as arguments rather than being looked up:
+        by the time this runs the dataset row is gone, so there is nothing left to
+        read. For the same reason the record holds no ``dataset_id``, the foreign
+        key would point at a row that no longer exists and Postgres rejects the
+        insert. The id survives on the PDF, where a verifier needs it to recompute
+        the hash.
+
+        The caller owns the transaction: the repository flushes so constraint
+        violations surface here, but nothing commits.
+        """
+        deleted_at = deletion_timestamp or datetime.now(timezone.utc)
+        identifier = str(uuid.uuid4())
+
+        hash_sha256 = compute_deletion_hash(dataset_id, deleted_at, self.DELETION_STATUS)
+
+        pdf_path, status = await self._render_deletion_pdf(
+            dataset_id=dataset_id,
+            dataset_name=dataset_name,
+            deleted_at=deleted_at,
+            hash_sha256=hash_sha256,
+            identifier=identifier,
+        )
+
+        certificate = await self.repository.create({
+            "certificate_type": CertificateType.DELETION,
+            "dataset_id": None,
+            "dataset_name": dataset_name,
+            "algorithm": None,
+            "execution_timestamp": deleted_at,
+            "status": status,
+            "hash_sha256": hash_sha256,
+            "certificate_identifier": identifier,
+            "pdf_path": pdf_path,
+            "owner_user_id": owner_user_id,
+        })
+
+        logger.info(
+            f"Dataset {dataset_id}: deletion certificate {identifier} issued "
+            f"[status={status.value}, hash={hash_sha256[:12]}...]"
+        )
+
+        return certificate
+
+    async def _render_deletion_pdf(
+        self,
+        *,
+        dataset_id: int,
+        dataset_name: str,
+        deleted_at: datetime,
+        hash_sha256: str,
+        identifier: str,
+    ) -> tuple[str | None, CertificateStatus]:
+        """
+        Renders the deletion document, returning its path and the status to record.
+
+        A failed render is a partial success. The
+        hash is the proof the deletion happened, and losing it because a PDF could
+        not be written would be the worse outcome.
+        """
+        output_path = str(settings.CERTIFICATES_DIR / f"deletion_certificate_{identifier}.pdf")
+        try:
+            # Rendering writes a file, so it runs off the loop: this is called from
+            # the request that deleted the dataset, and blocking here would stall
+            # every other request the process is serving.
+            pdf_path = await anyio.to_thread.run_sync(
+                lambda: generate_deletion_certificate_pdf(
+                    dataset_id=dataset_id,
+                    dataset_name=dataset_name,
+                    deletion_timestamp=deleted_at,
+                    status=self.DELETION_STATUS,
+                    hash_sha256=hash_sha256,
+                    certificate_identifier=identifier,
+                    output_path=output_path,
+                )
+            )
+            return pdf_path, CertificateStatus.COMPLETED
+        except Exception as e:
+            logger.error(
+                f"Dataset {dataset_id}: deletion certificate {identifier} rendered no PDF, "
+                f"recording it as {CertificateStatus.FAILURE.value}: {e}",
+                exc_info=True,
+            )
+            return None, CertificateStatus.FAILURE
