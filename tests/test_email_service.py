@@ -89,6 +89,30 @@ async def test_send_certificate_email_not_configured(valid_email_settings, tmp_p
 
 
 @pytest.mark.asyncio
+async def test_send_deletion_certificate_email_attaches_the_pdf(valid_email_settings, mock_fastmail, tmp_path):
+    """The owner is told their dataset is gone, with the proof attached."""
+    pdf = tmp_path / "deletion_certificate_abc.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake certificate")
+
+    result = await EmailService.send_deletion_certificate_email(
+        email_to="dono@example.com",
+        first_name="Ana",
+        last_name="Silva",
+        dataset_name="Censo Demografico 2026",
+        pdf_path=str(pdf),
+        certificate_identifier="cert-del-1",
+    )
+
+    assert result is True
+    message = mock_fastmail.send_message.call_args.args[0]
+    upload, _ = message.attachments[0]
+    assert upload.filename == "deletion_certificate_abc.pdf"
+    assert upload.headers["content-type"] == "application/pdf"
+    # The wording has to match what happened, not the anonymization flow.
+    assert "deletion" in message.subject.lower() or "deleted" in message.subject.lower()
+
+
+@pytest.mark.asyncio
 async def test_attachment_support_leaves_existing_emails_untouched(valid_email_settings, mock_fastmail):
     """Attachments are opt-in: the activation mail must keep going out bare."""
     await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")

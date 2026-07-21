@@ -159,3 +159,71 @@ async def test_pdf_failure_still_records_the_deletion(db_session, test_user, mon
     assert cert.status == CertificateStatus.FAILURE
     assert cert.pdf_path is None
     assert len(cert.hash_sha256) == 64
+
+
+async def test_deletion_notification_uses_the_deletion_wording(monkeypatch, tmp_path):
+    """Both certificate types ride the same task and queue, so the task is what
+    has to pick the message. Telling an owner their deleted dataset 'has finished
+    anonymizing' would be worse than sending nothing."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.core.security import get_password_hash
+    from app.models.base import BaseModel
+    from app.models.certificate import Certificate
+    from app.models.user import User, UserRole, UserStatus
+    from app.services.email import EmailService
+    from app.tasks import certificate as certificate_tasks
+
+    pdf = tmp_path / "deletion_certificate_x.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'del.db'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(BaseModel.metadata.create_all)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        owner = User(
+            email="dono@test.com", first_name="Ana", last_name="Silva",
+            hashed_password=get_password_hash("pw"), security_question="q",
+            hashed_security_answer=get_password_hash("a"),
+            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
+        )
+        db.add(owner)
+        await db.commit()
+        await db.refresh(owner)
+        db.add(Certificate(
+            id=1, certificate_type=CertificateType.DELETION,
+            dataset_id=None, dataset_name="Censo Demografico 2026",
+            hash_sha256="a" * 64, certificate_identifier="cert-del-1",
+            pdf_path=str(pdf), owner_user_id=owner.id,
+        ))
+        await db.commit()
+    await engine.dispose()
+
+    sent = {}
+
+    async def _capture_deletion(**kwargs):
+        sent["kind"] = "deletion"
+        sent.update(kwargs)
+        return True
+
+    async def _capture_anonymization(**kwargs):
+        sent["kind"] = "anonymization"
+        return True
+
+    monkeypatch.setattr(EmailService, "_is_configured", staticmethod(lambda: True))
+    monkeypatch.setattr(
+        EmailService, "send_deletion_certificate_email", staticmethod(_capture_deletion)
+    )
+    monkeypatch.setattr(
+        EmailService, "send_certificate_email", staticmethod(_capture_anonymization)
+    )
+    monkeypatch.setattr(
+        certificate_tasks,
+        "create_async_engine",
+        lambda *a, **kw: create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'del.db'}"),
+    )
+
+    assert await certificate_tasks._deliver_certificate_email(1) is True
+    assert sent["kind"] == "deletion"
+    assert sent["dataset_name"] == "Censo Demografico 2026"
+    assert sent["email_to"] == "dono@test.com"

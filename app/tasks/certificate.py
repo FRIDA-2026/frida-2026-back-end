@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.celery_app import celery_app
 from app.core.config import settings
-from app.models.certificate import Certificate, CertificateStatus
+from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.user import User
 from app.repositories.certificate import CertificateRepository
 from app.services.certificate import CertificateService
@@ -135,7 +135,15 @@ async def _deliver_certificate_email(certificate_id: int) -> bool | None:
                 logger.warning(f"Certificate {certificate_id}: owner is gone, nothing to notify")
                 return None
 
-            return await EmailService.send_certificate_email(
+            # Both certificate types share this task, its queue and its retries;
+            # only the message differs, so the type is what selects it here.
+            send = (
+                EmailService.send_deletion_certificate_email
+                if certificate.certificate_type == CertificateType.DELETION
+                else EmailService.send_certificate_email
+            )
+
+            return await send(
                 email_to=owner.email,
                 first_name=owner.first_name,
                 last_name=owner.last_name,
