@@ -197,6 +197,12 @@ class CertificateService:
         insert. The id survives on the PDF, where a verifier needs it to recompute
         the hash.
 
+        ``deletion_timestamp`` must be timezone-aware, and deliberately is not
+        normalised here: turning a naive value into UTC means guessing which zone
+        it came from, and a wrong guess bakes the wrong instant into the hash
+        while the certificate still looks valid. Rejecting it keeps the failure
+        visible instead of silently certifying the wrong moment.
+
         The caller owns the transaction: the repository flushes so constraint
         violations surface here, but nothing commits.
         """

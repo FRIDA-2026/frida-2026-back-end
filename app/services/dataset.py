@@ -338,6 +338,11 @@ class DatasetService:
             logger.error(f"Critical Database Error during hard deletion of dataset {dataset_id}: {e}")
             raise InternalServerException("Hard Deletion failed.")
 
+        # The instant the dataset stopped existing, captured here rather than where
+        # the certificate is issued: removing a multi-gigabyte file can take
+        # seconds.
+        deleted_at = datetime.now(timezone.utc)
+
         # Cleanup failures are non-critical after commit and should not fail the request.
         if image_to_delete:
             try:
@@ -363,7 +368,7 @@ class DatasetService:
         try:
             await issue_deletion_certificate(
                 self.repository.db,
-                deletion_timestamp=datetime.now(timezone.utc),
+                deletion_timestamp=deleted_at,
                 **certificate_subject,
             )
         except Exception as e:

@@ -4,7 +4,6 @@ A deletion certificate is issued after the dataset row is already gone, which is
 what separates it from the anonymization one: it can hold no foreign key back to
 the dataset, and everything it attests has to be captured before the delete.
 """
-import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -113,6 +112,85 @@ async def test_pdf_states_what_the_deletion_certificate_attests(db_session, test
     assert cert.certificate_identifier in text
     assert CertificateService.DELETION_STATUS in text
     assert "2026-07-20" in text and "09:15" in text
+
+
+async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(
+    monkeypatch, test_user
+):
+    """The document says "deletion timestamp", so it has to be the moment the
+    dataset stopped existing. File cleanup runs between the commit and the
+    certificate, and on a large file that is seconds, not microseconds."""
+    import asyncio
+
+    from sqlalchemy import select
+
+    from app.models.certificate import Certificate
+    from app.models.dataset import Dataset, DatasetStatus
+    from app.repositories.background_task import BackgroundTaskRepository
+    from app.repositories.dataset import DatasetRepository
+    from app.services import dataset as dataset_service_module
+    from app.services.dataset import DatasetService
+    from app.tasks import certificate as certificate_tasks
+
+    monkeypatch.setattr(certificate_tasks, "_dispatch_certificate_email", lambda cert: None)
+
+    SLOW_CLEANUP = 0.3
+
+    async def _slow_remove(self, path):
+        await asyncio.sleep(SLOW_CLEANUP)
+
+    monkeypatch.setattr(DatasetService, "_remove_file", _slow_remove)
+
+    async with async_session_test() as session:
+        dataset = Dataset(
+            title="Censo Demografico 2026",
+            abstract="Abstract long enough to pass validation.",
+            description="Description",
+            keywords=["censo", "demografico", "2026"],
+            keywords_number=3,
+            owners_number=0,
+            uploaded_by_user_id=test_user.id,
+            is_deleted=False,
+            status=DatasetStatus.PROCESSED,
+            file_path="/tmp/whatever.csv",  # _remove_file is stubbed out
+        )
+        session.add(dataset)
+        await session.commit()
+        await session.refresh(dataset)
+
+        service = DatasetService(
+            DatasetRepository(session), BackgroundTaskRepository(session)
+        )
+        await service.delete_dataset(
+            user=test_user, dataset_id=dataset.id, password="password123"
+        )
+        finished_at = datetime.now(timezone.utc)
+
+    async with async_session_test() as check:
+        cert = (await check.execute(select(Certificate))).scalars().first()
+
+    # SQLite drops tzinfo on the way back out; Postgres keeps it, since the column
+    # is DateTime(timezone=True). Both are UTC either way.
+    issued_at = cert.execution_timestamp
+    if issued_at.tzinfo is None:
+        issued_at = issued_at.replace(tzinfo=timezone.utc)
+
+    # Captured before the cleanup, so it predates the end of the request by at
+    # least however long the cleanup took.
+    assert (finished_at - issued_at).total_seconds() >= SLOW_CLEANUP
+
+
+async def test_a_naive_timestamp_is_rejected_rather_than_guessed(db_session, test_user):
+    """Normalising a naive timestamp means picking a zone for it, and picking
+    wrong hashes the wrong instant into a certificate that still looks valid.
+    Rejecting keeps the mistake visible."""
+    with pytest.raises(ValueError, match="timezone-aware"):
+        await _service(db_session).generate_deletion_certificate(
+            dataset_id=42,
+            dataset_name="Censo Demografico 2026",
+            owner_user_id=test_user.id,
+            deletion_timestamp=datetime(2026, 7, 20, 9, 15),  # no tzinfo
+        )
 
 
 async def test_deleting_a_dataset_issues_its_certificate(monkeypatch, test_user, tmp_path):
