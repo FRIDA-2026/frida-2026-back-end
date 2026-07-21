@@ -180,6 +180,65 @@ async def test_deleting_a_dataset_issues_its_certificate(monkeypatch, test_user,
     assert queued, "the owner's notification was never queued"
 
 
+async def test_a_dataset_with_only_metadata_still_gets_its_certificate(monkeypatch, test_user):
+    """The anonymization certificate skips a dataset with no file, since a file
+    hash is what it attests. Deletion attests an event instead, and metadata is
+    still personal data — owner names and ORCIDs — so erasing it is worth a
+    certificate even though nothing was ever anonymized."""
+    from sqlalchemy import select
+
+    from app.models.certificate import Certificate
+    from app.models.dataset import Dataset, DatasetStatus
+    from app.repositories.background_task import BackgroundTaskRepository
+    from app.repositories.dataset import DatasetRepository
+    from app.services.dataset import DatasetService
+    from app.tasks import certificate as certificate_tasks
+
+    monkeypatch.setattr(
+        certificate_tasks, "_dispatch_certificate_email", lambda cert: None
+    )
+
+    async with async_session_test() as session:
+        dataset = Dataset(
+            title="So Metadados",
+            abstract="Abstract long enough to pass validation.",
+            description="Description",
+            keywords=["censo", "demografico", "2026"],
+            keywords_number=3,
+            owners_number=0,
+            uploaded_by_user_id=test_user.id,
+            is_deleted=False,
+            status=DatasetStatus.METADATA_ONLY,
+            file_path=None,  # never anonymized
+            image_url=None,
+        )
+        session.add(dataset)
+        await session.commit()
+        await session.refresh(dataset)
+        dataset_id = dataset.id
+
+        service = DatasetService(
+            DatasetRepository(session), BackgroundTaskRepository(session)
+        )
+        await service.delete_dataset(
+            user=test_user, dataset_id=dataset_id, password="password123"
+        )
+
+    async with async_session_test() as check:
+        cert = (
+            await check.execute(
+                select(Certificate).where(
+                    Certificate.certificate_type == CertificateType.DELETION
+                )
+            )
+        ).scalars().first()
+
+    assert cert is not None
+    assert cert.dataset_name == "So Metadados"
+    assert cert.status == CertificateStatus.COMPLETED
+    assert len(cert.hash_sha256) == 64
+
+
 async def test_certificate_survives_a_database_that_enforces_foreign_keys(test_user):
     """SQLite leaves foreign keys unenforced by default, which is what lets a
     dataset_id pointing at a deleted row look fine in tests and fail in Postgres.
