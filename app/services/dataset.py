@@ -4,6 +4,7 @@ import uuid
 import asyncio
 import anyio
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
@@ -26,6 +27,7 @@ from app.core.exceptions import (
 from app.core.config import settings
 from app.core.security import verify_password
 from app.core.orcid import validate_orcid_exists
+from app.tasks.certificate import issue_deletion_certificate
 
 
 logger = logging.getLogger(__name__)
@@ -304,6 +306,14 @@ class DatasetService:
         if dataset.file_path:
             dataset_file_to_delete = str(dataset.file_path)
 
+        # The deletion certificate attests a dataset that will no longer exist, so
+        # what it records has to be read while the row is still here.
+        certificate_subject = {
+            "dataset_id": dataset.id,
+            "dataset_name": dataset.title,
+            "owner_user_id": dataset.uploaded_by_user_id,
+        }
+
         # prepare audit log entry before deletion
         audit_log = AuditLog(
             action=AuditAction.DATASET_HARD_DELETE,
@@ -344,6 +354,23 @@ class DatasetService:
                 logger.warning(
                     f"Dataset {dataset_id} deleted from DB, but failed to remove dataset file '{dataset_file_to_delete}': {e}"
                 )
+
+        # Issued last, once the row and the files are all gone, so the certificate
+        # attests a deletion that has fully happened rather than one still in
+        # progress. issue_deletion_certificate never raises, and the try/except
+        # keeps that contract from becoming the single thing standing between a
+        # certificate bug and a 500 on a deletion that already succeeded.
+        try:
+            await issue_deletion_certificate(
+                self.repository.db,
+                deletion_timestamp=datetime.now(timezone.utc),
+                **certificate_subject,
+            )
+        except Exception as e:
+            logger.error(
+                f"Dataset {dataset_id} deleted from DB, but the deletion certificate failed: {e}",
+                exc_info=True,
+            )
 
         return GenericMessage(message="Dataset and all associated files have been permanently deleted.")
 

@@ -115,6 +115,71 @@ async def test_pdf_states_what_the_deletion_certificate_attests(db_session, test
     assert "2026-07-20" in text and "09:15" in text
 
 
+async def test_deleting_a_dataset_issues_its_certificate(monkeypatch, test_user, tmp_path):
+    """The whole point of the feature: the certificate has to come out of the real
+    deletion flow, not only from calling the service directly."""
+    from sqlalchemy import select
+
+    from app.models.certificate import Certificate
+    from app.models.dataset import Dataset, DatasetStatus
+    from app.repositories.background_task import BackgroundTaskRepository
+    from app.repositories.dataset import DatasetRepository
+    from app.services.dataset import DatasetService
+    from app.tasks import certificate as certificate_tasks
+
+    queued = []
+    monkeypatch.setattr(
+        certificate_tasks, "_dispatch_certificate_email", lambda cert: queued.append(cert)
+    )
+
+    anonymized = tmp_path / "anonymized.csv"
+    anonymized.write_bytes(b"name,age\n***,30\n")
+
+    async with async_session_test() as session:
+        dataset = Dataset(
+            title="Censo Demografico 2026",
+            abstract="Abstract long enough to pass validation.",
+            description="Description",
+            keywords=["censo", "demografico", "2026"],
+            keywords_number=3,
+            owners_number=0,
+            uploaded_by_user_id=test_user.id,
+            is_deleted=False,
+            status=DatasetStatus.PROCESSED,
+            file_path=str(anonymized),
+        )
+        session.add(dataset)
+        await session.commit()
+        await session.refresh(dataset)
+        dataset_id = dataset.id
+
+        service = DatasetService(
+            DatasetRepository(session), BackgroundTaskRepository(session)
+        )
+        await service.delete_dataset(
+            user=test_user, dataset_id=dataset_id, password="password123"
+        )
+
+    async with async_session_test() as check:
+        assert (await check.get(Dataset, dataset_id)) is None  # really deleted
+        cert = (
+            await check.execute(
+                select(Certificate).where(
+                    Certificate.certificate_type == CertificateType.DELETION
+                )
+            )
+        ).scalars().first()
+
+    assert cert is not None
+    assert cert.dataset_name == "Censo Demografico 2026"
+    assert cert.owner_user_id == test_user.id
+    assert cert.status == CertificateStatus.COMPLETED
+    # The files are cleaned up before the certificate is issued, so by the time it
+    # attests the deletion there is nothing of the dataset left.
+    assert not anonymized.exists()
+    assert queued, "the owner's notification was never queued"
+
+
 async def test_certificate_survives_a_database_that_enforces_foreign_keys(test_user):
     """SQLite leaves foreign keys unenforced by default, which is what lets a
     dataset_id pointing at a deleted row look fine in tests and fail in Postgres.
@@ -138,27 +203,61 @@ async def test_certificate_survives_a_database_that_enforces_foreign_keys(test_u
         assert cert.dataset_id is None
 
 
-async def test_pdf_failure_still_records_the_deletion(db_session, test_user, monkeypatch):
-    """A failed render must not cost the record: the hash is the proof that the
-    deletion happened, and the document can be reissued from it."""
-    from app.services import certificate as certificate_service
+async def test_certificate_failure_never_reaches_the_deletion(monkeypatch, caplog):
+    """The dataset row is already committed as deleted when this runs. A broken
+    certificate must stay a broken certificate: the deletion the user asked for
+    has happened and must remain done."""
+    import logging
 
-    def _explode(**kwargs):
-        raise RuntimeError("disk full")
+    from app.tasks import certificate as certificate_tasks
 
-    monkeypatch.setattr(certificate_service, "generate_deletion_certificate_pdf", _explode)
+    async def _explode(*args, **kwargs):
+        raise RuntimeError("database on fire")
 
-    cert = await _service(db_session).generate_deletion_certificate(
-        dataset_id=42,
-        dataset_name="Censo Demografico 2026",
-        owner_user_id=test_user.id,
-        deletion_timestamp=DELETED_AT,
-    )
+    monkeypatch.setattr(certificate_tasks, "_issue_deletion_certificate", _explode)
 
-    assert cert is not None
-    assert cert.status == CertificateStatus.FAILURE
-    assert cert.pdf_path is None
-    assert len(cert.hash_sha256) == 64
+    with caplog.at_level(logging.ERROR):
+        # must not raise
+        await certificate_tasks.issue_deletion_certificate(
+            db=None,
+            dataset_id=42,
+            dataset_name="Censo Demografico 2026",
+            owner_user_id=1,
+            deletion_timestamp=DELETED_AT,
+        )
+
+    assert "42" in caplog.text
+    assert "database on fire" in caplog.text
+
+
+async def test_broker_failure_never_reaches_the_deletion(monkeypatch, caplog):
+    """Queuing the email talks to RabbitMQ, which can be down. That is still a
+    certificate problem, not a deletion problem: the row is already gone and the
+    user must not see the request fail."""
+    import logging
+
+    from app.tasks import certificate as certificate_tasks
+
+    async def _issued(*args, **kwargs):
+        return object()
+
+    def _broker_down(certificate):
+        raise RuntimeError("broker unreachable")
+
+    monkeypatch.setattr(certificate_tasks, "_issue_deletion_certificate", _issued)
+    monkeypatch.setattr(certificate_tasks, "_dispatch_certificate_email", _broker_down)
+
+    with caplog.at_level(logging.ERROR):
+        # must not raise
+        await certificate_tasks.issue_deletion_certificate(
+            db=None,
+            dataset_id=42,
+            dataset_name="Censo Demografico 2026",
+            owner_user_id=1,
+            deletion_timestamp=DELETED_AT,
+        )
+
+    assert "broker unreachable" in caplog.text
 
 
 async def test_deletion_notification_uses_the_deletion_wording(monkeypatch, tmp_path):
@@ -227,3 +326,26 @@ async def test_deletion_notification_uses_the_deletion_wording(monkeypatch, tmp_
     assert sent["kind"] == "deletion"
     assert sent["dataset_name"] == "Censo Demografico 2026"
     assert sent["email_to"] == "dono@test.com"
+
+
+async def test_pdf_failure_still_records_the_deletion(db_session, test_user, monkeypatch):
+    """A failed render must not cost the record: the hash is the proof that the
+    deletion happened, and the document can be reissued from it."""
+    from app.services import certificate as certificate_service
+
+    def _explode(**kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(certificate_service, "generate_deletion_certificate_pdf", _explode)
+
+    cert = await _service(db_session).generate_deletion_certificate(
+        dataset_id=42,
+        dataset_name="Censo Demografico 2026",
+        owner_user_id=test_user.id,
+        deletion_timestamp=DELETED_AT,
+    )
+
+    assert cert is not None
+    assert cert.status == CertificateStatus.FAILURE
+    assert cert.pdf_path is None
+    assert len(cert.hash_sha256) == 64
