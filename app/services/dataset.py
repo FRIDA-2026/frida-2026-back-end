@@ -362,20 +362,13 @@ class DatasetService:
 
         # Issued last, once the row and the files are all gone, so the certificate
         # attests a deletion that has fully happened rather than one still in
-        # progress. issue_deletion_certificate never raises, and the try/except
-        # keeps that contract from becoming the single thing standing between a
-        # certificate bug and a 500 on a deletion that already succeeded.
-        try:
-            await issue_deletion_certificate(
-                self.repository.db,
-                deletion_timestamp=deleted_at,
-                **certificate_subject,
-            )
-        except Exception as e:
-            logger.error(
-                f"Dataset {dataset_id} deleted from DB, but the deletion certificate failed: {e}",
-                exc_info=True,
-            )
+        # progress. It swallows and logs its own failures, so a certificate problem
+        # can never turn a completed deletion into an error for the user.
+        await issue_deletion_certificate(
+            self.repository.db,
+            deletion_timestamp=deleted_at,
+            **certificate_subject,
+        )
 
         return GenericMessage(message="Dataset and all associated files have been permanently deleted.")
 

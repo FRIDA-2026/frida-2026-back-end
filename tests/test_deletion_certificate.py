@@ -258,6 +258,58 @@ async def test_deleting_a_dataset_issues_its_certificate(monkeypatch, test_user,
     assert queued, "the owner's notification was never queued"
 
 
+async def test_a_broken_certificate_does_not_fail_the_deletion_request(monkeypatch, test_user):
+    """delete_dataset calls the certificate without a guard of its own, so the
+    whole promise rests on issue_deletion_certificate swallowing its failures.
+    With the dataset already committed as deleted, the user must get a success
+    response even when the certificate blows up."""
+    from sqlalchemy import select
+
+    from app.models.certificate import Certificate
+    from app.models.dataset import Dataset, DatasetStatus
+    from app.repositories.background_task import BackgroundTaskRepository
+    from app.repositories.dataset import DatasetRepository
+    from app.services.dataset import DatasetService
+    from app.tasks import certificate as certificate_tasks
+
+    async def _explode(*args, **kwargs):
+        raise RuntimeError("database on fire")
+
+    monkeypatch.setattr(certificate_tasks, "_issue_deletion_certificate", _explode)
+
+    async with async_session_test() as session:
+        dataset = Dataset(
+            title="Censo Demografico 2026",
+            abstract="Abstract long enough to pass validation.",
+            description="Description",
+            keywords=["censo", "demografico", "2026"],
+            keywords_number=3,
+            owners_number=0,
+            uploaded_by_user_id=test_user.id,
+            is_deleted=False,
+            status=DatasetStatus.METADATA_ONLY,
+            file_path=None,
+            image_url=None,
+        )
+        session.add(dataset)
+        await session.commit()
+        await session.refresh(dataset)
+        dataset_id = dataset.id
+
+        service = DatasetService(
+            DatasetRepository(session), BackgroundTaskRepository(session)
+        )
+        result = await service.delete_dataset(
+            user=test_user, dataset_id=dataset_id, password="password123"
+        )
+
+    assert "permanently deleted" in result.message
+
+    async with async_session_test() as check:
+        assert (await check.get(Dataset, dataset_id)) is None  # the deletion held
+        assert (await check.execute(select(Certificate))).scalars().first() is None
+
+
 async def test_a_dataset_with_only_metadata_still_gets_its_certificate(monkeypatch, test_user):
     """The anonymization certificate skips a dataset with no file, since a file
     hash is what it attests. Deletion attests an event instead, and metadata is
