@@ -58,7 +58,7 @@ def test_pdf_states_what_the_certificate_attests(tmp_path):
     assert "Anonymization Certificate" in text  # title
     assert "FRIDA" in text  # platform name
     assert "Census 2026" in text  # dataset name
-    assert "k_anonymity" in text  # anonymization algorithm
+    assert "k-Anonymity" in text  # algorithm shown by its human label, not the raw key
     assert HASH in text  # SHA-256 of the anonymized file
     assert IDENTIFIER in text  # certificate identifier
     assert "2026-07-15" in text and "14:30" in text  # execution timestamp

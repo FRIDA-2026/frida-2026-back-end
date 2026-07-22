@@ -83,7 +83,9 @@ async def test_certificate_carries_a_pdf_that_attests_its_own_record(db_session,
     assert cert.hash_sha256 in text
     assert cert.certificate_identifier in text
     assert "Censo Demografico 2026" in text
-    assert "k_anonymity" in text
+    # The row keeps the canonical key; the PDF shows the human label.
+    assert cert.algorithm == "k_anonymity"
+    assert "k-Anonymity" in text
 
 
 async def test_hashing_does_not_freeze_the_event_loop(db_session, anonymized_dataset, monkeypatch):
