@@ -1,15 +1,32 @@
-<h1 align="center">{{ platform_name }}</h1>
-<h2 align="center">{{ title }}</h2>
+<p align="center"><font color="#1F3A5F" size="26"><b>{{ platform_name }}</b></font></p>
+<p align="center"><font color="#8A98AC" size="9">ANONYMIZED DATA REPOSITORY</font></p>
+<table width="100%" cellpadding="1"><tr><td width="100%" bgcolor="#1F3A5F"><font size="2"> </font></td></tr></table>
 
-<p><b>Dataset</b><br>{{ dataset_name }}</p>
+<h3 align="center"><font color="#1F3A5F" size="17">{{ title }}</font></h3>
+<p align="center"><font color="#7A869A" size="10"><i>Certifies the integrity of the anonymized file described below.</i></font></p>
 
-<p><b>Anonymization algorithm</b><br>{{ algorithm }}</p>
+<table width="100%" border="0" cellpadding="4">
+  <tr>
+    <td width="42%" bgcolor="#EEF2F7"><b>Dataset</b></td>
+    <td width="58%">{{ dataset_name }}</td>
+  </tr>
+  <tr>
+    <td bgcolor="#EEF2F7"><b>Anonymization algorithm</b></td>
+    <td>{{ algorithm }}</td>
+  </tr>
+  <tr>
+    <td bgcolor="#EEF2F7"><b>Execution timestamp</b></td>
+    <td>{{ execution_timestamp }}</td>
+  </tr>
+</table>
 
-<p><b>Execution timestamp</b><br>{{ execution_timestamp }}</p>
+<table width="100%" border="0" cellpadding="4">
+  <tr><td width="100%" bgcolor="#EEF2F7"><b>SHA-256 of the anonymized file</b></td></tr>
+  <tr><td><font face="courier" size="10">{{ hash_sha256 }}</font></td></tr>
+  <tr><td bgcolor="#EEF2F7"><b>Certificate identifier</b></td></tr>
+  <tr><td><font face="courier" size="10">{{ certificate_identifier }}</font></td></tr>
+</table>
 
-<p><b>SHA-256 of the anonymized file</b><br><font face="courier">{{ hash_sha256 }}</font></p>
-
-<p><b>Certificate identifier</b><br><font face="courier">{{ certificate_identifier }}</font></p>
-
-<p align="center"><font size="9"><i>Issued automatically by {{ platform_name }} on completion of the
+<hr>
+<p align="center"><font size="8" color="#7A869A"><i>Issued automatically by {{ platform_name }} on completion of the
 anonymization process. Recomputing SHA-256 over the anonymized file must yield the hash above.</i></font></p>
