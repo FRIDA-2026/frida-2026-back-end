@@ -11,7 +11,9 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 TITLE = "Anonymization Certificate"
-TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "templates" / "certificate.html"
+TEMPLATE_PATH = (
+    Path(__file__).resolve().parent.parent / "templates" / "certificate.html"
+)
 
 
 @lru_cache(maxsize=1)
@@ -58,14 +60,18 @@ def _render_html(
         "title": TITLE,
         "dataset_name": dataset_name,
         "algorithm": algorithm or "N/A",
-        "execution_timestamp": execution_timestamp.strftime("%Y-%m-%d %H:%M:%S %Z").strip(),
+        "execution_timestamp": execution_timestamp.strftime(
+            "%Y-%m-%d %H:%M:%S %Z"
+        ).strip(),
         "hash_sha256": hash_sha256,
         "certificate_identifier": certificate_identifier,
     }
     # Sanitize what goes into the layout, never the layout itself. Every value here
     # arrives from outside this module — user input, config, the database — while
     # the template's own markup is authored in-repo and stays untouched.
-    return _template().render(**{key: _sanitize(value) for key, value in values.items()})
+    return _template().render(
+        **{key: _sanitize(value) for key, value in values.items()}
+    )
 
 
 def generate_certificate_pdf(

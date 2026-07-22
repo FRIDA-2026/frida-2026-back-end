@@ -50,3 +50,6 @@ static/
 
 # generated certificate PDFs
 .certificates/
+
+# Docker
+.devcontainer/
