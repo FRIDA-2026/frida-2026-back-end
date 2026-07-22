@@ -387,7 +387,8 @@ class TestCertificatesAPI:
         await db_session.commit()
 
         response = await client.get(
-            "/api/v1/certificates/?dataset_name=censo",
+            "/api/v1/certificates/",
+            params={"dataset_name__ilike": "censo"},
             headers=normal_user_token_headers,
         )
 
@@ -510,6 +511,169 @@ class TestCertificatesAPI:
 
         # The assert changed from 404 to 403 to match our security rule
         assert response.status_code == 403
+
+
+
+
+
+
+
+
+    async def test_get_certificate_success(
+        self, client, normal_user_token_headers, db_session, dataset_factory
+    ):
+        """GET /certificates/{id} returns 200 and the certificate data."""
+        from app.models.certificate import Certificate
+
+        dataset = await dataset_factory()
+        c = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
+            hash_sha256="hash-success",
+            certificate_identifier="get-test-1",
+            owner_user_id=dataset.uploaded_by_user_id,
+        )
+        db_session.add(c)
+        await db_session.commit()
+
+        response = await client.get(
+            f"/api/v1/certificates/{c.id}", headers=normal_user_token_headers
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["id"] == c.id
+        assert data["certificate_identifier"] == "get-test-1"
+
+    async def test_get_certificate_not_found(self, client, normal_user_token_headers):
+        """GET /certificates/{id} returns 404 for non-existent ID."""
+        response = await client.get(
+            "/api/v1/certificates/99999", headers=normal_user_token_headers
+        )
+        assert response.status_code == 404
+
+    async def test_get_certificate_forbidden(
+        self, client, normal_user_token_headers, db_session, dataset_factory
+    ):
+        """GET /certificates/{id} returns 403 for another user's certificate."""
+        from app.models.certificate import Certificate
+        from app.models.user import User, UserRole
+        from app.core.security import get_password_hash
+
+        other_user = User(
+            email="other_get@test.com",
+            first_name="Other",
+            last_name="User",
+            hashed_password=get_password_hash("pw"),
+            security_question="?",
+            hashed_security_answer=get_password_hash("!"),
+            status="ACTIVE",
+            role=UserRole.CLIENT,
+        )
+        db_session.add(other_user)
+        await db_session.commit()
+        await db_session.refresh(other_user)
+
+        dataset = await dataset_factory(uploaded_by_user_id=other_user.id)
+        c = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
+            hash_sha256="hash-forbidden",
+            certificate_identifier="get-test-2",
+            owner_user_id=other_user.id,
+        )
+        db_session.add(c)
+        await db_session.commit()
+
+        response = await client.get(
+            f"/api/v1/certificates/{c.id}", headers=normal_user_token_headers
+        )
+        assert response.status_code == 403
+
+    async def test_get_certificate_unauthorized(self, client):
+        """GET /certificates/{id} returns 401 without auth."""
+        response = await client.get("/api/v1/certificates/1")
+        assert response.status_code == 401
+
+    async def test_download_certificate_unauthorized(self, client):
+        """GET /certificates/{id}/download returns 401 without auth."""
+        response = await client.get("/api/v1/certificates/1/download")
+        assert response.status_code == 401
+
+    async def test_list_certificates_invalid_sort_and_filters_returns_400(
+        self, client, normal_user_token_headers
+    ):
+        """Invalid sort_by or enum filters should return 400/422 Validation Error, not 500."""
+
+        res_sort = await client.get(
+            "/api/v1/certificates/",
+            params={"sort_by": "invalid_column_name"},
+            headers=normal_user_token_headers,
+        )
+        assert res_sort.status_code in (400, 422)
+
+        res_enum = await client.get(
+            "/api/v1/certificates/",
+            params={"certificate_type": "DROP_TABLE"},
+            headers=normal_user_token_headers,
+        )
+        assert res_enum.status_code in (400, 422)
+
+
+    async def test_list_certificates_pagination(
+        self, client, normal_user_token_headers, db_session, dataset_factory
+    ):
+        """GET /certificates/ respects the `page` and `limit` parameters."""
+        from app.models.certificate import Certificate
+
+        dataset = await dataset_factory()
+
+
+        certs = []
+        for i in range(3):
+            c = Certificate(
+                certificate_type="ANONYMIZATION",
+                dataset_id=dataset.id,
+                dataset_name=f"Dataset Pag {i}",
+                hash_sha256=f"hash-pag-{i}",
+                certificate_identifier=f"page-test-{i}",
+                owner_user_id=dataset.uploaded_by_user_id,
+            )
+            certs.append(c)
+            
+        db_session.add_all(certs)
+        await db_session.commit()
+
+
+        response = await client.get(
+            "/api/v1/certificates/",
+            params={"page": 2, "limit": 2},
+            headers=normal_user_token_headers,
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+
+
+        assert data["total"] >= 3
+
+        assert len(data["items"]) == 1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # Hash & Utility Service Tests

@@ -4,9 +4,10 @@ import uuid
 from datetime import datetime, timezone
 
 import anyio
-from fastapi import HTTPException, status
 
 from app.core.config import settings
+
+from app.core.exceptions import EntityNotFoundException, PermissionDeniedException
 from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.dataset import Dataset
 from app.models.user import UserRole
@@ -117,9 +118,6 @@ class CertificateService:
             )
             return None, CertificateStatus.FAILURE
 
-    # ==========================================
-    # ROTAS DE LEITURA E DOWNLOAD (Adicionadas)
-    # ==========================================
 
     async def list_certificates_by_user(
         self, options: QueryOptions, current_user
@@ -143,17 +141,14 @@ class CertificateService:
         cert = await self.repository.get_by_id_with_dataset(certificate_id)
 
         if not cert:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Certificate not found"
-            )
+            raise EntityNotFoundException("Certificate")
 
         is_owner = cert.owner_user_id == current_user.id
         is_admin = current_user.role == UserRole.ADMIN
 
         if not (is_owner or is_admin):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You do not have permission to access this certificate.",
+            raise PermissionDeniedException(
+                "You do not have permission to access this certificate."
             )
 
         return CertificateResponse.model_validate(cert)
@@ -162,23 +157,17 @@ class CertificateService:
         cert = await self.repository.get_by_id_with_dataset(certificate_id)
 
         if not cert:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Certificate not found"
-            )
+            raise EntityNotFoundException("Certificate")
 
         is_owner = cert.owner_user_id == current_user.id
         is_admin = current_user.role == UserRole.ADMIN
 
         if not (is_owner or is_admin):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You do not have permission to access this certificate.",
+            raise PermissionDeniedException(
+                "You do not have permission to access this certificate."
             )
 
         if not cert.pdf_path or not os.path.exists(cert.pdf_path):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="PDF file not generated yet or is missing.",
-            )
+            raise EntityNotFoundException("PDF file not generated yet or is missing.")
 
         return cert.pdf_path

@@ -1,7 +1,6 @@
 from typing import Optional, Tuple, List
 
 from sqlalchemy import select, func
-from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.base_repository import BaseRepository
@@ -11,6 +10,10 @@ from app.schemas.pagination import QueryOptions
 
 
 class CertificateRepository(BaseRepository[Certificate]):
+
+    sortable_fields = ["created_at", "execution_timestamp", "dataset_name"]
+    filterable_fields = ["certificate_type", "algorithm", "dataset_name"]
+
     def __init__(self, db: AsyncSession):
         super().__init__(db, Certificate)
 
@@ -34,36 +37,15 @@ class CertificateRepository(BaseRepository[Certificate]):
 
         base_query = select(Certificate).where(Certificate.owner_user_id == user_id)
 
-        if options.filters:
+        query = self.apply_filters(base_query, options.filters)
 
-            if "dataset_name" in options.filters:
-                search_term = options.filters["dataset_name"]
-                base_query = base_query.where(Certificate.dataset_name.ilike(f"%{search_term}%"))
-            
-
-            if "certificate_type" in options.filters:
-                base_query = base_query.where(Certificate.certificate_type == options.filters["certificate_type"])
-                
-
-            if "algorithm" in options.filters:
-                base_query = base_query.where(Certificate.algorithm == options.filters["algorithm"])
-
-
-        count_query = select(func.count()).select_from(base_query.subquery())
+        count_query = select(func.count()).select_from(query.subquery())
         total = (await self.db.execute(count_query)).scalar_one()
 
-        sort_field = options.sort_by or "created_at"
-        order_col = getattr(Certificate, sort_field, Certificate.created_at)
-        data_query = base_query.order_by(
-            order_col.desc() if options.order == "desc" else order_col.asc()
-        )
+        query = self.apply_sorting(query, options.sort_by, options.order)
 
         items = (
-            (
-                await self.db.execute(
-                    data_query.limit(options.limit).offset(options.offset)
-                )
-            )
+            (await self.db.execute(query.limit(options.limit).offset(options.offset)))
             .scalars()
             .all()
         )
@@ -73,11 +55,7 @@ class CertificateRepository(BaseRepository[Certificate]):
         self, certificate_id: int
     ) -> Optional[Certificate]:
         """
-        Retrieve a certificate by its ID, including the associated dataset, if any.
+        Retrieve a certificate by its ID.
         """
-        query = (
-            select(Certificate)
-            .options(joinedload(Certificate.dataset))
-            .where(Certificate.id == certificate_id)
-        )
+        query = select(Certificate).where(Certificate.id == certificate_id)
         return (await self.db.execute(query)).scalars().first()

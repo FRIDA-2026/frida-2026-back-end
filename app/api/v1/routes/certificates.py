@@ -14,27 +14,33 @@ from app.schemas.pagination import PaginatedResponse
 router = APIRouter()
 
 
-@router.get("/", response_model=PaginatedResponse[CertificateResponse], summary="List my certificates")
+@router.get(
+    "/",
+    response_model=PaginatedResponse[CertificateResponse],
+    summary="List my certificates",
+)
 async def list_certificates(
     current_user: CurrentUser,
     certificate_service: CertificateServiceDep,
     query_options: QueryParamsDep,
-    certificate_type: Optional[str] = Query(None, description="Filtra por tipo (ANONYMIZATION ou DELETION)"),
+    page: int = Query(1, ge=1, description="Número da página"),
+    # The parameters below are here only for documentation in OpenAPI/Swagger.
+    # QueryParamsDep automatically captures all of them and inserts them into query_options.filters.
+    certificate_type: Optional[str] = Query(
+        None, description="Filtra por tipo (ANONYMIZATION ou DELETION)"
+    ),
     dataset_name: Optional[str] = Query(None, description="Busca por nome do dataset"),
-    algorithm: Optional[str] = Query(None, description="Filtra por método de anonimização")
+    algorithm: Optional[str] = Query(
+        None, description="Filtra por método de anonimização"
+    ),
 ):
+    query_options.filters.pop("page", None)
+    # convert page number to offset for pagination
+    query_options.offset = (page - 1) * query_options.limit
 
-    if query_options.filters is None:
-        query_options.filters = {}
-        
-    if certificate_type:
-        query_options.filters["certificate_type"] = certificate_type
-    if dataset_name:
-        query_options.filters["dataset_name"] = dataset_name
-    if algorithm:
-        query_options.filters["algorithm"] = algorithm
-
-    return await certificate_service.list_certificates_by_user(query_options, current_user)
+    return await certificate_service.list_certificates_by_user(
+        query_options, current_user
+    )
 
 
 @router.get(
