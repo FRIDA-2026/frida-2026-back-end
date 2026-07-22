@@ -40,13 +40,3 @@ python_files = ["test_*.py"]
 [tool.coverage.run]
 concurrency = ["greenlet", "thread"]
 source = ["app"]
-
-# Ruff
-[tool.ruff]
-line-length = 120
-
-[tool.ruff.lint]
-select = ["E", "F", "I"]
-
-[tool.ruff.format]
-quote-style = "double"

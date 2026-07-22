@@ -1,30 +1,24 @@
 import os
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Depends
 from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.services import CertificateServiceDep
-
-from app.schemas.certificate import CertificateResponse
-from app.schemas.pagination import PaginatedResponse
-
-
-from fastapi import Depends
 from app.api.v1.dependencies.database import get_db
+
+from app.schemas.certificate import CertificateResponse, DatasetCertificatesResponse
+from app.schemas.pagination import PaginatedResponse
 from app.repositories.dataset import DatasetRepository
 
-from app.schemas.certificate import (
-    CertificateResponse,
-    DatasetCertificatesResponse,
-)
-
-from sqlalchemy.ext.asyncio import AsyncSession
-
-
 router = APIRouter()
+
+# --- Função auxiliar para Injeção de Dependência do Repository ---
+def get_dataset_repository(db: AsyncSession = Depends(get_db)) -> DatasetRepository:
+    return DatasetRepository(db)
 
 
 @router.get(
@@ -59,9 +53,8 @@ async def list_certificates_by_dataset(
     current_user: CurrentUser,
     certificate_service: CertificateServiceDep,
     query_options: QueryParamsDep,
-    db: AsyncSession = Depends(get_db),
+    dataset_repo: DatasetRepository = Depends(get_dataset_repository),
     page: int = Query(1, ge=1, description="Page number."),
-    dataset_name: Optional[str] = Query(None, description="Search by dataset name."),
 ):
     """
     Returns the certificates grouped by dataset (with slots for anonymization and deletion), supporting orphan certificates and group-based pagination.
@@ -69,10 +62,7 @@ async def list_certificates_by_dataset(
     query_options.filters.pop("page", None)
     query_options.offset = (page - 1) * query_options.limit
 
-    dataset_repo = DatasetRepository(db)
-
     return await certificate_service.list_certificates_grouped_by_dataset(query_options, current_user, dataset_repo)
-
 
 
 @router.get(
@@ -94,12 +84,8 @@ async def download_certificate(
     certificate_id: int,
     certificate_service: CertificateServiceDep,
 ):
-
     pdf_path = await certificate_service.download_certificate(certificate_id, current_user)
 
     filename = os.path.basename(pdf_path)
 
     return FileResponse(path=pdf_path, media_type="application/pdf", filename=filename)
-
-
-

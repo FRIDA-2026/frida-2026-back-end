@@ -228,7 +228,8 @@ class TestGenerateDeletionCertificate:
         dataset = await dataset_factory(title="DelMe")
         service = CertificateService(CertificateRepository(db_session))
         cert = await service.generate_deletion_certificate(
-            dataset_id=dataset.id, dataset_name=dataset.title,
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
             owner_user_id=dataset.uploaded_by_user_id,
         )
         assert cert is not None
@@ -1070,29 +1071,32 @@ class TestCertificatesByDatasetAPI:
         response = await client.get("/api/v1/certificates/by-dataset")
         assert response.status_code == 401
 
-    async def test_group_certificates_multiple_orphans_same_name_collapse(
+
+
+
+
+    async def test_group_certificates_single_orphan_grouping(
         self, client, normal_user_token_headers, db_session, test_user
     ):
         """
-        Se o usuário tiver dois datasets com o MESMO nome exato, e ambos forem deletados
-        (dataset_id=None), a chave de agrupamento vai colapsar os certificados no mesmo grupo.
+    Ensures that an anonymization certificate and a deletion certificate for the SAME deleted dataset (dataset_id=None) are correctly grouped together into a single group in the response.
         """
         from app.models.certificate import Certificate
 
         c1 = Certificate(
             certificate_type="ANONYMIZATION",
             dataset_id=None,
-            dataset_name="Gêmeo Deletado",
-            hash_sha256="hash-twin-1",
-            certificate_identifier="grp-twin-1",
+            dataset_name="Único Deletado",
+            hash_sha256="hash-single-1",
+            certificate_identifier="grp-single-1",
             owner_user_id=test_user.id,
         )
         c2 = Certificate(
             certificate_type="DELETION",
             dataset_id=None,
-            dataset_name="Gêmeo Deletado",
-            hash_sha256="hash-twin-2",
-            certificate_identifier="grp-twin-2",
+            dataset_name="Único Deletado",
+            hash_sha256="hash-single-2",
+            certificate_identifier="grp-single-2",
             owner_user_id=test_user.id,
         )
 
@@ -1104,12 +1108,122 @@ class TestCertificatesByDatasetAPI:
         assert response.status_code == 200
         data = response.json()
 
+        # Garante que formou exatamente 1 grupo
+        assert data["total"] == 1
         items = data["items"]
-        twin_group = next(item for item in items if item["dataset_name"] == "Gêmeo Deletado")
+        
+        assert items[0]["dataset_id"] is None
+        assert items[0]["dataset_name"] == "Único Deletado"
+        assert items[0]["anonymization_certificate"]["certificate_identifier"] == "grp-single-1"
+        assert items[0]["deletion_certificate"]["certificate_identifier"] == "grp-single-2"
 
-        assert twin_group["dataset_id"] is None
-        assert twin_group["anonymization_certificate"]["certificate_identifier"] == "grp-twin-1"
-        assert twin_group["deletion_certificate"]["certificate_identifier"] == "grp-twin-2"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    async def test_group_certificates_multiple_orphans_same_name_isolation(
+        self, client, normal_user_token_headers, db_session, test_user
+    ):
+        """
+        If the user has TWO different datasets with the EXACT same name, and both are deleted (dataset_id=None), the system must separate them into two distinct groups, avoiding collision and overwriting of orphans.
+        """
+        from app.models.certificate import Certificate
+
+        # "Dataset" 1 (Deletado) - 2 certificados
+        c1_anon = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=None,
+            dataset_name="Gêmeo Deletado",
+            hash_sha256="hash-1-anon",
+            certificate_identifier="grp-1-anon",
+            owner_user_id=test_user.id,
+        )
+        c1_del = Certificate(
+            certificate_type="DELETION",
+            dataset_id=None,
+            dataset_name="Gêmeo Deletado",
+            hash_sha256="hash-1-del",
+            certificate_identifier="grp-1-del",
+            owner_user_id=test_user.id,
+        )
+
+        # "Dataset" 2 (Deletado) - Também chamado "Gêmeo Deletado"
+        c2_anon = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=None,
+            dataset_name="Gêmeo Deletado",
+            hash_sha256="hash-2-anon",
+            certificate_identifier="grp-2-anon",
+            owner_user_id=test_user.id,
+        )
+        c2_del = Certificate(
+            certificate_type="DELETION",
+            dataset_id=None,
+            dataset_name="Gêmeo Deletado",
+            hash_sha256="hash-2-del",
+            certificate_identifier="grp-2-del",
+            owner_user_id=test_user.id,
+        )
+
+        db_session.add_all([c1_anon, c1_del, c2_anon, c2_del])
+        await db_session.commit()
+
+        response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # O assert fundamental: Agora o sistema entende a diferença e devolve 2 grupos!
+        assert data["total"] == 2
+        items = data["items"]
+        assert len(items) == 2
+
+        # Confirma que ambos os grupos são órfãos e têm o mesmo nome
+        assert items[0]["dataset_name"] == "Gêmeo Deletado"
+        assert items[1]["dataset_name"] == "Gêmeo Deletado"
+        assert items[0]["dataset_id"] is None
+        assert items[1]["dataset_id"] is None
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     async def test_group_certificates_full_lifecycle(
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
@@ -1134,7 +1248,7 @@ class TestCertificatesByDatasetAPI:
         ds = await dataset_factory(
             title="Lifecycle Dataset",
             keywords=["life", "cycle", "test"],
-            anonymization_algorithm="differential_privacy"
+            anonymization_algorithm="differential_privacy",
         )
 
         response1 = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
@@ -1209,5 +1323,6 @@ class TestCertificatesByDatasetAPI:
         assert item4["dataset_name"] == "Lifecycle Dataset"  # Name persisted in the certificates
         assert item4["dataset_keywords"] == []  # Keywords were deleted along with the dataset
         assert item4["dataset_algorithm"] == "differential_privacy"  # Algorithm persisted
-        assert item4["anonymization_certificate"] is not None
-        assert item4["deletion_certificate"] is not None
+
+        assert item4["anonymization_certificate"]["certificate_identifier"] == "cert-anon-life"
+        assert item4["deletion_certificate"]["certificate_identifier"] == "cert-del-life"

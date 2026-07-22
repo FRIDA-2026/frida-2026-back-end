@@ -6,22 +6,18 @@ from datetime import datetime, timezone
 import anyio
 
 from app.core.config import settings
-
 from app.core.exceptions import EntityNotFoundException, PermissionDeniedException
 from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.dataset import Dataset
 from app.models.user import UserRole
 from app.repositories.certificate import CertificateRepository
-
 from app.schemas.certificate import CertificateResponse
-
 from app.schemas.pagination import PaginatedResponse, QueryOptions
 from app.services.certificate_pdf import (
     generate_certificate_pdf,
     generate_deletion_certificate_pdf,
 )
 from app.services.hash import compute_deletion_hash, compute_sha256
-
 from app.repositories.dataset import DatasetRepository
 from app.schemas.certificate import (
     CertificateSummaryResponse,
@@ -289,21 +285,39 @@ class CertificateService:
 
         # 2. Agrupa os certificados em memória
         for cert in all_certificates:
-            # Chave do grupo: ID do dataset ou "orphan:Nome_do_Dataset" se for nulo
-            group_key = cert.dataset_id if cert.dataset_id else f"orphan:{cert.dataset_name}"
+            if cert.dataset_id:
+                group_key = cert.dataset_id
+            else:
+                # Evita colisão de órfãos: cria chaves com índices (orphan:Nome:0, orphan:Nome:1) 
+                # garantindo que o Anonymization e o Deletion do mesmo dataset pareiem corretamente
+                idx = 0
+                while True:
+                    group_key = f"orphan:{cert.dataset_name}:{idx}"
+                    if group_key not in groups:
+                        break
+                    
+                    slot_key = "anonymization_certificate" if cert.certificate_type == CertificateType.ANONYMIZATION else "deletion_certificate"
+                    if groups[group_key][slot_key] is not None:
+                        idx += 1
+                    else:
+                        break
 
             if group_key not in groups:
                 groups[group_key] = {
                     "dataset_id": cert.dataset_id,
                     "dataset_name": cert.dataset_name,
                     "dataset_keywords": [],
-                    # Pega o algoritmo desnormalizado por garantia, será sobrescrito se o dataset existir
                     "dataset_algorithm": cert.algorithm,
                     "anonymization_certificate": None,
                     "deletion_certificate": None,
                 }
                 if cert.dataset_id:
                     dataset_ids_to_fetch.add(cert.dataset_id)
+            else:
+                # Fallback: Se o primeiro certificado a ser avaliado foi de Deleção (algorithm=None), 
+                # preenchemos o algoritmo do dataset assim que o de Anonimização passar pelo loop
+                if not groups[group_key]["dataset_algorithm"] and cert.algorithm:
+                    groups[group_key]["dataset_algorithm"] = cert.algorithm
 
             # Converte para o schema enxuto
             summary = CertificateSummaryResponse.model_validate(cert)
