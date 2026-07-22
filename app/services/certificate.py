@@ -12,7 +12,9 @@ from app.models.certificate import Certificate, CertificateStatus, CertificateTy
 from app.models.dataset import Dataset
 from app.models.user import UserRole
 from app.repositories.certificate import CertificateRepository
+
 from app.schemas.certificate import CertificateResponse
+
 from app.schemas.pagination import PaginatedResponse, QueryOptions
 from app.services.certificate_pdf import (
     generate_certificate_pdf,
@@ -20,11 +22,16 @@ from app.services.certificate_pdf import (
 )
 from app.services.hash import compute_deletion_hash, compute_sha256
 
+from app.repositories.dataset import DatasetRepository
+from app.schemas.certificate import (
+    CertificateSummaryResponse,
+    DatasetCertificatesResponse,
+)
+
 logger = logging.getLogger(__name__)
 
 
 class CertificateService:
-
     # The status the deletion hash is computed over. It has to be a stable value:
     # the certificate's own status is only known after the PDF is rendered and may
     # end up FAILURE, which would leave the digest impossible to reproduce.
@@ -33,9 +40,7 @@ class CertificateService:
     def __init__(self, repository: CertificateRepository):
         self.repository = repository
 
-    async def generate_anonymization_certificate(
-        self, dataset_id: int
-    ) -> Certificate | None:
+    async def generate_anonymization_certificate(self, dataset_id: int) -> Certificate | None:
         """
         Issues the certificate attesting the anonymized file produced for a dataset.
 
@@ -47,9 +52,7 @@ class CertificateService:
         """
         dataset = await self.repository.get_dataset_including_deleted(dataset_id)
         if dataset is None or not dataset.file_path:
-            logger.info(
-                f"Dataset {dataset_id}: no anonymized file to certify, skipping certificate"
-            )
+            logger.info(f"Dataset {dataset_id}: no anonymized file to certify, skipping certificate")
             return None
 
         # Hashing streams the whole file, so it runs off the loop: a route calling
@@ -63,9 +66,7 @@ class CertificateService:
         identifier = str(uuid.uuid4())
         executed_at = datetime.now(timezone.utc)
 
-        pdf_path, cert_status = self._render_pdf(
-            dataset, dataset_id, identifier, executed_at, hash_sha256
-        )
+        pdf_path, cert_status = self._render_pdf(dataset, dataset_id, identifier, executed_at, hash_sha256)
 
         certificate = await self.repository.create(
             {
@@ -113,9 +114,7 @@ class CertificateService:
                 execution_timestamp=executed_at,
                 hash_sha256=hash_sha256,
                 certificate_identifier=identifier,
-                output_path=str(
-                    settings.CERTIFICATES_DIR / f"certificate_{identifier}.pdf"
-                ),
+                output_path=str(settings.CERTIFICATES_DIR / f"certificate_{identifier}.pdf"),
             )
             return pdf_path, CertificateStatus.COMPLETED
         except Exception as e:
@@ -129,9 +128,7 @@ class CertificateService:
     async def list_certificates_by_user(
         self, options: QueryOptions, current_user
     ) -> PaginatedResponse[CertificateResponse]:
-        total, items = await self.repository.list_certificates_by_user(
-            options, current_user.id
-        )
+        total, items = await self.repository.list_certificates_by_user(options, current_user.id)
 
         response_items = [CertificateResponse.model_validate(item) for item in items]
 
@@ -142,9 +139,7 @@ class CertificateService:
             items=response_items,
         )
 
-    async def get_certificate(
-        self, certificate_id: int, current_user
-    ) -> CertificateResponse:
+    async def get_certificate(self, certificate_id: int, current_user) -> CertificateResponse:
         cert = await self.repository.get_by_id_with_dataset(certificate_id)
 
         if not cert:
@@ -154,9 +149,7 @@ class CertificateService:
         is_admin = current_user.role == UserRole.ADMIN
 
         if not (is_owner or is_admin):
-            raise PermissionDeniedException(
-                "You do not have permission to access this certificate."
-            )
+            raise PermissionDeniedException("You do not have permission to access this certificate.")
 
         return CertificateResponse.model_validate(cert)
 
@@ -170,9 +163,7 @@ class CertificateService:
         is_admin = current_user.role == UserRole.ADMIN
 
         if not (is_owner or is_admin):
-            raise PermissionDeniedException(
-                "You do not have permission to access this certificate."
-            )
+            raise PermissionDeniedException("You do not have permission to access this certificate.")
 
         if not cert.pdf_path or not os.path.exists(cert.pdf_path):
             raise EntityNotFoundException("PDF file not generated yet or is missing.")
@@ -219,18 +210,20 @@ class CertificateService:
             identifier=identifier,
         )
 
-        certificate = await self.repository.create({
-            "certificate_type": CertificateType.DELETION,
-            "dataset_id": None,
-            "dataset_name": dataset_name,
-            "algorithm": None,
-            "execution_timestamp": deleted_at,
-            "status": status,
-            "hash_sha256": hash_sha256,
-            "certificate_identifier": identifier,
-            "pdf_path": pdf_path,
-            "owner_user_id": owner_user_id,
-        })
+        certificate = await self.repository.create(
+            {
+                "certificate_type": CertificateType.DELETION,
+                "dataset_id": None,
+                "dataset_name": dataset_name,
+                "algorithm": None,
+                "execution_timestamp": deleted_at,
+                "status": status,
+                "hash_sha256": hash_sha256,
+                "certificate_identifier": identifier,
+                "pdf_path": pdf_path,
+                "owner_user_id": owner_user_id,
+            }
+        )
 
         logger.info(
             f"Dataset {dataset_id}: deletion certificate {identifier} issued "
@@ -279,3 +272,73 @@ class CertificateService:
                 exc_info=True,
             )
             return None, CertificateStatus.FAILURE
+
+    async def list_certificates_grouped_by_dataset(
+        self, options: QueryOptions, current_user, dataset_repository: DatasetRepository
+    ) -> PaginatedResponse[DatasetCertificatesResponse]:
+        """
+        Lista certificados agrupados por dataset em memória.
+        Evita o uso de queries complexas GROUP BY e lida corretamente com
+        certificados cujos datasets foram deletados (orphan).
+        """
+        # 1. Puxa TODOS os certificados (sem paginação SQL) para este usuário
+        all_certificates = await self.repository.list_all_certificates_by_user(options, current_user.id)
+
+        groups = {}
+        dataset_ids_to_fetch = set()
+
+        # 2. Agrupa os certificados em memória
+        for cert in all_certificates:
+            # Chave do grupo: ID do dataset ou "orphan:Nome_do_Dataset" se for nulo
+            group_key = cert.dataset_id if cert.dataset_id else f"orphan:{cert.dataset_name}"
+
+            if group_key not in groups:
+                groups[group_key] = {
+                    "dataset_id": cert.dataset_id,
+                    "dataset_name": cert.dataset_name,
+                    "dataset_keywords": [],
+                    # Pega o algoritmo desnormalizado por garantia, será sobrescrito se o dataset existir
+                    "dataset_algorithm": cert.algorithm,
+                    "anonymization_certificate": None,
+                    "deletion_certificate": None,
+                }
+                if cert.dataset_id:
+                    dataset_ids_to_fetch.add(cert.dataset_id)
+
+            # Converte para o schema enxuto
+            summary = CertificateSummaryResponse.model_validate(cert)
+
+            # Coloca no slot correto
+            if cert.certificate_type == CertificateType.ANONYMIZATION:
+                groups[group_key]["anonymization_certificate"] = summary
+            elif cert.certificate_type == CertificateType.DELETION:
+                groups[group_key]["deletion_certificate"] = summary
+
+        # 3. Batch-fetch de datasets para preencher keywords e algoritmos mais atualizados (evita N+1)
+        if dataset_ids_to_fetch:
+            datasets = await dataset_repository.get_datasets_by_ids(list(dataset_ids_to_fetch))
+            dataset_map = {ds.id: ds for ds in datasets}
+
+            for key, group in groups.items():
+                if group["dataset_id"] and group["dataset_id"] in dataset_map:
+                    ds = dataset_map[group["dataset_id"]]
+                    group["dataset_keywords"] = ds.keywords if ds.keywords else []
+                    group["dataset_algorithm"] = ds.anonymization_algorithm
+
+        # 4. Ordenação em memória (alfabética por nome do dataset)
+        grouped_list = list(groups.values())
+        grouped_list.sort(key=lambda x: x["dataset_name"].lower())
+
+        # 5. Paginação em memória (slicing)
+        total = len(grouped_list)
+        paginated_items = grouped_list[options.offset : options.offset + options.limit]
+
+        # Converte para o schema final
+        response_items = [DatasetCertificatesResponse.model_validate(item) for item in paginated_items]
+
+        return PaginatedResponse(
+            total=total,
+            limit=options.limit,
+            offset=options.offset,
+            items=response_items,
+        )

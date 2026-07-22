@@ -70,3 +70,16 @@ class DatasetRepository(BaseRepository[Dataset]):
         query = select(Owner).where(Owner.orcid_id == orcid_id)
         result = await self.db.execute(query)
         return result.scalars().first()
+
+
+    async def get_datasets_by_ids(self, dataset_ids: List[int]) -> List[Dataset]:
+        """
+        Batch-fetch datasets by a list of IDs to prevent N+1 queries.
+        Only fetches the needed columns for in-memory grouping (avoids heavy eager loads).
+        """
+        if not dataset_ids:
+            return []
+            
+        query = select(Dataset).where(Dataset.id.in_(dataset_ids))
+        result = await self.db.execute(query)
+        return list(result.scalars().all())

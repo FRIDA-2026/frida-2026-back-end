@@ -77,9 +77,7 @@ class TestCertificateModel:
         """Anonymization certificate stores algorithm, hash, and dataset info."""
         from app.models.certificate import Certificate
 
-        dataset = await dataset_factory(
-            status=DatasetStatus.PROCESSED, file_path="/tmp/test.csv"
-        )
+        dataset = await dataset_factory(status=DatasetStatus.PROCESSED, file_path="/tmp/test.csv")
         cert = Certificate(
             certificate_type="ANONYMIZATION",
             dataset_id=dataset.id,
@@ -153,9 +151,7 @@ class TestCertificateModel:
             await db_session.commit()
         await db_session.rollback()
 
-    async def test_deletion_cert_survives_dataset_delete(
-        self, db_session, dataset_factory
-    ):
+    async def test_deletion_cert_survives_dataset_delete(self, db_session, dataset_factory):
         """Certificate row persists after dataset is deleted (no FK cascade)."""
         from app.models.certificate import Certificate
         from sqlalchemy import text
@@ -178,9 +174,7 @@ class TestCertificateModel:
         await db_session.commit()
 
         result = await db_session.execute(
-            select(Certificate).where(
-                Certificate.certificate_identifier == "uuid-survive"
-            )
+            select(Certificate).where(Certificate.certificate_identifier == "uuid-survive")
         )
         saved_cert = result.scalar_one_or_none()
         assert saved_cert is not None
@@ -191,9 +185,7 @@ class TestCertificateModel:
 
 
 class TestGenerateAnonymizationCertificate:
-    async def test_generate_after_anonymization(
-        self, db_session, dataset_factory, monkeypatch
-    ):
+    async def test_generate_after_anonymization(self, db_session, dataset_factory, monkeypatch):
         """Calling generate_anonymization_certificate creates a cert row with correct hash."""
         from app.repositories.certificate import CertificateRepository
         from app.services.certificate import CertificateService
@@ -221,9 +213,7 @@ class TestGenerateAnonymizationCertificate:
         from app.repositories.certificate import CertificateRepository
         from app.services.certificate import CertificateService
 
-        dataset = await dataset_factory(
-            status=DatasetStatus.METADATA_ONLY, file_path=None
-        )
+        dataset = await dataset_factory(status=DatasetStatus.METADATA_ONLY, file_path=None)
         service = CertificateService(CertificateRepository(db_session))
         cert = await service.generate_anonymization_certificate(dataset.id)
         assert cert is None
@@ -253,9 +243,7 @@ class TestGenerateDeletionCertificate:
 
 
 class TestCertificatesAPI:
-    async def test_list_my_certificates(
-        self, client, normal_user_token_headers, db_session, dataset_factory
-    ):
+    async def test_list_my_certificates(self, client, normal_user_token_headers, db_session, dataset_factory):
         """GET /certificates returns only the current user's certificates."""
         from app.models.certificate import Certificate
 
@@ -287,9 +275,7 @@ class TestCertificatesAPI:
         await db_session.commit()
         await db_session.refresh(other_user)
 
-        other_dataset = await dataset_factory(
-            title="Other DS", uploaded_by_user_id=other_user.id
-        )
+        other_dataset = await dataset_factory(title="Other DS", uploaded_by_user_id=other_user.id)
         other_cert = Certificate(
             certificate_type="ANONYMIZATION",
             dataset_id=other_dataset.id,
@@ -301,9 +287,7 @@ class TestCertificatesAPI:
         db_session.add(other_cert)
         await db_session.commit()
 
-        response = await client.get(
-            "/api/v1/certificates/", headers=normal_user_token_headers
-        )
+        response = await client.get("/api/v1/certificates/", headers=normal_user_token_headers)
         assert response.status_code == 200
         data = response.json()
         cert_ids = {item["certificate_identifier"] for item in data["items"]}
@@ -311,9 +295,7 @@ class TestCertificatesAPI:
 
     async def test_list_certificates_empty(self, client, normal_user_token_headers):
         """GET /certificates returns empty list for user with no certs."""
-        response = await client.get(
-            "/api/v1/certificates/", headers=normal_user_token_headers
-        )
+        response = await client.get("/api/v1/certificates/", headers=normal_user_token_headers)
         assert response.status_code == 200
         assert response.json()["items"] == []
 
@@ -322,9 +304,7 @@ class TestCertificatesAPI:
         response = await client.get("/api/v1/certificates/")
         assert response.status_code == 401
 
-    async def test_filter_certificates_by_type(
-        self, client, normal_user_token_headers, db_session, dataset_factory
-    ):
+    async def test_filter_certificates_by_type(self, client, normal_user_token_headers, db_session, dataset_factory):
         """GET /certificates/ returns certificates filtered by certificate_type."""
         from app.models.certificate import Certificate
 
@@ -437,9 +417,7 @@ class TestCertificatesAPI:
         assert len(data["items"]) == 1
         assert data["items"][0]["certificate_identifier"] == "algo-test-2"
 
-    async def test_download_certificate(
-        self, client, normal_user_token_headers, db_session, dataset_factory
-    ):
+    async def test_download_certificate(self, client, normal_user_token_headers, db_session, dataset_factory):
         """GET /certificates/{id}/download returns certificate PDF file."""
         from app.models.certificate import Certificate
         import os
@@ -463,9 +441,7 @@ class TestCertificatesAPI:
         db_session.add(c)
         await db_session.commit()
 
-        response = await client.get(
-            f"/api/v1/certificates/{c.id}/download", headers=normal_user_token_headers
-        )
+        response = await client.get(f"/api/v1/certificates/{c.id}/download", headers=normal_user_token_headers)
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/pdf"
         assert response.content.startswith(b"%PDF")
@@ -506,23 +482,12 @@ class TestCertificatesAPI:
         db_session.add(c)
         await db_session.commit()
 
-        response = await client.get(
-            f"/api/v1/certificates/{c.id}/download", headers=normal_user_token_headers
-        )
+        response = await client.get(f"/api/v1/certificates/{c.id}/download", headers=normal_user_token_headers)
 
         # The assert changed from 404 to 403 to match our security rule
         assert response.status_code == 403
 
-
-
-
-
-
-
-
-    async def test_get_certificate_success(
-        self, client, normal_user_token_headers, db_session, dataset_factory
-    ):
+    async def test_get_certificate_success(self, client, normal_user_token_headers, db_session, dataset_factory):
         """GET /certificates/{id} returns 200 and the certificate data."""
         from app.models.certificate import Certificate
 
@@ -538,9 +503,7 @@ class TestCertificatesAPI:
         db_session.add(c)
         await db_session.commit()
 
-        response = await client.get(
-            f"/api/v1/certificates/{c.id}", headers=normal_user_token_headers
-        )
+        response = await client.get(f"/api/v1/certificates/{c.id}", headers=normal_user_token_headers)
         assert response.status_code == 200
         data = response.json()
         assert data["id"] == c.id
@@ -548,14 +511,10 @@ class TestCertificatesAPI:
 
     async def test_get_certificate_not_found(self, client, normal_user_token_headers):
         """GET /certificates/{id} returns 404 for non-existent ID."""
-        response = await client.get(
-            "/api/v1/certificates/99999", headers=normal_user_token_headers
-        )
+        response = await client.get("/api/v1/certificates/99999", headers=normal_user_token_headers)
         assert response.status_code == 404
 
-    async def test_get_certificate_forbidden(
-        self, client, normal_user_token_headers, db_session, dataset_factory
-    ):
+    async def test_get_certificate_forbidden(self, client, normal_user_token_headers, db_session, dataset_factory):
         """GET /certificates/{id} returns 403 for another user's certificate."""
         from app.models.certificate import Certificate
         from app.models.user import User, UserRole
@@ -587,9 +546,7 @@ class TestCertificatesAPI:
         db_session.add(c)
         await db_session.commit()
 
-        response = await client.get(
-            f"/api/v1/certificates/{c.id}", headers=normal_user_token_headers
-        )
+        response = await client.get(f"/api/v1/certificates/{c.id}", headers=normal_user_token_headers)
         assert response.status_code == 403
 
     async def test_get_certificate_unauthorized(self, client):
@@ -602,9 +559,7 @@ class TestCertificatesAPI:
         response = await client.get("/api/v1/certificates/1/download")
         assert response.status_code == 401
 
-    async def test_list_certificates_invalid_sort_and_filters_returns_400(
-        self, client, normal_user_token_headers
-    ):
+    async def test_list_certificates_invalid_sort_and_filters_returns_400(self, client, normal_user_token_headers):
         """Invalid sort_by or enum filters should return 400/422 Validation Error, not 500."""
 
         res_sort = await client.get(
@@ -621,15 +576,11 @@ class TestCertificatesAPI:
         )
         assert res_enum.status_code in (400, 422)
 
-
-    async def test_list_certificates_pagination(
-        self, client, normal_user_token_headers, db_session, dataset_factory
-    ):
+    async def test_list_certificates_pagination(self, client, normal_user_token_headers, db_session, dataset_factory):
         """GET /certificates/ respects the `page` and `limit` parameters."""
         from app.models.certificate import Certificate
 
         dataset = await dataset_factory()
-
 
         certs = []
         for i in range(3):
@@ -642,10 +593,9 @@ class TestCertificatesAPI:
                 owner_user_id=dataset.uploaded_by_user_id,
             )
             certs.append(c)
-            
+
         db_session.add_all(certs)
         await db_session.commit()
-
 
         response = await client.get(
             "/api/v1/certificates/",
@@ -656,25 +606,9 @@ class TestCertificatesAPI:
         assert response.status_code == 200
         data = response.json()
 
-
         assert data["total"] >= 3
 
         assert len(data["items"]) == 1
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # Hash & Utility Service Tests
@@ -721,9 +655,7 @@ class TestHashServices:
         assert hash1 == expected_hash
 
         # Test timezone normalization to UTC
-        ts_offset = datetime(
-            2026, 7, 14, 10, 0, 0, tzinfo=timezone(timedelta(hours=-3))
-        )
+        ts_offset = datetime(2026, 7, 14, 10, 0, 0, tzinfo=timezone(timedelta(hours=-3)))
         hash_offset = compute_deletion_hash(dataset_id, ts_offset, status)
         assert hash_offset == hash1
 
@@ -733,25 +665,19 @@ class TestHashServices:
 
         # Test rejection of naive timestamp
         ts_naive = datetime(2026, 7, 14, 13, 0, 0)
-        with pytest.raises(
-            ValueError, match="deletion_timestamp must be timezone-aware"
-        ):
+        with pytest.raises(ValueError, match="deletion_timestamp must be timezone-aware"):
             compute_deletion_hash(dataset_id, ts_naive, status)
 
     def test_self_check_passes(self):
         """Cryptographic self-check: assert SHA-256 works as expected on standard input."""
         test_input = b"hello world"
-        expected_digest = (
-            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
-        )
+        expected_digest = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
 
         sha256 = hashlib.sha256()
         sha256.update(test_input)
         digest = sha256.hexdigest()
 
-        assert (
-            digest == expected_digest
-        ), f"SHA-256 self-check failed: expected {expected_digest}, got {digest}"
+        assert digest == expected_digest, f"SHA-256 self-check failed: expected {expected_digest}, got {digest}"
 
 
 class TestCertificatesPostgresIntegration:
@@ -802,9 +728,7 @@ class TestCertificatesPostgresIntegration:
                 capture_output=True,
                 text=True,
             )
-            assert (
-                res.returncode == 0
-            ), f"Alembic migration failed: {res.stderr}\n{res.stdout}"
+            assert res.returncode == 0, f"Alembic migration failed: {res.stderr}\n{res.stdout}"
 
             # 5. Connect to temp DB and test insertions / FK constraints
             pg_url = f"postgresql+asyncpg://{db_user}:{db_pass}@{db_host}:{settings.DB_PORT}/{temp_db_name}"
@@ -883,8 +807,407 @@ class TestCertificatesPostgresIntegration:
                 database="postgres",
             )
             try:
-                await conn.execute(
-                    f"DROP DATABASE IF EXISTS {temp_db_name} WITH (FORCE)"
-                )
+                await conn.execute(f"DROP DATABASE IF EXISTS {temp_db_name} WITH (FORCE)")
             finally:
                 await conn.close()
+
+
+class TestCertificatesByDatasetAPI:
+    async def test_group_certificates_by_dataset_success(
+        self, client, normal_user_token_headers, db_session, dataset_factory, test_user
+    ):
+        """Ensure that the certificates are correctly grouped by dataset and that the batch fetch retrieves the keywords."""
+        from app.models.certificate import Certificate
+
+        # Dataset 1: Anonimization + Deletion
+        ds1 = await dataset_factory(
+            title="Dataset Completo", keywords=["k1", "k2", "k3"], anonymization_algorithm="k-anonymity"
+        )
+        c1_anon = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=ds1.id,
+            dataset_name=ds1.title,
+            algorithm="k-anonymity",
+            hash_sha256="hash1",
+            certificate_identifier="grp-1",
+            owner_user_id=test_user.id,
+        )
+        c1_del = Certificate(
+            certificate_type="DELETION",
+            dataset_id=ds1.id,
+            dataset_name=ds1.title,
+            hash_sha256="hash2",
+            certificate_identifier="grp-2",
+            owner_user_id=test_user.id,
+        )
+
+        # Dataset 2: Only Anonymization
+        ds2 = await dataset_factory(title="Dataset Parcial", keywords=["k4", "k5", "k6"])
+        c2_anon = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=ds2.id,
+            dataset_name=ds2.title,
+            algorithm="dp",
+            hash_sha256="hash3",
+            certificate_identifier="grp-3",
+            owner_user_id=test_user.id,
+        )
+
+        db_session.add_all([c1_anon, c1_del, c2_anon])
+        await db_session.commit()
+
+        response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["total"] == 2
+        items = data["items"]
+
+        # A ordenação é alfabética pelo nome do dataset, então "Dataset Completo" vem antes de "Dataset Parcial"
+        assert items[0]["dataset_name"] == "Dataset Completo"
+        assert items[0]["dataset_keywords"] == ["k1", "k2", "k3"]
+        assert items[0]["anonymization_certificate"]["certificate_identifier"] == "grp-1"
+        assert items[0]["deletion_certificate"]["certificate_identifier"] == "grp-2"
+
+        assert items[1]["dataset_name"] == "Dataset Parcial"
+        assert items[1]["anonymization_certificate"]["certificate_identifier"] == "grp-3"
+        assert items[1]["deletion_certificate"] is None
+
+    async def test_group_certificates_handles_orphans(self, client, normal_user_token_headers, db_session, test_user):
+        """Garante que certificados cujo dataset foi deletado (dataset_id=None) formam um grupo válido."""
+        from app.models.certificate import Certificate
+
+        # Creates a certificate with dataset_id=None to simulate a deleted dataset
+        orphan_cert = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=None,
+            dataset_name="Dataset Deletado IBGE",
+            algorithm="proportional_masking",
+            hash_sha256="hash-orphan",
+            certificate_identifier="grp-orphan",
+            owner_user_id=test_user.id,
+        )
+        db_session.add(orphan_cert)
+        await db_session.commit()
+
+        response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["total"] == 1
+        item = data["items"][0]
+
+        assert item["dataset_id"] is None
+        assert item["dataset_name"] == "Dataset Deletado IBGE"
+        assert item["dataset_keywords"] == []  # Keywords vazias para órfãos
+        assert item["dataset_algorithm"] == "proportional_masking"  # Pego do próprio certificado
+        assert item["anonymization_certificate"]["certificate_identifier"] == "grp-orphan"
+
+    async def test_group_certificates_in_memory_pagination(
+        self, client, normal_user_token_headers, db_session, dataset_factory, test_user
+    ):
+        """Garante que limit e offset cortam a lista de GRUPOS, não a lista crua de certificados."""
+        from app.models.certificate import Certificate
+
+        # Vamos criar 3 datasets, cada um com 2 certificados (Total 6 certificados)
+        certs = []
+        for i in range(3):
+            ds = await dataset_factory(title=f"Paginated Dataset {i}")
+            certs.append(
+                Certificate(
+                    certificate_type="ANONYMIZATION",
+                    dataset_id=ds.id,
+                    dataset_name=ds.title,
+                    hash_sha256=f"h-anon-{i}",
+                    certificate_identifier=f"pag-anon-{i}",
+                    owner_user_id=test_user.id,
+                )
+            )
+            certs.append(
+                Certificate(
+                    certificate_type="DELETION",
+                    dataset_id=ds.id,
+                    dataset_name=ds.title,
+                    hash_sha256=f"h-del-{i}",
+                    certificate_identifier=f"pag-del-{i}",
+                    owner_user_id=test_user.id,
+                )
+            )
+
+        db_session.add_all(certs)
+        await db_session.commit()
+
+        # Pedindo limite 2.
+        response = await client.get(
+            "/api/v1/certificates/by-dataset", params={"limit": 2, "page": 1}, headers=normal_user_token_headers
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["total"] == 3  # O total de grupos é 3
+        assert len(data["items"]) == 2  # Mas limitamos a 2 grupos nesta página
+
+    async def test_group_certificates_empty_state(self, client, normal_user_token_headers):
+        """Garante que a rota não quebra se o usuário não tiver nenhum certificado."""
+        response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+        assert response.status_code == 200
+        assert response.json()["total"] == 0
+        assert response.json()["items"] == []
+
+    async def test_group_certificates_isolation_between_users(
+        self, client, normal_user_token_headers, db_session, dataset_factory, test_user
+    ):
+        """Garante que um usuário jamais veja os grupos de certificados de outro usuário."""
+        from app.models.certificate import Certificate
+        from app.models.user import User, UserRole
+        from app.core.security import get_password_hash
+
+        # 1. Cria o certificado do usuário logado (test_user)
+        ds_logged_user = await dataset_factory(title="Dataset do Usuario Logado", uploaded_by_user_id=test_user.id)
+        c_logged = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=ds_logged_user.id,
+            dataset_name=ds_logged_user.title,
+            hash_sha256="hash-logged",
+            certificate_identifier="grp-logged",
+            owner_user_id=test_user.id,
+        )
+        db_session.add(c_logged)
+
+        # 2. Cria um segundo usuário (intruso) e o certificado dele
+        intruder = User(
+            email="intruder_group@test.com",
+            first_name="Intruder",
+            last_name="User",
+            hashed_password=get_password_hash("pw"),
+            security_question="?",
+            hashed_security_answer=get_password_hash("!"),
+            status="ACTIVE",
+            role=UserRole.CLIENT,
+        )
+        db_session.add(intruder)
+        await db_session.commit()
+        await db_session.refresh(intruder)
+
+        ds_intruder = await dataset_factory(title="Dataset do Intruso", uploaded_by_user_id=intruder.id)
+        c_intruder = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=ds_intruder.id,
+            dataset_name=ds_intruder.title,
+            hash_sha256="hash-intruder",
+            certificate_identifier="grp-intruder",
+            owner_user_id=intruder.id,
+        )
+        db_session.add(c_intruder)
+        await db_session.commit()
+
+        # 3. O usuário logado faz a requisição
+        response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # Só pode retornar 1 grupo (o do usuário logado)
+        assert data["total"] == 1
+        assert data["items"][0]["dataset_name"] == "Dataset do Usuario Logado"
+
+        # Garante que o identificador do intruso não vazou em nenhum lugar do JSON
+        response_text = response.text
+        assert "grp-intruder" not in response_text
+        assert "Dataset do Intruso" not in response_text
+
+    async def test_group_certificates_exotic_and_html_characters(
+        self, client, normal_user_token_headers, db_session, dataset_factory, test_user
+    ):
+        """
+        Garante que o agrupamento em memória (baseado em dicionários Python)
+        não quebra com strings maliciosas (HTML) ou caracteres Unicode (emojis/CJK).
+        """
+        from app.models.certificate import Certificate
+
+        exotic_name = "<h1>XSS</h1> 📊 数据"
+
+        ds = await dataset_factory(title=exotic_name)
+        c_anon = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=ds.id,
+            dataset_name=ds.title,
+            hash_sha256="hash-xss-1",
+            certificate_identifier="grp-xss-1",
+            owner_user_id=test_user.id,
+        )
+        c_del = Certificate(
+            certificate_type="DELETION",
+            dataset_id=ds.id,
+            dataset_name=ds.title,
+            hash_sha256="hash-xss-2",
+            certificate_identifier="grp-xss-2",
+            owner_user_id=test_user.id,
+        )
+
+        db_session.add_all([c_anon, c_del])
+        await db_session.commit()
+
+        response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+
+        items = data["items"]
+        assert len(items) >= 1
+
+        exotic_group = next(item for item in items if item["dataset_id"] == ds.id)
+
+        assert exotic_group["dataset_name"] == "<h1>XSS</h1> 📊 数据"
+        assert exotic_group["anonymization_certificate"]["certificate_identifier"] == "grp-xss-1"
+        assert exotic_group["deletion_certificate"]["certificate_identifier"] == "grp-xss-2"
+
+    async def test_group_certificates_requires_auth(self, client):
+        """GET /by-dataset returns 401 without auth."""
+        response = await client.get("/api/v1/certificates/by-dataset")
+        assert response.status_code == 401
+
+    async def test_group_certificates_multiple_orphans_same_name_collapse(
+        self, client, normal_user_token_headers, db_session, test_user
+    ):
+        """
+        Se o usuário tiver dois datasets com o MESMO nome exato, e ambos forem deletados
+        (dataset_id=None), a chave de agrupamento vai colapsar os certificados no mesmo grupo.
+        """
+        from app.models.certificate import Certificate
+
+        c1 = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=None,
+            dataset_name="Gêmeo Deletado",
+            hash_sha256="hash-twin-1",
+            certificate_identifier="grp-twin-1",
+            owner_user_id=test_user.id,
+        )
+        c2 = Certificate(
+            certificate_type="DELETION",
+            dataset_id=None,
+            dataset_name="Gêmeo Deletado",
+            hash_sha256="hash-twin-2",
+            certificate_identifier="grp-twin-2",
+            owner_user_id=test_user.id,
+        )
+
+        db_session.add_all([c1, c2])
+        await db_session.commit()
+
+        response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+
+        items = data["items"]
+        twin_group = next(item for item in items if item["dataset_name"] == "Gêmeo Deletado")
+
+        assert twin_group["dataset_id"] is None
+        assert twin_group["anonymization_certificate"]["certificate_identifier"] == "grp-twin-1"
+        assert twin_group["deletion_certificate"]["certificate_identifier"] == "grp-twin-2"
+
+    async def test_group_certificates_full_lifecycle(
+        self, client, normal_user_token_headers, db_session, dataset_factory, test_user
+    ):
+        """
+        Tests the complete lifecycle of a dataset and its certificates:
+        1. Dataset is created (without certificates)
+        2. Anonymization Certificate is generated
+        3. Deletion Certificate is generated
+        4. Dataset is deleted (Certificates become orphaned)
+        """
+        from app.models.certificate import Certificate
+        from sqlalchemy import text
+
+        # Enables strict Foreign Key enforcement in the in-memory SQLite database
+        # so that ON DELETE SET NULL works correctly during the test.
+        await db_session.execute(text("PRAGMA foreign_keys=ON"))
+
+        # =====================================================================
+        # PHASE 1: Dataset is created without certificates
+        # =====================================================================
+        ds = await dataset_factory(
+            title="Lifecycle Dataset",
+            keywords=["life", "cycle", "test"],
+            anonymization_algorithm="differential_privacy"
+        )
+
+        response1 = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+        assert response1.status_code == 200
+        # This endpoint returns certificate groups. If there are no certificates,
+        # the dataset should not appear here.
+        assert response1.json()["total"] == 0
+
+        # =====================================================================
+        # PHASE 2: Anonymization Certificate is added
+        # =====================================================================
+        c_anon = Certificate(
+            certificate_type="ANONYMIZATION",
+            dataset_id=ds.id,
+            dataset_name=ds.title,
+            algorithm=ds.anonymization_algorithm,
+            hash_sha256="hash-anon-life",
+            certificate_identifier="cert-anon-life",
+            owner_user_id=test_user.id,
+        )
+        db_session.add(c_anon)
+        await db_session.commit()
+
+        response2 = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+        data2 = response2.json()
+        assert data2["total"] == 1
+
+        item2 = data2["items"][0]
+        assert item2["dataset_name"] == "Lifecycle Dataset"
+        assert item2["dataset_keywords"] == ["life", "cycle", "test"]
+        assert item2["anonymization_certificate"]["certificate_identifier"] == "cert-anon-life"
+        assert item2["deletion_certificate"] is None  # Deletion certificate does not exist yet
+
+        # =====================================================================
+        # PHASE 3: Deletion Certificate is added
+        # =====================================================================
+        c_del = Certificate(
+            certificate_type="DELETION",
+            dataset_id=ds.id,
+            dataset_name=ds.title,
+            algorithm=None,
+            hash_sha256="hash-del-life",
+            certificate_identifier="cert-del-life",
+            owner_user_id=test_user.id,
+        )
+        db_session.add(c_del)
+        await db_session.commit()
+
+        response3 = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+        data3 = response3.json()
+
+        assert data3["total"] == 1  # Still only one certificate group
+        item3 = data3["items"][0]
+        assert item3["dataset_id"] == ds.id
+        assert item3["anonymization_certificate"]["certificate_identifier"] == "cert-anon-life"
+        assert item3["deletion_certificate"]["certificate_identifier"] == "cert-del-life"
+
+        # =====================================================================
+        # PHASE 4: The original dataset is deleted
+        # =====================================================================
+        await db_session.delete(ds)
+        await db_session.commit()
+
+        response4 = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
+        data4 = response4.json()
+
+        assert data4["total"] == 1  # The certificate group survives dataset deletion
+        item4 = data4["items"][0]
+
+        # Critical orphan-state validations
+        assert item4["dataset_id"] is None  # Confirms ON DELETE SET NULL worked
+        assert item4["dataset_name"] == "Lifecycle Dataset"  # Name persisted in the certificates
+        assert item4["dataset_keywords"] == []  # Keywords were deleted along with the dataset
+        assert item4["dataset_algorithm"] == "differential_privacy"  # Algorithm persisted
+        assert item4["anonymization_certificate"] is not None
+        assert item4["deletion_certificate"] is not None
