@@ -107,6 +107,33 @@ class EmailService:
         )
 
     @staticmethod
+    async def send_deletion_certificate_email(
+        email_to: str,
+        first_name: str,
+        last_name: str,
+        dataset_name: str,
+        pdf_path: str,
+        certificate_identifier: str = "",
+    ) -> bool:
+        """Tells the owner their dataset was permanently deleted, with the
+        certificate attesting it attached.
+
+        The PDF is passed by path: fastapi_mail reads it while building the
+        message, so the file must still be on disk when this runs.
+        """
+        return await EmailService._send_email(
+            email_to=email_to,
+            subject="Your dataset was deleted",
+            template_name="deletion_certificate_email.html",
+            template_body={
+                "name": f"{first_name} {last_name}",
+                "dataset_name": dataset_name,
+                "certificate_identifier": certificate_identifier,
+            },
+            attachments=[pdf_path],
+        )
+
+    @staticmethod
     async def send_password_reset_email(email_to: str, token: str, first_name: str, last_name: str) -> bool:
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         reset_url = f"{frontend_url}/recovery/reset-password?token={token}"

@@ -4,6 +4,7 @@ import uuid
 import asyncio
 import anyio
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
@@ -26,6 +27,7 @@ from app.core.exceptions import (
 from app.core.config import settings
 from app.core.security import verify_password
 from app.core.orcid import validate_orcid_exists
+from app.tasks.certificate import issue_deletion_certificate
 
 
 logger = logging.getLogger(__name__)
@@ -304,6 +306,14 @@ class DatasetService:
         if dataset.file_path:
             dataset_file_to_delete = str(dataset.file_path)
 
+        # The deletion certificate attests a dataset that will no longer exist, so
+        # what it records has to be read while the row is still here.
+        certificate_subject = {
+            "dataset_id": dataset.id,
+            "dataset_name": dataset.title,
+            "owner_user_id": dataset.uploaded_by_user_id,
+        }
+
         # prepare audit log entry before deletion
         audit_log = AuditLog(
             action=AuditAction.DATASET_HARD_DELETE,
@@ -328,6 +338,11 @@ class DatasetService:
             logger.error(f"Critical Database Error during hard deletion of dataset {dataset_id}: {e}")
             raise InternalServerException("Hard Deletion failed.")
 
+        # The instant the dataset stopped existing, captured here rather than where
+        # the certificate is issued: removing a multi-gigabyte file can take
+        # seconds.
+        deleted_at = datetime.now(timezone.utc)
+
         # Cleanup failures are non-critical after commit and should not fail the request.
         if image_to_delete:
             try:
@@ -344,6 +359,16 @@ class DatasetService:
                 logger.warning(
                     f"Dataset {dataset_id} deleted from DB, but failed to remove dataset file '{dataset_file_to_delete}': {e}"
                 )
+
+        # Issued last, once the row and the files are all gone, so the certificate
+        # attests a deletion that has fully happened rather than one still in
+        # progress. It swallows and logs its own failures, so a certificate problem
+        # can never turn a completed deletion into an error for the user.
+        await issue_deletion_certificate(
+            self.repository.db,
+            deletion_timestamp=deleted_at,
+            **certificate_subject,
+        )
 
         return GenericMessage(message="Dataset and all associated files have been permanently deleted.")
 

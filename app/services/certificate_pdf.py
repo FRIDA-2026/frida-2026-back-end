@@ -11,24 +11,26 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 TITLE = "Anonymization Certificate"
-TEMPLATE_PATH = (
-    Path(__file__).resolve().parent.parent / "templates" / "certificate.html"
-)
+DELETION_TITLE = "Deletion Certificate"
+
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+TEMPLATE_NAME = "certificate.html"
+DELETION_TEMPLATE_NAME = "deletion_certificate.html"
 
 
-@lru_cache(maxsize=1)
-def _template() -> Template:
+@lru_cache(maxsize=4)
+def _template(name: str) -> Template:
     """
-    Compiles the certificate template once, on first use.
+    Compiles a certificate template once, on first use.
 
-    The layout never changes at runtime, so there is nothing to gain from
-    re-reading it per certificate. Loading lazily rather than at import keeps a
-    missing template from breaking module import.
+    Layouts never change at runtime, so there is nothing to gain from re-reading
+    them per certificate. Loading lazily rather than at import keeps a missing
+    template from breaking module import.
 
     autoescape is what stops a dataset title from injecting markup into the
     layout: the name is free user text and lands in the template unfiltered.
     """
-    source = TEMPLATE_PATH.read_text(encoding="utf-8")
+    source = (TEMPLATES_DIR / name).read_text(encoding="utf-8")
     return Environment(autoescape=True).from_string(source)
 
 
@@ -45,33 +47,34 @@ def _sanitize(value: object) -> str:
     return str(value).encode("latin-1", errors="replace").decode("latin-1")
 
 
-def _render_html(
-    *,
-    dataset_name: str,
-    algorithm: str | None,
-    execution_timestamp: datetime,
-    hash_sha256: str,
-    certificate_identifier: str,
-) -> str:
-    """Builds the certificate's markup. Kept separate so the layout can be
-    reworked in the template without touching the PDF plumbing."""
-    values = {
-        "platform_name": settings.PLATFORM_NAME,
-        "title": TITLE,
-        "dataset_name": dataset_name,
-        "algorithm": algorithm or "N/A",
-        "execution_timestamp": execution_timestamp.strftime(
-            "%Y-%m-%d %H:%M:%S %Z"
-        ).strip(),
-        "hash_sha256": hash_sha256,
-        "certificate_identifier": certificate_identifier,
-    }
+def _format_timestamp(value: datetime) -> str:
+    return value.strftime("%Y-%m-%d %H:%M:%S %Z").strip()
+
+
+def _write_pdf(*, template_name: str, title: str, values: dict, output_path: str) -> str:
+    """
+    Shared plumbing for every certificate: render the layout, then write the PDF.
+
+    Only the template and the values differ between certificate types, so the
+    sanitising, the escaping and the fpdf handling live here once.
+    """
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+
     # Sanitize what goes into the layout, never the layout itself. Every value here
     # arrives from outside this module — user input, config, the database — while
     # the template's own markup is authored in-repo and stays untouched.
-    return _template().render(
+    html = _template(template_name).render(
         **{key: _sanitize(value) for key, value in values.items()}
     )
+
+    pdf = FPDF()
+    pdf.set_title(title)
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.write_html(html)
+    pdf.output(output_path)
+
+    return output_path
 
 
 def generate_certificate_pdf(
@@ -90,23 +93,60 @@ def generate_certificate_pdf(
     at ``execution_timestamp``; ``certificate_identifier`` is what a verifier
     quotes to look the record back up.
     """
-    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-
-    html = _render_html(
-        dataset_name=dataset_name,
-        algorithm=algorithm,
-        execution_timestamp=execution_timestamp,
-        hash_sha256=hash_sha256,
-        certificate_identifier=certificate_identifier,
+    _write_pdf(
+        template_name=TEMPLATE_NAME,
+        title=TITLE,
+        values={
+            "platform_name": settings.PLATFORM_NAME,
+            "title": TITLE,
+            "dataset_name": dataset_name,
+            "algorithm": algorithm or "N/A",
+            "execution_timestamp": _format_timestamp(execution_timestamp),
+            "hash_sha256": hash_sha256,
+            "certificate_identifier": certificate_identifier,
+        },
+        output_path=output_path,
     )
 
-    pdf = FPDF()
-    pdf.set_title(TITLE)
-    pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.add_page()
-    pdf.write_html(html)
-    pdf.output(output_path)
-
     logger.info(f"Certificate {certificate_identifier}: PDF written to {output_path}")
+
+    return output_path
+
+
+def generate_deletion_certificate_pdf(
+    *,
+    dataset_id: int,
+    dataset_name: str,
+    deletion_timestamp: datetime,
+    status: str,
+    hash_sha256: str,
+    certificate_identifier: str,
+    output_path: str,
+) -> str:
+    """
+    Renders the deletion certificate PDF and returns its path.
+
+    ``dataset_id`` is printed on the document because the record cannot keep it:
+    the dataset row is gone by the time this is issued, so the foreign key is
+    null. The id is an input to the deletion hash, so without it on the page
+    nobody could recompute and verify the digest.
+    """
+    _write_pdf(
+        template_name=DELETION_TEMPLATE_NAME,
+        title=DELETION_TITLE,
+        values={
+            "platform_name": settings.PLATFORM_NAME,
+            "title": DELETION_TITLE,
+            "dataset_id": dataset_id,
+            "dataset_name": dataset_name,
+            "deletion_timestamp": _format_timestamp(deletion_timestamp),
+            "status": status,
+            "hash_sha256": hash_sha256,
+            "certificate_identifier": certificate_identifier,
+        },
+        output_path=output_path,
+    )
+
+    logger.info(f"Certificate {certificate_identifier}: deletion PDF written to {output_path}")
 
     return output_path

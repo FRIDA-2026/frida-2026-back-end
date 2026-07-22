@@ -1,12 +1,13 @@
 import asyncio
 import logging
+from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.celery_app import celery_app
 from app.core.config import settings
-from app.models.certificate import Certificate, CertificateStatus
+from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.user import User
 from app.repositories.certificate import CertificateRepository
 from app.services.certificate import CertificateService
@@ -65,6 +66,69 @@ def _dispatch_certificate_email(certificate: Certificate | None) -> None:
         return
 
     send_certificate_email_task.apply_async(args=[certificate.id], queue=EMAIL_QUEUE)
+
+
+async def issue_deletion_certificate(
+    db,
+    *,
+    dataset_id: int,
+    dataset_name: str,
+    owner_user_id: int,
+    deletion_timestamp: datetime,
+) -> None:
+    """
+    Issues the deletion certificate for a dataset that was just deleted, and
+    queues the owner's notification. Never raises.
+
+    Called from the request that performed the hard delete, after that delete is
+    committed. Nothing here can undo it: the deletion is already durable, and a
+    certificate that fails costs a certificate, never the deletion the user asked
+    for. Everything the certificate attests is passed in, because the dataset row
+    no longer exists to be read.
+    """
+    try:
+        certificate = await _issue_deletion_certificate(
+            db,
+            dataset_id=dataset_id,
+            dataset_name=dataset_name,
+            owner_user_id=owner_user_id,
+            deletion_timestamp=deletion_timestamp,
+        )
+        # Inside the guard on purpose: queuing reaches out to the broker, which is
+        # one more thing that can be down, and a certificate already persisted is
+        # not worth failing a completed deletion over.
+        _dispatch_certificate_email(certificate)
+    except Exception as e:
+        logger.error(
+            f"Dataset {dataset_id}: deletion certificate failed, "
+            f"the deletion itself is unaffected: {e}",
+            exc_info=True,
+        )
+
+
+async def _issue_deletion_certificate(
+    db,
+    *,
+    dataset_id: int,
+    dataset_name: str,
+    owner_user_id: int,
+    deletion_timestamp: datetime,
+) -> Certificate:
+    """
+    Persists the deletion certificate on the caller's session and commits it.
+
+    The commit is separate from the one that deleted the dataset: that
+    transaction is already closed, so this one can fail without touching it.
+    """
+    service = CertificateService(CertificateRepository(db))
+    certificate = await service.generate_deletion_certificate(
+        dataset_id=dataset_id,
+        dataset_name=dataset_name,
+        owner_user_id=owner_user_id,
+        deletion_timestamp=deletion_timestamp,
+    )
+    await db.commit()
+    return certificate
 
 
 @celery_app.task(
@@ -135,7 +199,15 @@ async def _deliver_certificate_email(certificate_id: int) -> bool | None:
                 logger.warning(f"Certificate {certificate_id}: owner is gone, nothing to notify")
                 return None
 
-            return await EmailService.send_certificate_email(
+            # Both certificate types share this task, its queue and its retries;
+            # only the message differs, so the type is what selects it here.
+            send = (
+                EmailService.send_deletion_certificate_email
+                if certificate.certificate_type == CertificateType.DELETION
+                else EmailService.send_certificate_email
+            )
+
+            return await send(
                 email_to=owner.email,
                 first_name=owner.first_name,
                 last_name=owner.last_name,
