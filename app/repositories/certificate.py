@@ -59,3 +59,23 @@ class CertificateRepository(BaseRepository[Certificate]):
         """
         query = select(Certificate).where(Certificate.id == certificate_id)
         return (await self.db.execute(query)).scalars().first()
+
+    # TODO: evaluate pagination ceiling if user certificate volume grows.
+    async def list_all_certificates_by_user(
+        self, options: QueryOptions, user_id: int
+    ) -> List[Certificate]:
+        """
+        List ALL certificates owned by a specific user WITHOUT pagination.
+        This is used for in-memory grouping, where pagination is applied after grouping.
+        """
+
+        base_query = (
+            select(Certificate)
+            .where(Certificate.owner_user_id == user_id)
+            .order_by(Certificate.execution_timestamp.desc())
+        )
+        
+        query = self.apply_filters(base_query, options.filters)
+
+        items = (await self.db.execute(query)).scalars().all()
+        return list(items)
