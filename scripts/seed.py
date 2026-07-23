@@ -130,7 +130,7 @@ async def seed():
                 if not res.scalar_one_or_none():
                     ds = Dataset(
                         title=title, abstract="Demo data.", description="Demo data for UI.",
-                        keywords=["demo"], keywords_number=1, owners_number=1,
+                        keywords=["demo", "presentation", "ui"], keywords_number=3, owners_number=1,
                         uploaded_by_user_id=client.id, is_deleted=False, status=DatasetStatus.PROCESSED, anonymization_algorithm=algo
                     )
                     db.add(ds)
