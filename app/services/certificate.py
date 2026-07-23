@@ -269,27 +269,39 @@ class CertificateService:
             )
             return None, CertificateStatus.FAILURE
 
+
+
     async def list_certificates_grouped_by_dataset(
         self, options: QueryOptions, current_user, dataset_repository: DatasetRepository
     ) -> PaginatedResponse[DatasetCertificatesResponse]:
-        """
-        Lista certificados agrupados por dataset em memória.
-        Evita o uso de queries complexas GROUP BY e lida corretamente com
-        certificados cujos datasets foram deletados (orphan).
-        """
-        # 1. Puxa TODOS os certificados (sem paginação SQL) para este usuário
+        
+        # 1. "Rouba" os parâmetros do front-end e limpa do options para não quebrar o banco
+        dataset_name_filter = options.filters.pop("dataset_name", None)
+        
+        sort_field = options.sort_by or "dataset_name"
+        is_desc = (options.order or "asc").lower() == "desc"
+        
+        # 2. Desativa a ordenação/paginação do BD (Precisamos de todos os dados crus para agrupar em memória)
+        options.sort_by = "execution_timestamp"
+        options.order = "asc"
+        
+        # Paginação controlada em memória para não estourar o banco
+        original_limit = options.limit
+        original_offset = options.offset
+        options.limit = 10000 
+        options.offset = 0
+
+        # Puxa TODOS os certificados cronologicamente
         all_certificates = await self.repository.list_all_certificates_by_user(options, current_user.id)
 
         groups = {}
         dataset_ids_to_fetch = set()
 
-        # 2. Agrupa os certificados em memória
+        # 3. Agrupa os certificados (Sistema anti-colisão)
         for cert in all_certificates:
             if cert.dataset_id:
                 group_key = cert.dataset_id
             else:
-                # Evita colisão de órfãos: cria chaves com índices (orphan:Nome:0, orphan:Nome:1) 
-                # garantindo que o Anonymization e o Deletion do mesmo dataset pareiem corretamente
                 idx = 0
                 while True:
                     group_key = f"orphan:{cert.dataset_name}:{idx}"
@@ -314,21 +326,17 @@ class CertificateService:
                 if cert.dataset_id:
                     dataset_ids_to_fetch.add(cert.dataset_id)
             else:
-                # Fallback: Se o primeiro certificado a ser avaliado foi de Deleção (algorithm=None), 
-                # preenchemos o algoritmo do dataset assim que o de Anonimização passar pelo loop
                 if not groups[group_key]["dataset_algorithm"] and cert.algorithm:
                     groups[group_key]["dataset_algorithm"] = cert.algorithm
 
-            # Converte para o schema enxuto
             summary = CertificateSummaryResponse.model_validate(cert)
 
-            # Coloca no slot correto
             if cert.certificate_type == CertificateType.ANONYMIZATION:
                 groups[group_key]["anonymization_certificate"] = summary
             elif cert.certificate_type == CertificateType.DELETION:
                 groups[group_key]["deletion_certificate"] = summary
 
-        # 3. Batch-fetch de datasets para preencher keywords e algoritmos mais atualizados (evita N+1)
+        # 4. Batch-fetch de datasets
         if dataset_ids_to_fetch:
             datasets = await dataset_repository.get_datasets_by_ids(list(dataset_ids_to_fetch))
             dataset_map = {ds.id: ds for ds in datasets}
@@ -339,20 +347,31 @@ class CertificateService:
                     group["dataset_keywords"] = ds.keywords if ds.keywords else []
                     group["dataset_algorithm"] = ds.anonymization_algorithm
 
-        # 4. Ordenação em memória (alfabética por nome do dataset)
+        # 5. Filtro em memória (Busca parcial para o Front-end)
         grouped_list = list(groups.values())
-        grouped_list.sort(key=lambda x: x["dataset_name"].lower())
+        if dataset_name_filter:
+            search_term = dataset_name_filter.lower()
+            grouped_list = [g for g in grouped_list if search_term in g["dataset_name"].lower()]
 
-        # 5. Paginação em memória (slicing)
+        # 6. Ordenação dinâmica em memória
+        def sort_key(group):
+            if sort_field == "execution_timestamp":
+                cert = group["anonymization_certificate"] or group["deletion_certificate"]
+                return cert.execution_timestamp if cert else datetime.min.replace(tzinfo=timezone.utc)
+            val = group.get(sort_field, group.get("dataset_name"))
+            return str(val).lower() if val else ""
+
+        grouped_list.sort(key=sort_key, reverse=is_desc)
+
+        # 7. Paginação final baseada na ordem processada
         total = len(grouped_list)
-        paginated_items = grouped_list[options.offset : options.offset + options.limit]
+        paginated_items = grouped_list[original_offset : original_offset + original_limit]
 
-        # Converte para o schema final
         response_items = [DatasetCertificatesResponse.model_validate(item) for item in paginated_items]
 
         return PaginatedResponse(
             total=total,
-            limit=options.limit,
-            offset=options.offset,
+            limit=original_limit,
+            offset=original_offset,
             items=response_items,
         )

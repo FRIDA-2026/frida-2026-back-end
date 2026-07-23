@@ -44,6 +44,9 @@ async def list_certificates(
     return await certificate_service.list_certificates_by_user(query_options, current_user)
 
 
+
+
+
 @router.get(
     "/by-dataset",
     response_model=PaginatedResponse[DatasetCertificatesResponse],
@@ -54,15 +57,27 @@ async def list_certificates_by_dataset(
     certificate_service: CertificateServiceDep,
     query_options: QueryParamsDep,
     dataset_repo: DatasetRepository = Depends(get_dataset_repository),
-    page: int = Query(1, ge=1, description="Page number."),
+    page: int = Query(1, ge=1, description="Número da página"),
+    dataset_name: Optional[str] = Query(None, description="Filtra por nome do dataset (busca parcial)"),
+    order_by: Optional[str] = Query(None, description="Campo de ordenação"),
+    order: Optional[str] = Query(None, description="asc ou desc")
 ):
-    """
-    Returns the certificates grouped by dataset (with slots for anonymization and deletion), supporting orphan certificates and group-based pagination.
-    """
+    """Returns the certificates grouped by dataset."""
     query_options.filters.pop("page", None)
     query_options.offset = (page - 1) * query_options.limit
 
+    # Salva o Front-end: Retira o 'order_by' dos filtros de coluna e joga pro lugar certo
+    if "order_by" in query_options.filters:
+        query_options.sort_by = query_options.filters.pop("order_by")
+    if "order" in query_options.filters:
+        query_options.order = query_options.filters.pop("order")
+
     return await certificate_service.list_certificates_grouped_by_dataset(query_options, current_user, dataset_repo)
+
+
+
+
+
 
 
 @router.get(

@@ -1326,3 +1326,80 @@ class TestCertificatesByDatasetAPI:
 
         assert item4["anonymization_certificate"]["certificate_identifier"] == "cert-anon-life"
         assert item4["deletion_certificate"]["certificate_identifier"] == "cert-del-life"
+
+
+
+
+
+    async def test_group_certificates_filter_by_dataset_name_partial(
+        self, client, normal_user_token_headers, db_session, dataset_factory, test_user
+    ):
+        """Garante que o filtro dataset_name aceita buscas parciais e case-insensitive."""
+        from app.models.certificate import Certificate
+
+        # Cria 3 datasets, dois com "Financeiro" no nome e um sem
+        ds1 = await dataset_factory(title="Relatório Financeiro 2026", uploaded_by_user_id=test_user.id)
+        ds2 = await dataset_factory(title="Dados financeiros brutos", uploaded_by_user_id=test_user.id)
+        ds3 = await dataset_factory(title="Censo Demográfico", uploaded_by_user_id=test_user.id)
+
+        certs = [
+            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds1.id, dataset_name=ds1.title, algorithm="dp", hash_sha256="h1", certificate_identifier="c1", owner_user_id=test_user.id),
+            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds2.id, dataset_name=ds2.title, algorithm="dp", hash_sha256="h2", certificate_identifier="c2", owner_user_id=test_user.id),
+            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds3.id, dataset_name=ds3.title, algorithm="dp", hash_sha256="h3", certificate_identifier="c3", owner_user_id=test_user.id),
+        ]
+        db_session.add_all(certs)
+        await db_session.commit()
+
+        # O Marcello digita "financeiro" minúsculo e pela metade
+        response = await client.get(
+            "/api/v1/certificates/by-dataset",
+            params={"dataset_name": "financeiro"},
+            headers=normal_user_token_headers
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+
+        # Deve encontrar apenas os 2 datasets relacionados a financeiro
+        assert data["total"] == 2
+        returned_names = [item["dataset_name"] for item in data["items"]]
+        assert "Relatório Financeiro 2026" in returned_names
+        assert "Dados financeiros brutos" in returned_names
+        assert "Censo Demográfico" not in returned_names
+
+
+    async def test_group_certificates_order_by_dataset_name_desc(
+        self, client, normal_user_token_headers, db_session, dataset_factory, test_user
+    ):
+        """Garante que o Front-end consegue ordenar os grupos de forma descendente."""
+        from app.models.certificate import Certificate
+
+        ds_a = await dataset_factory(title="Alfa Dataset", uploaded_by_user_id=test_user.id)
+        ds_b = await dataset_factory(title="Beta Dataset", uploaded_by_user_id=test_user.id)
+        ds_c = await dataset_factory(title="Zeta Dataset", uploaded_by_user_id=test_user.id)
+
+        certs = [
+            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds_a.id, dataset_name=ds_a.title, algorithm="dp", hash_sha256="hA", certificate_identifier="cA", owner_user_id=test_user.id),
+            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds_b.id, dataset_name=ds_b.title, algorithm="dp", hash_sha256="hB", certificate_identifier="cB", owner_user_id=test_user.id),
+            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds_c.id, dataset_name=ds_c.title, algorithm="dp", hash_sha256="hC", certificate_identifier="cC", owner_user_id=test_user.id),
+        ]
+        db_session.add_all(certs)
+        await db_session.commit()
+
+        # O Marcello clica na setinha da tabela para ordenar por nome DECRESCENTE (Z -> A)
+        response = await client.get(
+            "/api/v1/certificates/by-dataset",
+            params={"order_by": "dataset_name", "order": "desc"},
+            headers=normal_user_token_headers
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["total"] == 3
+        items = data["items"]
+
+        # A ordem precisa ser exatamente Zeta, Beta, Alfa
+        assert items[0]["dataset_name"] == "Zeta Dataset"
+        assert items[1]["dataset_name"] == "Beta Dataset"
+        assert items[2]["dataset_name"] == "Alfa Dataset"
