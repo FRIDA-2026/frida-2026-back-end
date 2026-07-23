@@ -51,6 +51,37 @@ def _format_timestamp(value: datetime) -> str:
     return value.strftime("%Y-%m-%d %H:%M:%S %Z").strip()
 
 
+def _algorithm_label(algorithm: str | None) -> str:
+    """
+    Maps a stored algorithm key to the human label the strategy registers, e.g.
+    ``differential_privacy`` -> ``Differential Privacy (Laplace)``.
+
+    The stored value stays canonical — filters and audits key on it — so only the
+    certificate's human-facing text is prettified, from the same registry the API
+    exposes rather than a second hand-kept map. Failures degrade instead of sinking
+    the certificate: a null algorithm reads ``N/A`` and a key no longer in the
+    registry prints raw, so an old certificate still renders.
+    """
+    if not algorithm:
+        return "N/A"
+
+    # Imported here, not at module load: this pulls in the masking stack, and
+    # importing the concrete strategies is what triggers their registration.
+    from app.core.exceptions import AlgorithmNotFoundException
+    from app.services.strategies import (  # noqa: F401 -- side effect: registers strategies
+        differential_privacy,
+        k_anonymity,
+        proportional,
+        structure_aware,
+    )
+    from app.services.strategies.base import MaskingRegistry
+
+    try:
+        return MaskingRegistry.get(algorithm).metadata["display_name"]
+    except (AlgorithmNotFoundException, KeyError):
+        return algorithm
+
+
 def _write_pdf(*, template_name: str, title: str, values: dict, output_path: str) -> str:
     """
     Shared plumbing for every certificate: render the layout, then write the PDF.
@@ -100,7 +131,7 @@ def generate_certificate_pdf(
             "platform_name": settings.PLATFORM_NAME,
             "title": TITLE,
             "dataset_name": dataset_name,
-            "algorithm": algorithm or "N/A",
+            "algorithm": _algorithm_label(algorithm),
             "execution_timestamp": _format_timestamp(execution_timestamp),
             "hash_sha256": hash_sha256,
             "certificate_identifier": certificate_identifier,
