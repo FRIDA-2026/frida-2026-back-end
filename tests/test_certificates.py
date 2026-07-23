@@ -864,7 +864,7 @@ class TestCertificatesByDatasetAPI:
 
         assert data["total"] == 2
         items = data["items"]
-
+        # Sorting is alphabetical by dataset_name by default, so "Dataset Completo" comes before "Dataset Parcial"
         assert items[0]["dataset_name"] == "Dataset Completo"
         assert items[0]["dataset_keywords"] == ["k1", "k2", "k3"]
         assert items[0]["anonymization_certificate"]["certificate_identifier"] == "grp-1"

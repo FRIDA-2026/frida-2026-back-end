@@ -36,7 +36,9 @@ class CertificateService:
     def __init__(self, repository: CertificateRepository):
         self.repository = repository
 
-    async def generate_anonymization_certificate(self, dataset_id: int) -> Certificate | None:
+    async def generate_anonymization_certificate(
+        self, dataset_id: int
+    ) -> Certificate | None:
         """
         Issues the certificate attesting the anonymized file produced for a dataset.
 
@@ -48,7 +50,9 @@ class CertificateService:
         """
         dataset = await self.repository.get_dataset_including_deleted(dataset_id)
         if dataset is None or not dataset.file_path:
-            logger.info(f"Dataset {dataset_id}: no anonymized file to certify, skipping certificate")
+            logger.info(
+                f"Dataset {dataset_id}: no anonymized file to certify, skipping certificate"
+            )
             return None
 
         # Hashing streams the whole file, so it runs off the loop: a route calling
@@ -62,7 +66,9 @@ class CertificateService:
         identifier = str(uuid.uuid4())
         executed_at = datetime.now(timezone.utc)
 
-        pdf_path, cert_status = self._render_pdf(dataset, dataset_id, identifier, executed_at, hash_sha256)
+        pdf_path, cert_status = self._render_pdf(
+            dataset, dataset_id, identifier, executed_at, hash_sha256
+        )
 
         certificate = await self.repository.create(
             {
@@ -110,7 +116,9 @@ class CertificateService:
                 execution_timestamp=executed_at,
                 hash_sha256=hash_sha256,
                 certificate_identifier=identifier,
-                output_path=str(settings.CERTIFICATES_DIR / f"certificate_{identifier}.pdf"),
+                output_path=str(
+                    settings.CERTIFICATES_DIR / f"certificate_{identifier}.pdf"
+                ),
             )
             return pdf_path, CertificateStatus.COMPLETED
         except Exception as e:
@@ -124,7 +132,9 @@ class CertificateService:
     async def list_certificates_by_user(
         self, options: QueryOptions, current_user
     ) -> PaginatedResponse[CertificateResponse]:
-        total, items = await self.repository.list_certificates_by_user(options, current_user.id)
+        total, items = await self.repository.list_certificates_by_user(
+            options, current_user.id
+        )
 
         response_items = [CertificateResponse.model_validate(item) for item in items]
 
@@ -135,7 +145,9 @@ class CertificateService:
             items=response_items,
         )
 
-    async def get_certificate(self, certificate_id: int, current_user) -> CertificateResponse:
+    async def get_certificate(
+        self, certificate_id: int, current_user
+    ) -> CertificateResponse:
         cert = await self.repository.get_by_id_with_dataset(certificate_id)
 
         if not cert:
@@ -145,7 +157,9 @@ class CertificateService:
         is_admin = current_user.role == UserRole.ADMIN
 
         if not (is_owner or is_admin):
-            raise PermissionDeniedException("You do not have permission to access this certificate.")
+            raise PermissionDeniedException(
+                "You do not have permission to access this certificate."
+            )
 
         return CertificateResponse.model_validate(cert)
 
@@ -159,7 +173,9 @@ class CertificateService:
         is_admin = current_user.role == UserRole.ADMIN
 
         if not (is_owner or is_admin):
-            raise PermissionDeniedException("You do not have permission to access this certificate.")
+            raise PermissionDeniedException(
+                "You do not have permission to access this certificate."
+            )
 
         if not cert.pdf_path or not os.path.exists(cert.pdf_path):
             raise EntityNotFoundException("PDF file not generated yet or is missing.")
@@ -196,7 +212,9 @@ class CertificateService:
         deleted_at = deletion_timestamp or datetime.now(timezone.utc)
         identifier = str(uuid.uuid4())
 
-        hash_sha256 = compute_deletion_hash(dataset_id, deleted_at, self.DELETION_STATUS)
+        hash_sha256 = compute_deletion_hash(
+            dataset_id, deleted_at, self.DELETION_STATUS
+        )
 
         pdf_path, status = await self._render_deletion_pdf(
             dataset_id=dataset_id,
@@ -244,7 +262,9 @@ class CertificateService:
         hash is the proof the deletion happened, and losing it because a PDF could
         not be written would be the worse outcome.
         """
-        output_path = str(settings.CERTIFICATES_DIR / f"deletion_certificate_{identifier}.pdf")
+        output_path = str(
+            settings.CERTIFICATES_DIR / f"deletion_certificate_{identifier}.pdf"
+        )
         try:
             # Rendering writes a file, so it runs off the loop: this is called from
             # the request that deleted the dataset, and blocking here would stall
@@ -269,7 +289,6 @@ class CertificateService:
             )
             return None, CertificateStatus.FAILURE
 
-
     async def list_certificates_grouped_by_dataset(
         self, options: QueryOptions, current_user, dataset_repository: DatasetRepository
     ) -> PaginatedResponse[DatasetCertificatesResponse]:
@@ -278,20 +297,14 @@ class CertificateService:
         dataset_name_filter = options.filters.pop("dataset_name", None)
 
         sort_field = options.sort_by or "dataset_name"
-        is_desc = (options.order or "asc").lower() == "desc"
+        # Since we strictly normalize 'order' to Literal['asc', 'desc'] in the route, we just check for "desc"
+        is_desc = options.order == "desc"
 
-        # 2. Disable database sorting/pagination (we need all raw data to perform in-memory grouping)
-        options.sort_by = "execution_timestamp"
-        options.order = "asc"
-
-        # In-memory pagination to avoid overloading the database
-        original_limit = options.limit
-        original_offset = options.offset
-        options.limit = 10000
-        options.offset = 0
-
-        # Fetch ALL certificates in chronological order
-        all_certificates = await self.repository.list_all_certificates_by_user(options, current_user.id)
+        # Note: We fetch all certificates. The underlying repository method
+        # deliberately ignores limit/offset/sort_by to allow our in-memory grouping below.
+        all_certificates = await self.repository.list_all_certificates_by_user(
+            options, current_user.id
+        )
 
         groups = {}
         dataset_ids_to_fetch = set()
@@ -341,7 +354,9 @@ class CertificateService:
 
         # 4. Batch-fetch datasets
         if dataset_ids_to_fetch:
-            datasets = await dataset_repository.get_datasets_by_ids(list(dataset_ids_to_fetch))
+            datasets = await dataset_repository.get_datasets_by_ids(
+                list(dataset_ids_to_fetch)
+            )
             dataset_map = {ds.id: ds for ds in datasets}
 
             for key, group in groups.items():
@@ -354,13 +369,24 @@ class CertificateService:
         grouped_list = list(groups.values())
         if dataset_name_filter:
             search_term = dataset_name_filter.lower()
-            grouped_list = [g for g in grouped_list if search_term in g["dataset_name"].lower()]
+            grouped_list = [
+                g for g in grouped_list if search_term in g["dataset_name"].lower()
+            ]
 
         # 6. Dynamic in-memory sorting
         def sort_key(group):
             if sort_field == "execution_timestamp":
-                cert = group["anonymization_certificate"] or group["deletion_certificate"]
-                return cert.execution_timestamp if cert else datetime.min.replace(tzinfo=timezone.utc)
+                cert = (
+                    group["anonymization_certificate"] or group["deletion_certificate"]
+                )
+                if not cert:
+                    logger.warning(
+                        f"Group '{group.get('dataset_name')}' has no certificates. "
+                        "Falling back to min datetime for execution_timestamp sort."
+                    )
+                    return datetime.min.replace(tzinfo=timezone.utc)
+                return cert.execution_timestamp
+
             val = group.get(sort_field, group.get("dataset_name"))
             return str(val).lower() if val else ""
 
@@ -368,13 +394,15 @@ class CertificateService:
 
         # 7. Final pagination based on the processed order
         total = len(grouped_list)
-        paginated_items = grouped_list[original_offset : original_offset + original_limit]
+        paginated_items = grouped_list[options.offset : options.offset + options.limit]
 
-        response_items = [DatasetCertificatesResponse.model_validate(item) for item in paginated_items]
+        response_items = [
+            DatasetCertificatesResponse.model_validate(item) for item in paginated_items
+        ]
 
         return PaginatedResponse(
             total=total,
-            limit=original_limit,
-            offset=original_offset,
+            limit=options.limit,
+            offset=options.offset,
             items=response_items,
         )

@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 async def seed():
     try:
         async with AsyncSessionLocal() as db:
-            # 1. Usuários Base
+            # 1. Base Users
             result = await db.execute(select(User).where(User.email == "admin@admin.com"))
             admin = result.scalar_one_or_none()
             if not admin:
@@ -41,7 +41,7 @@ async def seed():
             await db.refresh(admin)
             await db.refresh(client)
 
-            # 2. Owner genérico
+            # 2. Generic Owner
             result = await db.execute(select(Owner).where(Owner.first_name == "Sample", Owner.last_name == "Owner"))
             sample_owner = result.scalar_one_or_none()
             if not sample_owner:
@@ -51,10 +51,10 @@ async def seed():
                 await db.refresh(sample_owner)
 
             # =========================================================================
-            # DADOS DO ADMIN (Para provar o Isolamento)
+            # ADMIN DATA (To prove isolation)
             # =========================================================================
             
-            # Dataset do Admin
+            # Admin Dataset
             res_admin_ds = await db.execute(select(Dataset).where(Dataset.title == "Admin Secret Financials"))
             ds_admin = res_admin_ds.scalar_one_or_none()
             if not ds_admin:
@@ -73,7 +73,7 @@ async def seed():
                     certificate_identifier=str(uuid.uuid4()), owner_user_id=admin.id
                 ))
 
-            # Órfão do Admin
+            # Admin Orphan
             res_admin_orphan = await db.execute(select(Certificate).where(Certificate.dataset_name == "Admin Deleted Legacy"))
             if not res_admin_orphan.scalars().first():
                 db.add(Certificate(
@@ -84,7 +84,7 @@ async def seed():
 
 
             # =========================================================================
-            # DADOS DO CLIENT (Volume, colisão e caminho feliz)
+            # CLIENT DATA (Volume, collision and happy path)
             # =========================================================================
 
             # Complete Dataset (Client)
@@ -110,7 +110,7 @@ async def seed():
                     certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id
                 ))
 
-            # Orphan Simples (Client)
+            # Simple Orphan (Client)
             result = await db.execute(select(Certificate).where(Certificate.dataset_name == "Deleted Legacy Dataset"))
             if not result.scalar_one_or_none():
                 db.add(Certificate(
@@ -119,11 +119,11 @@ async def seed():
                     certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id
                 ))
 
-            # Volume de dados para testar Busca e Ordenação (Client)
+            # Data volume to test Search and Sorting (Client)
             demo_datasets = [
-                ("Censo Demográfico 2026", "differential_privacy"),
-                ("Pesquisa de Saúde", "proportional"),
-                ("Mapeamento Escolar", "structure_aware")
+                ("Demographic Census 2026", "differential_privacy"),
+                ("Health Survey", "proportional"),
+                ("School Mapping", "structure_aware")
             ]
             for title, algo in demo_datasets:
                 res = await db.execute(select(Dataset).where(Dataset.title == title))
@@ -141,13 +141,13 @@ async def seed():
                         certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id
                     ))
 
-            # O Teste de Colisão (Gêmeos Órfãos do Client)
-            res_orphan = await db.execute(select(Certificate).where(Certificate.dataset_name == "Gêmeo Deletado Demo"))
+            # Collision Test (Client Orphan Twins)
+            res_orphan = await db.execute(select(Certificate).where(Certificate.dataset_name == "Deleted Twin Demo"))
             if not res_orphan.scalars().first():
                 orphans = [
-                    Certificate(certificate_type=CertificateType.ANONYMIZATION, dataset_id=None, dataset_name="Gêmeo Deletado Demo", algorithm="k_anonymity", hash_sha256="h1", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED),
-                    Certificate(certificate_type=CertificateType.DELETION, dataset_id=None, dataset_name="Gêmeo Deletado Demo", algorithm=None, hash_sha256="h2", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED),
-                    Certificate(certificate_type=CertificateType.ANONYMIZATION, dataset_id=None, dataset_name="Gêmeo Deletado Demo", algorithm="differential_privacy", hash_sha256="h3", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED)
+                    Certificate(certificate_type=CertificateType.ANONYMIZATION, dataset_id=None, dataset_name="Deleted Twin Demo", algorithm="k_anonymity", hash_sha256="h1", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED),
+                    Certificate(certificate_type=CertificateType.DELETION, dataset_id=None, dataset_name="Deleted Twin Demo", algorithm=None, hash_sha256="h2", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED),
+                    Certificate(certificate_type=CertificateType.ANONYMIZATION, dataset_id=None, dataset_name="Deleted Twin Demo", algorithm="differential_privacy", hash_sha256="h3", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED)
                 ]
                 db.add_all(orphans)
 

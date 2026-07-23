@@ -1,5 +1,5 @@
 import os
-from typing import Optional
+from typing import Optional, Annotated
 
 from fastapi import APIRouter, Query, Depends
 from fastapi.responses import FileResponse
@@ -20,6 +20,7 @@ router = APIRouter()
 def get_dataset_repository(db: AsyncSession = Depends(get_db)) -> DatasetRepository:
     return DatasetRepository(db)
 
+DatasetRepositoryDep = Annotated[DatasetRepository, Depends(get_dataset_repository)]
 
 @router.get(
     "/",
@@ -53,7 +54,7 @@ async def list_certificates_by_dataset(
     current_user: CurrentUser,
     certificate_service: CertificateServiceDep,
     query_options: QueryParamsDep,
-    dataset_repo: DatasetRepository = Depends(get_dataset_repository),
+    dataset_repo: DatasetRepositoryDep,
     page: int = Query(1, ge=1, description="Page number"),
     # The parameters below are here only for OpenAPI/Swagger documentation.
     # QueryParamsDep automatically captures all of them and stores them in query_options.filters.
@@ -61,15 +62,23 @@ async def list_certificates_by_dataset(
     order_by: Optional[str] = Query(None, description="Sort field"),
     order: Optional[str] = Query(None, description="asc or desc")
 ):
-    """Returns certificates grouped by dataset."""
+    """
+    Returns certificates grouped by dataset.
+    This endpoint supports grouping orphan certificates (deleted datasets) 
+    and handles in-memory pagination to ensure consistent group sizes.
+    """
     query_options.filters.pop("page", None)
     query_options.offset = (page - 1) * query_options.limit
 
     # Frontend compatibility: move 'order_by' from column filters to the proper sorting field.
     if "order_by" in query_options.filters:
-        query_options.sort_by = query_options.filters.pop("order_by")
+        raw_sort = str(query_options.filters.pop("order_by")).strip().lower()
+        query_options.sort_by = raw_sort
+        
     if "order" in query_options.filters:
-        query_options.order = query_options.filters.pop("order")
+        # Normalizes to lowercase and guarantees Literal['asc', 'desc']
+        raw_order = str(query_options.filters.pop("order")).strip().lower()
+        query_options.order = "desc" if raw_order == "desc" else "asc"
 
     return await certificate_service.list_certificates_grouped_by_dataset(query_options, current_user, dataset_repo)
 
