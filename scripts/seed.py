@@ -1,10 +1,12 @@
 import asyncio
 import sys
+import uuid
 from sqlalchemy import select
 from app.core.database import AsyncSessionLocal
 from app.models.user import User, UserRole, UserStatus
 from app.core.security import get_password_hash
-from app.models.dataset import Dataset, Owner
+from app.models.dataset import Dataset, Owner, DatasetStatus
+from app.models.certificate import Certificate, CertificateType, CertificateStatus
 import logging
 
 logger = logging.getLogger(__name__)
@@ -12,95 +14,151 @@ logger = logging.getLogger(__name__)
 async def seed():
     try:
         async with AsyncSessionLocal() as db:
-
-            # one admin user
-            result = await db.execute(
-                select(User).where(User.email == "admin@admin.com")
-            )
+            # 1. Base Users
+            result = await db.execute(select(User).where(User.email == "admin@admin.com"))
             admin = result.scalar_one_or_none()
-
             if not admin:
                 admin = User(
-                    first_name="Admin",
-                    middle_name=None,
-                    last_name="System",
-                    email="admin@admin.com",
-                    hashed_password=get_password_hash("admin"),
-                    security_question="Default question",
-                    hashed_security_answer=get_password_hash("admin"),
-                    role=UserRole.ADMIN,
-                    status= UserStatus.ACTIVE,
+                    first_name="Admin", middle_name=None, last_name="System",
+                    email="admin@admin.com", hashed_password=get_password_hash("admin"),
+                    security_question="Default question", hashed_security_answer=get_password_hash("admin"),
+                    role=UserRole.ADMIN, status=UserStatus.ACTIVE,
                 )
                 db.add(admin)
 
-            #one client user
-            result = await db.execute(
-                select(User).where(User.email == "client@client.com")
-            )
+            result = await db.execute(select(User).where(User.email == "client@client.com"))
             client = result.scalar_one_or_none()
-            
             if not client:
                 client = User(
-                    first_name="Client",
-                    middle_name=None,
-                    last_name="User",
-                    email="client@client.com",
-                    hashed_password=get_password_hash("client"),
-                    security_question="Default question",
-                    hashed_security_answer=get_password_hash("client"),
-                    role=UserRole.CLIENT,
-                    status= UserStatus.ACTIVE,
+                    first_name="Client", middle_name=None, last_name="User",
+                    email="client@client.com", hashed_password=get_password_hash("client"),
+                    security_question="Default question", hashed_security_answer=get_password_hash("client"),
+                    role=UserRole.CLIENT, status=UserStatus.ACTIVE,
                 )
-
                 db.add(client)
 
             await db.commit()
             await db.refresh(admin)
+            await db.refresh(client)
 
-            result = await db.execute(
-                select(Owner).where(Owner.first_name == "Sample", Owner.last_name == "Owner")
-            )
+            # 2. Generic Owner
+            result = await db.execute(select(Owner).where(Owner.first_name == "Sample", Owner.last_name == "Owner"))
             sample_owner = result.scalar_one_or_none()
-            
             if not sample_owner:
-                sample_owner = Owner(
-                    first_name="Sample",
-                    last_name="Owner",
-                    orcid_id="0000-0000-0000-0000",
-                    user_id=admin.id
-                )
+                sample_owner = Owner(first_name="Sample", last_name="Owner", orcid_id="0000-0000-0000-0000", user_id=admin.id)
                 db.add(sample_owner)
+                await db.commit()
+                await db.refresh(sample_owner)
 
-            result = await db.execute(
-                select(Dataset).where(Dataset.title == "Sample Dataset")
-            )
-            sample_dataset = result.scalar_one_or_none()
-
-            if not sample_dataset:
-                sample_dataset = Dataset(
-                    title="Sample Dataset",
-                    abstract="This is a sample abstract with enough content for frontend testing.",
-                    description="This is a detailed description of the sample dataset created by the seed script for development and frontend testing purposes. It helps to populate the initial UI.",
-                    keywords=["sample", "development", "frontend"],
-                    keywords_number=3,
-                    owners_number=1,
-                    uploaded_by_user_id=admin.id,
-                    is_deleted=False,
+            # =========================================================================
+            # ADMIN DATA (To prove isolation)
+            # =========================================================================
+            
+            # Admin Dataset
+            res_admin_ds = await db.execute(select(Dataset).where(Dataset.title == "Admin Secret Financials"))
+            ds_admin = res_admin_ds.scalar_one_or_none()
+            if not ds_admin:
+                ds_admin = Dataset(
+                    title="Admin Secret Financials", abstract="Admin only data.", description="Top secret.",
+                    keywords=["admin", "secret", "finance"], keywords_number=3, owners_number=1,
+                    uploaded_by_user_id=admin.id, anonymization_algorithm="k_anonymity", status=DatasetStatus.PROCESSED
                 )
-                sample_dataset.owners.append(sample_owner)
-                db.add(sample_dataset)
+                ds_admin.owners.append(sample_owner)
+                db.add(ds_admin)
+                await db.flush()
+                
+                db.add(Certificate(
+                    dataset_id=ds_admin.id, dataset_name=ds_admin.title, certificate_type=CertificateType.ANONYMIZATION,
+                    algorithm="k_anonymity", status=CertificateStatus.COMPLETED, hash_sha256="admin_hash_1...",
+                    certificate_identifier=str(uuid.uuid4()), owner_user_id=admin.id
+                ))
+
+            # Admin Orphan
+            res_admin_orphan = await db.execute(select(Certificate).where(Certificate.dataset_name == "Admin Deleted Legacy"))
+            if not res_admin_orphan.scalars().first():
+                db.add(Certificate(
+                    dataset_id=None, dataset_name="Admin Deleted Legacy", certificate_type=CertificateType.ANONYMIZATION,
+                    algorithm="differential_privacy", status=CertificateStatus.COMPLETED, hash_sha256="admin_hash_2...",
+                    certificate_identifier=str(uuid.uuid4()), owner_user_id=admin.id
+                ))
+
+
+            # =========================================================================
+            # CLIENT DATA (Volume, collision and happy path)
+            # =========================================================================
+
+            # Complete Dataset (Client)
+            result = await db.execute(select(Dataset).where(Dataset.title == "Complete Test Dataset"))
+            ds_complete = result.scalar_one_or_none()
+            if not ds_complete:
+                ds_complete = Dataset(
+                    title="Complete Test Dataset", abstract="Abstract for a complete dataset.", description="Contains both certificates.",
+                    keywords=["complete", "test", "data"], keywords_number=3, owners_number=1,
+                    uploaded_by_user_id=client.id, anonymization_algorithm="k_anonymity", status=DatasetStatus.PROCESSED
+                )
+                db.add(ds_complete)
+                await db.flush()
+
+                db.add(Certificate(
+                    dataset_id=ds_complete.id, dataset_name=ds_complete.title, certificate_type=CertificateType.ANONYMIZATION,
+                    algorithm="k_anonymity", status=CertificateStatus.COMPLETED, hash_sha256="a1b2c3d4e5f6...",
+                    certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id
+                ))
+                db.add(Certificate(
+                    dataset_id=ds_complete.id, dataset_name=ds_complete.title, certificate_type=CertificateType.DELETION,
+                    algorithm=None, status=CertificateStatus.COMPLETED, hash_sha256="f6e5d4c3b2a1...",
+                    certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id
+                ))
+
+            # Simple Orphan (Client)
+            result = await db.execute(select(Certificate).where(Certificate.dataset_name == "Deleted Legacy Dataset"))
+            if not result.scalar_one_or_none():
+                db.add(Certificate(
+                    dataset_id=None, dataset_name="Deleted Legacy Dataset", certificate_type=CertificateType.ANONYMIZATION,
+                    algorithm="differential_privacy", status=CertificateStatus.COMPLETED, hash_sha256="999888...",
+                    certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id
+                ))
+
+            # Data volume to test Search and Sorting (Client)
+            demo_datasets = [
+                ("Demographic Census 2026", "differential_privacy"),
+                ("Health Survey", "proportional"),
+                ("School Mapping", "structure_aware")
+            ]
+            for title, algo in demo_datasets:
+                res = await db.execute(select(Dataset).where(Dataset.title == title))
+                if not res.scalar_one_or_none():
+                    ds = Dataset(
+                        title=title, abstract="Demo data.", description="Demo data for UI.",
+                        keywords=["demo", "presentation", "ui"], keywords_number=3, owners_number=1,
+                        uploaded_by_user_id=client.id, is_deleted=False, status=DatasetStatus.PROCESSED, anonymization_algorithm=algo
+                    )
+                    db.add(ds)
+                    await db.flush()
+                    db.add(Certificate(
+                        dataset_id=ds.id, dataset_name=ds.title, certificate_type=CertificateType.ANONYMIZATION,
+                        algorithm=algo, status=CertificateStatus.COMPLETED, hash_sha256="hash...",
+                        certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id
+                    ))
+
+            # Collision Test (Client Orphan Twins)
+            res_orphan = await db.execute(select(Certificate).where(Certificate.dataset_name == "Deleted Twin Demo"))
+            if not res_orphan.scalars().first():
+                orphans = [
+                    Certificate(certificate_type=CertificateType.ANONYMIZATION, dataset_id=None, dataset_name="Deleted Twin Demo", algorithm="k_anonymity", hash_sha256="h1", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED),
+                    Certificate(certificate_type=CertificateType.DELETION, dataset_id=None, dataset_name="Deleted Twin Demo", algorithm=None, hash_sha256="h2", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED),
+                    Certificate(certificate_type=CertificateType.ANONYMIZATION, dataset_id=None, dataset_name="Deleted Twin Demo", algorithm="differential_privacy", hash_sha256="h3", certificate_identifier=str(uuid.uuid4()), owner_user_id=client.id, status=CertificateStatus.COMPLETED)
+                ]
+                db.add_all(orphans)
 
             await db.commit()
+            logger.info("Certificate test data successfully seeded!")
 
-            logger.warning(
-                "WARNING: Default users seeded with weak passwords. "
-                "Do NOT use this in production environments."
-            )
-            
+            logger.warning("WARNING: Default users seeded with weak passwords. Do NOT use this in production environments.")
+
     except Exception as e:
         print(f"ERROR during seeding: {e}", file=sys.stderr)
-        sys.exit(1) 
-
+        sys.exit(1)
 
 if __name__ == "__main__":
     asyncio.run(seed())
