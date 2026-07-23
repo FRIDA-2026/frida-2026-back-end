@@ -865,7 +865,6 @@ class TestCertificatesByDatasetAPI:
         assert data["total"] == 2
         items = data["items"]
 
-        # A ordenação é alfabética pelo nome do dataset, então "Dataset Completo" vem antes de "Dataset Parcial"
         assert items[0]["dataset_name"] == "Dataset Completo"
         assert items[0]["dataset_keywords"] == ["k1", "k2", "k3"]
         assert items[0]["anonymization_certificate"]["certificate_identifier"] == "grp-1"
@@ -876,7 +875,7 @@ class TestCertificatesByDatasetAPI:
         assert items[1]["deletion_certificate"] is None
 
     async def test_group_certificates_handles_orphans(self, client, normal_user_token_headers, db_session, test_user):
-        """Garante que certificados cujo dataset foi deletado (dataset_id=None) formam um grupo válido."""
+        """Ensures that certificates whose dataset has been deleted (dataset_id=None) form a valid group."""
         from app.models.certificate import Certificate
 
         # Creates a certificate with dataset_id=None to simulate a deleted dataset
@@ -902,17 +901,16 @@ class TestCertificatesByDatasetAPI:
 
         assert item["dataset_id"] is None
         assert item["dataset_name"] == "Dataset Deletado IBGE"
-        assert item["dataset_keywords"] == []  # Keywords vazias para órfãos
-        assert item["dataset_algorithm"] == "proportional_masking"  # Pego do próprio certificado
+        assert item["dataset_keywords"] == []
+        assert item["dataset_algorithm"] == "proportional_masking"
         assert item["anonymization_certificate"]["certificate_identifier"] == "grp-orphan"
 
     async def test_group_certificates_in_memory_pagination(
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
     ):
-        """Garante que limit e offset cortam a lista de GRUPOS, não a lista crua de certificados."""
+        """Ensures that limit and offset slice the list of GROUPS, not the raw list of certificates."""
         from app.models.certificate import Certificate
 
-        # Vamos criar 3 datasets, cada um com 2 certificados (Total 6 certificados)
         certs = []
         for i in range(3):
             ds = await dataset_factory(title=f"Paginated Dataset {i}")
@@ -940,7 +938,6 @@ class TestCertificatesByDatasetAPI:
         db_session.add_all(certs)
         await db_session.commit()
 
-        # Pedindo limite 2.
         response = await client.get(
             "/api/v1/certificates/by-dataset", params={"limit": 2, "page": 1}, headers=normal_user_token_headers
         )
@@ -948,11 +945,11 @@ class TestCertificatesByDatasetAPI:
         assert response.status_code == 200
         data = response.json()
 
-        assert data["total"] == 3  # O total de grupos é 3
-        assert len(data["items"]) == 2  # Mas limitamos a 2 grupos nesta página
+        assert data["total"] == 3
+        assert len(data["items"]) == 2
 
     async def test_group_certificates_empty_state(self, client, normal_user_token_headers):
-        """Garante que a rota não quebra se o usuário não tiver nenhum certificado."""
+        """Ensures that the route does not break if the user has no certificates."""
         response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
         assert response.status_code == 200
         assert response.json()["total"] == 0
@@ -961,12 +958,11 @@ class TestCertificatesByDatasetAPI:
     async def test_group_certificates_isolation_between_users(
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
     ):
-        """Garante que um usuário jamais veja os grupos de certificados de outro usuário."""
+        """Ensures that a user never sees the certificate groups of another user."""
         from app.models.certificate import Certificate
         from app.models.user import User, UserRole
         from app.core.security import get_password_hash
 
-        # 1. Cria o certificado do usuário logado (test_user)
         ds_logged_user = await dataset_factory(title="Dataset do Usuario Logado", uploaded_by_user_id=test_user.id)
         c_logged = Certificate(
             certificate_type="ANONYMIZATION",
@@ -978,7 +974,6 @@ class TestCertificatesByDatasetAPI:
         )
         db_session.add(c_logged)
 
-        # 2. Cria um segundo usuário (intruso) e o certificado dele
         intruder = User(
             email="intruder_group@test.com",
             first_name="Intruder",
@@ -1005,17 +1000,14 @@ class TestCertificatesByDatasetAPI:
         db_session.add(c_intruder)
         await db_session.commit()
 
-        # 3. O usuário logado faz a requisição
         response = await client.get("/api/v1/certificates/by-dataset", headers=normal_user_token_headers)
 
         assert response.status_code == 200
         data = response.json()
 
-        # Só pode retornar 1 grupo (o do usuário logado)
         assert data["total"] == 1
         assert data["items"][0]["dataset_name"] == "Dataset do Usuario Logado"
 
-        # Garante que o identificador do intruso não vazou em nenhum lugar do JSON
         response_text = response.text
         assert "grp-intruder" not in response_text
         assert "Dataset do Intruso" not in response_text
@@ -1024,8 +1016,7 @@ class TestCertificatesByDatasetAPI:
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
     ):
         """
-        Garante que o agrupamento em memória (baseado em dicionários Python)
-        não quebra com strings maliciosas (HTML) ou caracteres Unicode (emojis/CJK).
+        Ensures that in-memory grouping (based on Python dictionaries) does not break with malicious strings (HTML) or Unicode characters (emojis/CJK).
         """
         from app.models.certificate import Certificate
 
@@ -1071,15 +1062,11 @@ class TestCertificatesByDatasetAPI:
         response = await client.get("/api/v1/certificates/by-dataset")
         assert response.status_code == 401
 
-
-
-
-
     async def test_group_certificates_single_orphan_grouping(
         self, client, normal_user_token_headers, db_session, test_user
     ):
         """
-    Ensures that an anonymization certificate and a deletion certificate for the SAME deleted dataset (dataset_id=None) are correctly grouped together into a single group in the response.
+        Ensures that an anonymization certificate and a deletion certificate for the SAME deleted dataset (dataset_id=None) are correctly grouped together into a single group in the response.
         """
         from app.models.certificate import Certificate
 
@@ -1108,31 +1095,13 @@ class TestCertificatesByDatasetAPI:
         assert response.status_code == 200
         data = response.json()
 
-        # Garante que formou exatamente 1 grupo
         assert data["total"] == 1
         items = data["items"]
-        
+
         assert items[0]["dataset_id"] is None
         assert items[0]["dataset_name"] == "Único Deletado"
         assert items[0]["anonymization_certificate"]["certificate_identifier"] == "grp-single-1"
         assert items[0]["deletion_certificate"]["certificate_identifier"] == "grp-single-2"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     async def test_group_certificates_multiple_orphans_same_name_isolation(
         self, client, normal_user_token_headers, db_session, test_user
@@ -1142,7 +1111,6 @@ class TestCertificatesByDatasetAPI:
         """
         from app.models.certificate import Certificate
 
-        # "Dataset" 1 (Deletado) - 2 certificados
         c1_anon = Certificate(
             certificate_type="ANONYMIZATION",
             dataset_id=None,
@@ -1160,7 +1128,6 @@ class TestCertificatesByDatasetAPI:
             owner_user_id=test_user.id,
         )
 
-        # "Dataset" 2 (Deletado) - Também chamado "Gêmeo Deletado"
         c2_anon = Certificate(
             certificate_type="ANONYMIZATION",
             dataset_id=None,
@@ -1186,44 +1153,14 @@ class TestCertificatesByDatasetAPI:
         assert response.status_code == 200
         data = response.json()
 
-        # O assert fundamental: Agora o sistema entende a diferença e devolve 2 grupos!
         assert data["total"] == 2
         items = data["items"]
         assert len(items) == 2
 
-        # Confirma que ambos os grupos são órfãos e têm o mesmo nome
         assert items[0]["dataset_name"] == "Gêmeo Deletado"
         assert items[1]["dataset_name"] == "Gêmeo Deletado"
         assert items[0]["dataset_id"] is None
         assert items[1]["dataset_id"] is None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     async def test_group_certificates_full_lifecycle(
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
@@ -1327,14 +1264,10 @@ class TestCertificatesByDatasetAPI:
         assert item4["anonymization_certificate"]["certificate_identifier"] == "cert-anon-life"
         assert item4["deletion_certificate"]["certificate_identifier"] == "cert-del-life"
 
-
-
-
-
     async def test_group_certificates_filter_by_dataset_name_partial(
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
     ):
-        """Garante que o filtro dataset_name aceita buscas parciais e case-insensitive."""
+        """Ensures that the dataset_name filter supports partial and case-insensitive searches."""
         from app.models.certificate import Certificate
 
         # Cria 3 datasets, dois com "Financeiro" no nome e um sem
@@ -1343,35 +1276,54 @@ class TestCertificatesByDatasetAPI:
         ds3 = await dataset_factory(title="Censo Demográfico", uploaded_by_user_id=test_user.id)
 
         certs = [
-            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds1.id, dataset_name=ds1.title, algorithm="dp", hash_sha256="h1", certificate_identifier="c1", owner_user_id=test_user.id),
-            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds2.id, dataset_name=ds2.title, algorithm="dp", hash_sha256="h2", certificate_identifier="c2", owner_user_id=test_user.id),
-            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds3.id, dataset_name=ds3.title, algorithm="dp", hash_sha256="h3", certificate_identifier="c3", owner_user_id=test_user.id),
+            Certificate(
+                certificate_type="ANONYMIZATION",
+                dataset_id=ds1.id,
+                dataset_name=ds1.title,
+                algorithm="dp",
+                hash_sha256="h1",
+                certificate_identifier="c1",
+                owner_user_id=test_user.id,
+            ),
+            Certificate(
+                certificate_type="ANONYMIZATION",
+                dataset_id=ds2.id,
+                dataset_name=ds2.title,
+                algorithm="dp",
+                hash_sha256="h2",
+                certificate_identifier="c2",
+                owner_user_id=test_user.id,
+            ),
+            Certificate(
+                certificate_type="ANONYMIZATION",
+                dataset_id=ds3.id,
+                dataset_name=ds3.title,
+                algorithm="dp",
+                hash_sha256="h3",
+                certificate_identifier="c3",
+                owner_user_id=test_user.id,
+            ),
         ]
         db_session.add_all(certs)
         await db_session.commit()
 
-        # O Marcello digita "financeiro" minúsculo e pela metade
         response = await client.get(
-            "/api/v1/certificates/by-dataset",
-            params={"dataset_name": "financeiro"},
-            headers=normal_user_token_headers
+            "/api/v1/certificates/by-dataset", params={"dataset_name": "financeiro"}, headers=normal_user_token_headers
         )
 
         assert response.status_code == 200
         data = response.json()
 
-        # Deve encontrar apenas os 2 datasets relacionados a financeiro
         assert data["total"] == 2
         returned_names = [item["dataset_name"] for item in data["items"]]
         assert "Relatório Financeiro 2026" in returned_names
         assert "Dados financeiros brutos" in returned_names
         assert "Censo Demográfico" not in returned_names
 
-
     async def test_group_certificates_order_by_dataset_name_desc(
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
     ):
-        """Garante que o Front-end consegue ordenar os grupos de forma descendente."""
+        """Ensures that the front-end can sort the groups in descending order."""
         from app.models.certificate import Certificate
 
         ds_a = await dataset_factory(title="Alfa Dataset", uploaded_by_user_id=test_user.id)
@@ -1379,18 +1331,41 @@ class TestCertificatesByDatasetAPI:
         ds_c = await dataset_factory(title="Zeta Dataset", uploaded_by_user_id=test_user.id)
 
         certs = [
-            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds_a.id, dataset_name=ds_a.title, algorithm="dp", hash_sha256="hA", certificate_identifier="cA", owner_user_id=test_user.id),
-            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds_b.id, dataset_name=ds_b.title, algorithm="dp", hash_sha256="hB", certificate_identifier="cB", owner_user_id=test_user.id),
-            Certificate(certificate_type="ANONYMIZATION", dataset_id=ds_c.id, dataset_name=ds_c.title, algorithm="dp", hash_sha256="hC", certificate_identifier="cC", owner_user_id=test_user.id),
+            Certificate(
+                certificate_type="ANONYMIZATION",
+                dataset_id=ds_a.id,
+                dataset_name=ds_a.title,
+                algorithm="dp",
+                hash_sha256="hA",
+                certificate_identifier="cA",
+                owner_user_id=test_user.id,
+            ),
+            Certificate(
+                certificate_type="ANONYMIZATION",
+                dataset_id=ds_b.id,
+                dataset_name=ds_b.title,
+                algorithm="dp",
+                hash_sha256="hB",
+                certificate_identifier="cB",
+                owner_user_id=test_user.id,
+            ),
+            Certificate(
+                certificate_type="ANONYMIZATION",
+                dataset_id=ds_c.id,
+                dataset_name=ds_c.title,
+                algorithm="dp",
+                hash_sha256="hC",
+                certificate_identifier="cC",
+                owner_user_id=test_user.id,
+            ),
         ]
         db_session.add_all(certs)
         await db_session.commit()
 
-        # O Marcello clica na setinha da tabela para ordenar por nome DECRESCENTE (Z -> A)
         response = await client.get(
             "/api/v1/certificates/by-dataset",
             params={"order_by": "dataset_name", "order": "desc"},
-            headers=normal_user_token_headers
+            headers=normal_user_token_headers,
         )
 
         assert response.status_code == 200
@@ -1399,7 +1374,6 @@ class TestCertificatesByDatasetAPI:
         assert data["total"] == 3
         items = data["items"]
 
-        # A ordem precisa ser exatamente Zeta, Beta, Alfa
         assert items[0]["dataset_name"] == "Zeta Dataset"
         assert items[1]["dataset_name"] == "Beta Dataset"
         assert items[2]["dataset_name"] == "Alfa Dataset"

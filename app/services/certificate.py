@@ -270,34 +270,33 @@ class CertificateService:
             return None, CertificateStatus.FAILURE
 
 
-
     async def list_certificates_grouped_by_dataset(
         self, options: QueryOptions, current_user, dataset_repository: DatasetRepository
     ) -> PaginatedResponse[DatasetCertificatesResponse]:
-        
-        # 1. "Rouba" os parâmetros do front-end e limpa do options para não quebrar o banco
+
+        # 1. Extract frontend parameters and remove them from options to avoid breaking the database query
         dataset_name_filter = options.filters.pop("dataset_name", None)
-        
+
         sort_field = options.sort_by or "dataset_name"
         is_desc = (options.order or "asc").lower() == "desc"
-        
-        # 2. Desativa a ordenação/paginação do BD (Precisamos de todos os dados crus para agrupar em memória)
+
+        # 2. Disable database sorting/pagination (we need all raw data to perform in-memory grouping)
         options.sort_by = "execution_timestamp"
         options.order = "asc"
-        
-        # Paginação controlada em memória para não estourar o banco
+
+        # In-memory pagination to avoid overloading the database
         original_limit = options.limit
         original_offset = options.offset
-        options.limit = 10000 
+        options.limit = 10000
         options.offset = 0
 
-        # Puxa TODOS os certificados cronologicamente
+        # Fetch ALL certificates in chronological order
         all_certificates = await self.repository.list_all_certificates_by_user(options, current_user.id)
 
         groups = {}
         dataset_ids_to_fetch = set()
 
-        # 3. Agrupa os certificados (Sistema anti-colisão)
+        # 3. Group certificates (collision-safe system)
         for cert in all_certificates:
             if cert.dataset_id:
                 group_key = cert.dataset_id
@@ -307,8 +306,12 @@ class CertificateService:
                     group_key = f"orphan:{cert.dataset_name}:{idx}"
                     if group_key not in groups:
                         break
-                    
-                    slot_key = "anonymization_certificate" if cert.certificate_type == CertificateType.ANONYMIZATION else "deletion_certificate"
+
+                    slot_key = (
+                        "anonymization_certificate"
+                        if cert.certificate_type == CertificateType.ANONYMIZATION
+                        else "deletion_certificate"
+                    )
                     if groups[group_key][slot_key] is not None:
                         idx += 1
                     else:
@@ -336,7 +339,7 @@ class CertificateService:
             elif cert.certificate_type == CertificateType.DELETION:
                 groups[group_key]["deletion_certificate"] = summary
 
-        # 4. Batch-fetch de datasets
+        # 4. Batch-fetch datasets
         if dataset_ids_to_fetch:
             datasets = await dataset_repository.get_datasets_by_ids(list(dataset_ids_to_fetch))
             dataset_map = {ds.id: ds for ds in datasets}
@@ -347,13 +350,13 @@ class CertificateService:
                     group["dataset_keywords"] = ds.keywords if ds.keywords else []
                     group["dataset_algorithm"] = ds.anonymization_algorithm
 
-        # 5. Filtro em memória (Busca parcial para o Front-end)
+        # 5. In-memory filtering (partial search for the frontend)
         grouped_list = list(groups.values())
         if dataset_name_filter:
             search_term = dataset_name_filter.lower()
             grouped_list = [g for g in grouped_list if search_term in g["dataset_name"].lower()]
 
-        # 6. Ordenação dinâmica em memória
+        # 6. Dynamic in-memory sorting
         def sort_key(group):
             if sort_field == "execution_timestamp":
                 cert = group["anonymization_certificate"] or group["deletion_certificate"]
@@ -363,7 +366,7 @@ class CertificateService:
 
         grouped_list.sort(key=sort_key, reverse=is_desc)
 
-        # 7. Paginação final baseada na ordem processada
+        # 7. Final pagination based on the processed order
         total = len(grouped_list)
         paginated_items = grouped_list[original_offset : original_offset + original_limit]
 

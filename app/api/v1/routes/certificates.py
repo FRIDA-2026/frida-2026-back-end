@@ -16,7 +16,7 @@ from app.repositories.dataset import DatasetRepository
 
 router = APIRouter()
 
-# --- Função auxiliar para Injeção de Dependência do Repository ---
+# --- Helper function for Repository Dependency Injection ---
 def get_dataset_repository(db: AsyncSession = Depends(get_db)) -> DatasetRepository:
     return DatasetRepository(db)
 
@@ -30,21 +30,18 @@ async def list_certificates(
     current_user: CurrentUser,
     certificate_service: CertificateServiceDep,
     query_options: QueryParamsDep,
-    page: int = Query(1, ge=1, description="Número da página"),
-    # The parameters below are here only for documentation in OpenAPI/Swagger.
-    # QueryParamsDep automatically captures all of them and inserts them into query_options.filters.
-    certificate_type: Optional[str] = Query(None, description="Filtra por tipo (ANONYMIZATION ou DELETION)"),
-    dataset_name: Optional[str] = Query(None, description="Busca por nome do dataset"),
-    algorithm: Optional[str] = Query(None, description="Filtra por método de anonimização"),
+    page: int = Query(1, ge=1, description="Page number"),
+    # The parameters below are here only for OpenAPI/Swagger documentation.
+    # QueryParamsDep automatically captures all of them and stores them in query_options.filters.
+    certificate_type: Optional[str] = Query(None, description="Filter by type (ANONYMIZATION or DELETION)"),
+    dataset_name: Optional[str] = Query(None, description="Search by dataset name"),
+    algorithm: Optional[str] = Query(None, description="Filter by anonymization algorithm"),
 ):
     query_options.filters.pop("page", None)
-    # convert page number to offset for pagination
+    # Convert page number to offset for pagination
     query_options.offset = (page - 1) * query_options.limit
 
     return await certificate_service.list_certificates_by_user(query_options, current_user)
-
-
-
 
 
 @router.get(
@@ -57,27 +54,24 @@ async def list_certificates_by_dataset(
     certificate_service: CertificateServiceDep,
     query_options: QueryParamsDep,
     dataset_repo: DatasetRepository = Depends(get_dataset_repository),
-    page: int = Query(1, ge=1, description="Número da página"),
-    dataset_name: Optional[str] = Query(None, description="Filtra por nome do dataset (busca parcial)"),
-    order_by: Optional[str] = Query(None, description="Campo de ordenação"),
-    order: Optional[str] = Query(None, description="asc ou desc")
+    page: int = Query(1, ge=1, description="Page number"),
+    # The parameters below are here only for OpenAPI/Swagger documentation.
+    # QueryParamsDep automatically captures all of them and stores them in query_options.filters.
+    dataset_name: Optional[str] = Query(None, description="Filter by dataset name (partial match)"),
+    order_by: Optional[str] = Query(None, description="Sort field"),
+    order: Optional[str] = Query(None, description="asc or desc")
 ):
-    """Returns the certificates grouped by dataset."""
+    """Returns certificates grouped by dataset."""
     query_options.filters.pop("page", None)
     query_options.offset = (page - 1) * query_options.limit
 
-    # Salva o Front-end: Retira o 'order_by' dos filtros de coluna e joga pro lugar certo
+    # Frontend compatibility: move 'order_by' from column filters to the proper sorting field.
     if "order_by" in query_options.filters:
         query_options.sort_by = query_options.filters.pop("order_by")
     if "order" in query_options.filters:
         query_options.order = query_options.filters.pop("order")
 
     return await certificate_service.list_certificates_grouped_by_dataset(query_options, current_user, dataset_repo)
-
-
-
-
-
 
 
 @router.get(
