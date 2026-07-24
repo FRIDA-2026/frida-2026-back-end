@@ -9,6 +9,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      ACCESS_TOKEN_SECRET_KEY: test-key
+      REFRESH_TOKEN_SECRET_KEY: test-key
+      EMAIL_TOKEN_SECRET_KEY: test-key
+      DB: dummy
+      DB_USER: dummy
+      DB_PASSWORD: dummy
+      DB_HOST: localhost
     steps:
       - uses: actions/checkout@v4
 
@@ -23,8 +31,6 @@ jobs:
           restore-keys: uv-${{ runner.os }}-
 
       - run: uv sync --dev
-
-      - run: cp .env.test .env
 
       - run: uv run ruff check .
 
