@@ -16,25 +16,32 @@ from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.core.database import SyncSessionLocal
 from app.models.dataset import Dataset
+from app.models.certificate import Certificate
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
 
 def _live_paths() -> set[str]:
-    """Return the set of paths referenced by *any* dataset (including deleted)."""
+    """Return the set of paths referenced by *any* dataset or certificate (including deleted)."""
     with SyncSessionLocal() as db:
-        rows = db.execute(
+        dataset_rows = db.execute(
             select(Dataset.file_path, Dataset.image_url)
         ).fetchall()
+        cert_rows = db.execute(
+            select(Certificate.pdf_path)
+        ).fetchall()
     paths: set[str] = set()
-    for file_path, image_url in rows:
+    for file_path, image_url in dataset_rows:
         if file_path and os.path.exists(str(file_path)):
             paths.add(str(file_path))
         if image_url:
             image_path = str(settings.UPLOAD_DIR / image_url.split("/")[-1])
             if os.path.exists(image_path):
                 paths.add(image_path)
+    for (pdf_path,) in cert_rows:
+        if pdf_path and os.path.exists(str(pdf_path)):
+            paths.add(str(pdf_path))
     return paths
 
 
@@ -106,6 +113,14 @@ def cleanup_orphaned_files(self, dry_run: bool = False, min_age_seconds: int = 3
     processed_dir = settings.PROCESSED_DIR
     if processed_dir.exists():
         for entry in processed_dir.iterdir():
+            if entry.is_file() and _should_delete(str(entry)):
+                if _delete_if_ready(str(entry)):
+                    removed += 1
+
+    # --- CERTIFICATES_DIR: orphaned PDFs that no certificate references ---
+    cert_dir = settings.CERTIFICATES_DIR
+    if cert_dir.exists():
+        for entry in cert_dir.iterdir():
             if entry.is_file() and _should_delete(str(entry)):
                 if _delete_if_ready(str(entry)):
                     removed += 1

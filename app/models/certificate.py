@@ -72,9 +72,9 @@ class Certificate(BaseModel):
     
     pdf_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     
-    owner_user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id"),
-        nullable=False,
+    owner_user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
         index=True
     )
 

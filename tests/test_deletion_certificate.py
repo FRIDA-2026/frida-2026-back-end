@@ -112,6 +112,10 @@ async def test_pdf_states_what_the_deletion_certificate_attests(db_session, test
     assert cert.certificate_identifier in text
     assert CertificateService.DELETION_STATUS in text
     assert "2026-07-20" in text and "09:15" in text
+    # Canonical timestamp appears alongside the human-friendly one, so a
+    # verifier can reconstruct the hash input.
+    assert "2026-07-20T09:15:00+00:00" in text
+    assert "sha256sum" in text
 
 
 async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(

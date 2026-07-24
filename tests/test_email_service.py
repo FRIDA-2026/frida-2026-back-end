@@ -138,3 +138,17 @@ async def test_send_password_reset_email_not_configured(valid_email_settings):
 
     result = await EmailService.send_password_reset_email("reset@example.com", "token_reset_123", "John", "Doe")
     assert result is False
+
+
+@pytest.mark.asyncio
+async def test_broken_attachment_returns_false_not_exception(valid_email_settings):
+    """A missing or unreadable attachment file must be caught and return False,
+    not propagate an unhandled exception."""
+    result = await EmailService.send_certificate_email(
+        email_to="dono@example.com",
+        first_name="Ana",
+        last_name="Silva",
+        dataset_name="Censo 2026",
+        pdf_path="/nonexistent/certificate.pdf",
+    )
+    assert result is False

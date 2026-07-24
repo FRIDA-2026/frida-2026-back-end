@@ -169,6 +169,66 @@ async def test_admin_can_restore_soft_deleted_user(client: AsyncClient, test_use
     assert response.status_code == 200
     assert response.json()["message"] == "User account restored. Activation email sent."
 
+
+@pytest.mark.asyncio
+async def test_hard_delete_user_with_owned_datasets_and_certificates(client: AsyncClient, test_user):
+    """Permanently deleting a user must succeed even when they own datasets and
+    certificates. The FK constraints use ON DELETE SET NULL, so the related
+    rows survive with nulled user references."""
+    from app.models.dataset import Dataset, DatasetStatus
+    from app.models.certificate import Certificate, CertificateType, CertificateStatus
+
+    await promote_to_admin(test_user.id)
+    headers = await get_auth_headers(client)
+
+    async with async_session_test() as session:
+        target = await create_user(session, "ownertodelete@example.com", UserStatus.DELETED)
+        user_id = target.id
+
+        dataset = Dataset(
+            title="Dataset to orphan",
+            abstract="Abstract long enough to pass validation.",
+            description="Description",
+            keywords=["test", "keywords", "here"],
+            keywords_number=3,
+            owners_number=0,
+            uploaded_by_user_id=user_id,
+            is_deleted=False,
+            status=DatasetStatus.PROCESSED,
+        )
+        session.add(dataset)
+        await session.flush()
+
+        certificate = Certificate(
+            dataset_id=dataset.id,
+            dataset_name="Dataset to orphan",
+            certificate_type=CertificateType.ANONYMIZATION,
+            algorithm="differential_privacy",
+            hash_sha256="a" * 64,
+            certificate_identifier="test-cert-orphan",
+            owner_user_id=user_id,
+            status=CertificateStatus.COMPLETED,
+        )
+        session.add(certificate)
+        await session.commit()
+
+    response = await client.delete(f"/api/v1/users/{user_id}/permanent", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["message"] == "User account permanently deleted."
+
+    async with async_session_test() as session:
+        # User is gone
+        user_gone = await session.get(User, user_id)
+        assert user_gone is None
+        # Dataset still exists with nulled uploader
+        ds = await session.get(Dataset, dataset.id)
+        assert ds is not None
+        assert ds.uploaded_by_user_id is None
+        # Certificate still exists with nulled owner
+        cert = await session.get(Certificate, certificate.id)
+        assert cert is not None
+        assert cert.owner_user_id is None
+
 @pytest.mark.asyncio
 async def test_get_current_user_deleted_raises_exception(test_user):
     from datetime import datetime, timezone

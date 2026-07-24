@@ -47,28 +47,27 @@ class EmailService:
             logger.warning(f"Email service not configured. Skipping sending '{subject}' email.")
             return False
 
-        message = MessageSchema(
-            subject=subject,
-            recipients=[email_to],
-            template_body=template_body,
-            subtype=MessageType.html,
-            attachments=attachments or [],
-        )
-
         try:
+            message = MessageSchema(
+                subject=subject,
+                recipients=[email_to],
+                template_body=template_body,
+                subtype=MessageType.html,
+                attachments=attachments or [],
+            )
             fm = FastMail(EmailService._get_conf())
             await fm.send_message(message, template_name=template_name)
             return True
         except Exception:
             logger.exception(f"Failed to send '{subject}' email", extra={"email": email_to})
             return False
- 
+
     @staticmethod
     async def send_activation_email(email_to: str, token: str, first_name: str, last_name: str) -> bool:
 
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         activation_url = f"{frontend_url}/activate?token={token}"
- 
+
         return await EmailService._send_email(
             email_to=email_to,
             subject="Email Verification",
@@ -79,7 +78,7 @@ class EmailService:
                 "name": f"{first_name} {last_name}",
             }
         )
- 
+
     @staticmethod
     async def send_certificate_email(
         email_to: str,

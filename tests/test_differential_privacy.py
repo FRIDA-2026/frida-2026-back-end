@@ -71,11 +71,19 @@ class TestDifferentialPrivacyNumeric:
         out = result["salary"].to_list()
         assert all(1000 <= v <= 5000 for v in out)
 
-    def test_numeric_output_is_float(self):
-        """Perturbed numeric columns are returned as Float64."""
+    def test_numeric_output_respects_original_dtype(self):
+        """Perturbed numeric columns keep their original dtype (int stays int, float stays float)."""
+        df = _df_num({"age": [20, 30, 40, 50], "score": [1.5, 2.5, 3.5, 4.5]})
+        result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age", "score"])
+        assert result["age"].dtype == pl.Int64
+        assert result["score"].dtype == pl.Float64
+
+    def test_integer_output_is_whole_numbers(self):
+        """Integer columns are rounded to whole numbers after perturbation, not decimals."""
         df = _df_num({"age": [20, 30, 40, 50]})
         result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
-        assert result["age"].dtype == pl.Float64
+        for v in result["age"].to_list():
+            assert isinstance(v, int), f"Expected int, got {type(v).__name__}: {v}"
 
     def test_numeric_values_rounded_to_two_decimals(self):
         """Noisy numeric values are rounded to 2 decimal places."""

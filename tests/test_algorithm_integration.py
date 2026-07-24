@@ -9,6 +9,7 @@ import pytest
 from app.services.strategies.proportional import ProportionalMasking
 from app.services.strategies.structure_aware import StructureAwareMasking
 from app.services.strategies.k_anonymity import KAnonymityMasking
+import numpy as np
 from app.services.strategies.differential_privacy import DifferentialPrivacyMasking
 
 
@@ -231,7 +232,7 @@ class TestWideColumns:
 
     def test_differential_privacy_wide(self):
         df = _df(_DF_WIDE)
-        # Low epsilon with few unique values ensures perturbation
-        strategy = DifferentialPrivacyMasking(epsilon=0.5)
+        # Seeded RNG makes categorical randomised response deterministic.
+        strategy = DifferentialPrivacyMasking(epsilon=0.5, rng=np.random.default_rng(42))
         result = strategy.apply_dataframe(df, list(df.columns))
         _assert_columns_changed(result, df.columns, _DF_WIDE)

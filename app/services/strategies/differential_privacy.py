@@ -240,6 +240,11 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
         min/max), but public per-column ``bounds`` override them when supplied.
         The observed min/max is a data-dependent heuristic without a formal DP
         guarantee.
+
+        Preserves integer dtypes: if the input column is an integer type, the
+        perturbed result is rounded to whole numbers and cast back to the
+        original dtype. Rounding is valid DP post-processing, so the privacy
+        guarantee is unaffected.
         """
         floats = series.cast(pl.Float64)
 
@@ -259,7 +264,15 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
             self._laplace_noise(scale, series.len()),
             dtype=pl.Float64,
         )
-        return (clamped + noise).clip(lo, hi).round(2)
+        result = (clamped + noise).clip(lo, hi)
+
+        # ponytail: integer-preserving post-processing — round to whole number
+        # and cast back to the original dtype. Valid DP post-processing.
+        if series.dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64,
+                            pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
+            return result.round(0).cast(series.dtype)
+
+        return result.round(2)
 
     def _randomised_response(self, series: pl.Series, vals: list) -> pl.Series:
         """Perturb a categorical column with randomised response over ``vals``."""

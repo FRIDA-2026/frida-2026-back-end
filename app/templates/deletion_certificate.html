@@ -19,6 +19,10 @@
     <td>{{ deletion_timestamp }}</td>
   </tr>
   <tr>
+    <td bgcolor="#F7EEEE"><b>Canonical timestamp (for verification)</b></td>
+    <td><font face="courier" size="10">{{ canonical_timestamp }}</font></td>
+  </tr>
+  <tr>
     <td bgcolor="#F7EEEE"><b>Status</b></td>
     <td><b>{{ status }}</b></td>
   </tr>
@@ -33,5 +37,7 @@
 
 <hr>
 <p align="center"><font size="8" color="#7A869A"><i>Issued automatically by {{ platform_name }} when the dataset above was
-permanently deleted. The hash is computed over the dataset identifier, the deletion timestamp and the status,
-so recomputing it over those values must yield the digest above.</i></font></p>
+permanently deleted. The hash is computed over
+<font face="courier">&lt;dataset_id&gt;:&lt;canonical_timestamp&gt;:DELETED</font>
+so recomputing it must yield the digest above. Example:
+<br><font face="courier" size="9">echo -n "{{ dataset_id }}:{{ canonical_timestamp }}:{{ status }}" | sha256sum</font></i></font></p>

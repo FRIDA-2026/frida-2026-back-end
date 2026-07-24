@@ -49,7 +49,7 @@ class Dataset(BaseModel):
     keywords_number: Mapped[int] = mapped_column(nullable=False)
     owners_number: Mapped[int] = mapped_column(nullable=False)
     image_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
-    uploaded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    uploaded_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     is_deleted: Mapped[bool] = mapped_column(default=False, nullable=False)
     status: Mapped[DatasetStatus] = mapped_column(
         SQLAlchemyEnum(DatasetStatus, name="datasetstatus"), default=DatasetStatus.METADATA_ONLY, nullable=False
