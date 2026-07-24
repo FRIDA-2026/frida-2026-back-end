@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
-from app.core.database import get_db
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.api.v1.dependencies.auth import get_current_user
+from app.core.database import get_db
 from app.core.redis import redis_client
 
 router = APIRouter()
@@ -29,7 +30,7 @@ async def redis_health():
 @router.get("/protected-health")
 async def check_auth_health(current_user: str = Depends(get_current_user)):
     """
-    This route is used to test the requirement of a valid 
+    This route is used to test the requirement of a valid
     JWT 'Authorization: Bearer <token>' header.
     """
     return {"status": "ok", "user_subject": current_user}

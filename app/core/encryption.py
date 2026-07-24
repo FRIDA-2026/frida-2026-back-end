@@ -2,12 +2,12 @@ import io
 import logging
 import os
 import struct
-from typing import Iterator
+from collections.abc import Iterator
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app.core.redis import get_sync_redis, redis_client
 from app.core.config import settings
+from app.core.redis import get_sync_redis, redis_client
 
 logger = logging.getLogger(__name__)
 

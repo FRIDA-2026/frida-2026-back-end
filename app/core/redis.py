@@ -8,6 +8,7 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+
 class RedisClient:
     def __init__(self):
         self.client: redis.Redis | None = None
@@ -27,7 +28,7 @@ class RedisClient:
         if self.client is None:
             await self.connect()
         return self.client
-    
+
     async def is_rate_limited(self, action: str, identifier: str, expires: int = 60) -> bool:
         """
         Checks if a specific action is on cooldown for a given identifier (e.g., email).
@@ -40,12 +41,10 @@ class RedisClient:
             was_set = await client.set(key, "1", ex=expires, nx=True)
             return was_set is None
 
-        except Exception as e:
-            logger.error(
-                f"Redis error during rate limiting for action '{action}'. Failing open.", 
-                exc_info=True
-            )
+        except Exception:
+            logger.error(f"Redis error during rate limiting for action '{action}'. Failing open.", exc_info=True)
             return False
+
 
 redis_client = RedisClient()
 

@@ -1,14 +1,16 @@
 import polars as pl
-from app.services.strategies.base import MaskingStrategy, register_strategy
 from pydantic import BaseModel, Field
+
+from app.services.strategies.base import MaskingStrategy, register_strategy
+
 
 class StructureAwareParams(BaseModel):
     p: int = Field(ge=0)
     q: int = Field(ge=0)
 
+
 @register_strategy("structure_aware")
 class StructureAwareMasking(MaskingStrategy):
-
     params_schema = StructureAwareParams
 
     metadata = {
@@ -20,16 +22,16 @@ class StructureAwareMasking(MaskingStrategy):
                 "type": "int",
                 "required": True,
                 "description": "Number of characters to preserve at the beginning",
-                "constraints": {"ge": 0}
+                "constraints": {"ge": 0},
             },
             {
                 "name": "q",
                 "type": "int",
                 "required": True,
                 "description": "Number of characters to preserve at the end",
-                "constraints": {"ge": 0}
-            }
-        ]
+                "constraints": {"ge": 0},
+            },
+        ],
     }
 
     def __init__(self, p: int, q: int):
@@ -45,9 +47,9 @@ class StructureAwareMasking(MaskingStrategy):
         if self.p + self.q >= n:
             return value
 
-        suffix = value[-self.q:] if self.q > 0 else ""
-        return value[:self.p] + "*" * (n - self.p - self.q) + suffix
-    
+        suffix = value[-self.q :] if self.q > 0 else ""
+        return value[: self.p] + "*" * (n - self.p - self.q) + suffix
+
     def apply_expr(self, col: pl.Expr) -> pl.Expr:
         p, q = self.p, self.q
         col = col.cast(pl.Utf8)
@@ -57,10 +59,4 @@ class StructureAwareMasking(MaskingStrategy):
         mask = pl.lit("*").repeat_by(mask_len).list.join("")
         suffix = pl.when((q > 0) & (n >= q)).then(col.str.slice(-q)).otherwise(pl.lit(""))
 
-        return (
-            pl.when(n > (p + q))
-            .then(pl.concat_str([prefix, mask, suffix]))
-            .otherwise(col) 
-        )
-
-    
+        return pl.when(n > (p + q)).then(pl.concat_str([prefix, mask, suffix])).otherwise(col)

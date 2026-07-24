@@ -1,23 +1,27 @@
-from fastapi_mail import FastMail, MessageSchema, ConnectionConfig, MessageType
-from app.core.config import settings
-from pathlib import Path
 import logging
+from pathlib import Path
+
+from fastapi_mail import ConnectionConfig, FastMail, MessageSchema, MessageType
+
+from app.core.config import settings
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 logger = logging.getLogger(__name__)
 
+
 class EmailService:
- 
     @staticmethod
     def _is_configured() -> bool:
-        return all((
-            settings.MAIL_SERVER,
-            settings.MAIL_USERNAME,
-            settings.MAIL_PASSWORD,
-            settings.MAIL_FROM,
-        ))
- 
+        return all(
+            (
+                settings.MAIL_SERVER,
+                settings.MAIL_USERNAME,
+                settings.MAIL_PASSWORD,
+                settings.MAIL_FROM,
+            )
+        )
+
     @staticmethod
     def _get_conf() -> ConnectionConfig:
         return ConnectionConfig(
@@ -31,7 +35,7 @@ class EmailService:
             MAIL_SSL_TLS=settings.MAIL_SSL_TLS,
             USE_CREDENTIALS=settings.USE_CREDENTIALS,
             VALIDATE_CERTS=settings.VALIDATE_CERTS,
-            TEMPLATE_FOLDER=BASE_DIR / 'templates',
+            TEMPLATE_FOLDER=BASE_DIR / "templates",
         )
 
     @staticmethod
@@ -76,7 +80,7 @@ class EmailService:
                 "activation_url": activation_url,
                 "email": email_to,
                 "name": f"{first_name} {last_name}",
-            }
+            },
         )
 
     @staticmethod
@@ -136,7 +140,7 @@ class EmailService:
     async def send_password_reset_email(email_to: str, token: str, first_name: str, last_name: str) -> bool:
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         reset_url = f"{frontend_url}/recovery/reset-password?token={token}"
- 
+
         return await EmailService._send_email(
             email_to=email_to,
             subject="Password Reset",
@@ -145,5 +149,5 @@ class EmailService:
                 "reset_url": reset_url,
                 "email": email_to,
                 "name": f"{first_name} {last_name}",
-            }
+            },
         )

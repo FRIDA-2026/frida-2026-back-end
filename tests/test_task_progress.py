@@ -4,12 +4,11 @@ Verifies that progress and stage metadata are written and readable
 through the task status and active-task endpoints.
 """
 
-import uuid
-import pytest
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 
-from app.models.background_task import BackgroundTask, TaskStatus, TaskType
-from app.core.database import get_db
+import pytest
+
+from app.models.background_task import BackgroundTask, TaskStatus
 
 
 @pytest.fixture
@@ -22,7 +21,7 @@ def mock_celery():
 @pytest.fixture
 def small_csv():
     """Minimal valid CSV for upload."""
-    return ("name,age\nAlice,30\nBob,40\n").encode("utf-8")
+    return b"name,age\nAlice,30\nBob,40\n"
 
 
 # ── Progress writes ──────────────────────────────────────────────────
@@ -30,7 +29,12 @@ def small_csv():
 
 @pytest.mark.asyncio
 async def test_background_task_created_with_progress_zero(
-    client, test_user, db_dataset, normal_user_token_headers, small_csv, mock_celery,
+    client,
+    test_user,
+    db_dataset,
+    normal_user_token_headers,
+    small_csv,
+    mock_celery,
 ):
     """Submit anonymization → check task has progress=0 and stage=queued."""
     resp = await client.post(
@@ -64,7 +68,12 @@ async def test_background_task_created_with_progress_zero(
 
 @pytest.mark.asyncio
 async def test_task_progress_updates_persist(
-    client, test_user, db_dataset, normal_user_token_headers, small_csv, mock_celery,
+    client,
+    test_user,
+    db_dataset,
+    normal_user_token_headers,
+    small_csv,
+    mock_celery,
 ):
     """Submit → simulate Celery progress writes → verify via API."""
     resp = await client.post(
@@ -78,13 +87,12 @@ async def test_task_progress_updates_persist(
 
     # Use the test's database session factory from conftest
     from sqlalchemy import select
+
     from tests.conftest import async_session_test
 
     async def write_progress(progress, stage):
         async with async_session_test() as session:
-            result = await session.execute(
-                select(BackgroundTask).where(BackgroundTask.task_id == task_id)
-            )
+            result = await session.execute(select(BackgroundTask).where(BackgroundTask.task_id == task_id))
             task = result.scalar_one()
             meta = dict(task.meta_data or {})
             meta["progress"] = progress
@@ -126,7 +134,12 @@ async def test_task_progress_updates_persist(
 
 @pytest.mark.asyncio
 async def test_active_task_for_dataset(
-    client, test_user, db_dataset, normal_user_token_headers, small_csv, mock_celery,
+    client,
+    test_user,
+    db_dataset,
+    normal_user_token_headers,
+    small_csv,
+    mock_celery,
 ):
     """Submit → active-task endpoint returns the task_id."""
     resp = await client.post(
@@ -151,7 +164,9 @@ async def test_active_task_for_dataset(
 
 @pytest.mark.asyncio
 async def test_active_task_none_for_clean_dataset(
-    client, db_dataset, normal_user_token_headers,
+    client,
+    db_dataset,
+    normal_user_token_headers,
 ):
     """Dataset with no active task → returns task_id: null."""
     r = await client.get(

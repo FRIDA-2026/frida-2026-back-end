@@ -1,23 +1,23 @@
-import os
 import glob
+import os
 import uuid
-import numpy as np
-import pytest
-import polars as pl
 from unittest.mock import patch
+
+import numpy as np
+import polars as pl
+import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import ValidationError
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
+from app.core.config import settings
+from app.core.encryption import encrypt_chunk
+from app.schemas.anonymization import MaskingConfig
+from app.services.strategies.base import MaskingRegistry
 from app.services.strategies.differential_privacy import (
     DifferentialPrivacyMasking,
     DifferentialPrivacyParams,
 )
-from app.services.strategies.base import MaskingRegistry
-from app.schemas.anonymization import MaskingConfig
-from app.tasks.dataset import _apply_masking_eager, _apply_dataset_streaming
-from app.core.encryption import encrypt_chunk
-from app.core.config import settings
+from app.tasks.dataset import _apply_dataset_streaming, _apply_masking_eager
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +63,6 @@ def _df_num(data: dict) -> pl.DataFrame:
 
 
 class TestDifferentialPrivacyNumeric:
-
     def test_noisy_values_stay_within_column_range(self):
         """Laplace noise must be clipped back into the original [min, max]."""
         df = _df_num({"salary": [1000, 2000, 3000, 4000, 5000]})
@@ -117,12 +116,8 @@ class TestDifferentialPrivacyNumeric:
         df = _df_num({"x": values})
 
         # Same seeded uniforms for both, so only epsilon (the noise scale) differs.
-        low_priv = DifferentialPrivacyMasking(
-            epsilon=5.0, rng=np.random.default_rng(7)
-        ).apply_dataframe(df, ["x"])
-        high_priv = DifferentialPrivacyMasking(
-            epsilon=0.1, rng=np.random.default_rng(7)
-        ).apply_dataframe(df, ["x"])
+        low_priv = DifferentialPrivacyMasking(epsilon=5.0, rng=np.random.default_rng(7)).apply_dataframe(df, ["x"])
+        high_priv = DifferentialPrivacyMasking(epsilon=0.1, rng=np.random.default_rng(7)).apply_dataframe(df, ["x"])
 
         orig = df["x"].cast(pl.Float64)
         dist_low = (low_priv["x"] - orig).abs().mean()
@@ -135,9 +130,7 @@ class TestDifferentialPrivacyNumeric:
         regardless of the column's actual min/max.
         """
         df = _df_num({"x": [0.0, 25.0, 50.0, 75.0, 100.0]})
-        result = DifferentialPrivacyMasking(
-            epsilon=2.0, bounds={"x": (40.0, 60.0)}
-        ).apply_dataframe(df, ["x"])
+        result = DifferentialPrivacyMasking(epsilon=2.0, bounds={"x": (40.0, 60.0)}).apply_dataframe(df, ["x"])
         out = result["x"].to_list()
         assert all(40.0 <= v <= 60.0 for v in out)
 
@@ -147,9 +140,7 @@ class TestDifferentialPrivacyNumeric:
         public bounds — so noisy values can leave the observed [min, max].
         """
         df = _df_num({"x": [50.0] * 200})
-        result = DifferentialPrivacyMasking(
-            epsilon=0.5, bounds={"x": (0.0, 100.0)}
-        ).apply_dataframe(df, ["x"])
+        result = DifferentialPrivacyMasking(epsilon=0.5, bounds={"x": (0.0, 100.0)}).apply_dataframe(df, ["x"])
         out = result["x"].to_list()
         # A constant column would be untouched under the min/max fallback (no
         # range). With explicit bounds it gets real Laplace noise instead.
@@ -173,7 +164,6 @@ class TestDifferentialPrivacySecureRandomness:
 
 
 class TestDifferentialPrivacyCategorical:
-
     def test_output_values_drawn_from_original_domain(self):
         """Randomised response can only emit values already present in the column."""
         df = _df_str({"city": ["SP", "RJ", "BH", "SP", "RJ", "BH"] * 5})
@@ -192,7 +182,7 @@ class TestDifferentialPrivacyCategorical:
         cities = ["SP", "RJ", "BH", "POA", "REC"] * 200
         df = _df_str({"city": cities})
         result = DifferentialPrivacyMasking(epsilon=20.0).apply_dataframe(df, ["city"])
-        kept = sum(a == b for a, b in zip(cities, result["city"].to_list()))
+        kept = sum(a == b for a, b in zip(cities, result["city"].to_list(), strict=False))
         assert kept / len(cities) > 0.9
 
     def test_categorical_dtype_preserved(self):
@@ -203,7 +193,6 @@ class TestDifferentialPrivacyCategorical:
 
 
 class TestDifferentialPrivacyDataFrame:
-
     def test_raises_on_missing_column(self):
         df = _df_num({"age": [20, 30]})
         with pytest.raises(ValueError, match="columns not found"):
@@ -218,11 +207,11 @@ class TestDifferentialPrivacyDataFrame:
 
         strategy = DifferentialPrivacyMasking(epsilon=1.0)
         df = _df_str({"id": ["a", "b", "c", "d", "e"]})
-        with patch(
-            "app.services.strategies.differential_privacy.MAX_CATEGORICAL_CARDINALITY", 3
+        with (
+            patch("app.services.strategies.differential_privacy.MAX_CATEGORICAL_CARDINALITY", 3),
+            pytest.raises(HighCardinalityColumnException),
         ):
-            with pytest.raises(HighCardinalityColumnException):
-                strategy.apply_dataframe(df, ["id"])
+            strategy.apply_dataframe(df, ["id"])
 
     def test_row_count_preserved(self):
         df = _df_num({"age": [20, 30, 40, 50, 60]})
@@ -236,26 +225,29 @@ class TestDifferentialPrivacyDataFrame:
 
     def test_non_target_columns_untouched(self):
         """Columns outside the selected list must be left exactly as they were."""
-        df = _df_str({
-            "age": ["20", "30", "40", "50"],
-            "email": ["a@a.com", "b@b.com", "c@c.com", "d@d.com"],
-        })
+        df = _df_str(
+            {
+                "age": ["20", "30", "40", "50"],
+                "email": ["a@a.com", "b@b.com", "c@c.com", "d@d.com"],
+            }
+        )
         result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age"])
         assert result["email"].to_list() == ["a@a.com", "b@b.com", "c@c.com", "d@d.com"]
 
     def test_mixed_numeric_and_categorical_columns(self):
         """A single call perturbs numeric and categorical targets with the right mechanism."""
-        df = _df_str({
-            "age": ["20", "30", "40", "50", "60", "70"],
-            "city": ["SP", "RJ", "BH", "SP", "RJ", "BH"],
-        })
+        df = _df_str(
+            {
+                "age": ["20", "30", "40", "50", "60", "70"],
+                "city": ["SP", "RJ", "BH", "SP", "RJ", "BH"],
+            }
+        )
         result = DifferentialPrivacyMasking(epsilon=1.0).apply_dataframe(df, ["age", "city"])
         assert all(20.0 <= v <= 70.0 for v in result["age"].to_list())
         assert set(result["city"].to_list()) <= {"SP", "RJ", "BH"}
 
 
 class TestDifferentialPrivacyRegistry:
-
     def test_registered_under_correct_name(self):
         assert MaskingRegistry.get("differential_privacy") is DifferentialPrivacyMasking
 
@@ -301,13 +293,13 @@ class TestDifferentialPrivacyRegistry:
 
 
 class TestDifferentialPrivacyEndpoint:
-
     @pytest.mark.asyncio
     async def test_submit_returns_task_id(self, client, db_dataset, normal_user_token_headers):
         """POST /{id}/differential-privacy must return 200 with a task_id."""
-        with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
-             patch("app.services.anonymization.generate_and_store_key") as mock_key:
-
+        with (
+            patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain,
+            patch("app.services.anonymization.generate_and_store_key") as mock_key,
+        ):
             mock_key.return_value = os.urandom(32)
 
             file_content = b"name,age,city\nAlice,30,SP\nBob,45,RJ\nCarol,25,BH"
@@ -361,9 +353,10 @@ class TestDifferentialPrivacyEndpoint:
     @pytest.mark.asyncio
     async def test_submit_with_bounds(self, client, db_dataset, normal_user_token_headers):
         """A valid explicit-bounds request is accepted and dispatched."""
-        with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
-             patch("app.services.anonymization.generate_and_store_key") as mock_key:
-
+        with (
+            patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain,
+            patch("app.services.anonymization.generate_and_store_key") as mock_key,
+        ):
             mock_key.return_value = os.urandom(32)
 
             file_content = b"name,age,city\nAlice,30,SP\nBob,45,RJ\nCarol,25,BH"
@@ -450,17 +443,13 @@ class TestDifferentialPrivacyEndpoint:
 
 
 class TestDifferentialPrivacyTaskRouting:
-
     def test_eager_path_perturbs_numeric_within_range(self, tmp_path):
         """
         _apply_masking_eager must route differential privacy through the
         dataset-level path and produce a valid, full-size CSV.
         """
         csv = tmp_path / "test.csv"
-        csv.write_text(
-            "name,age,city\n"
-            "Alice,30,SP\nBob,45,RJ\nCarol,25,BH\nDave,60,SP\nEve,40,RJ\n"
-        )
+        csv.write_text("name,age,city\nAlice,30,SP\nBob,45,RJ\nCarol,25,BH\nDave,60,SP\nEve,40,RJ\n")
 
         strategy = DifferentialPrivacyMasking(epsilon=1.0)
         df = pl.read_csv(csv, infer_schema=False)
@@ -506,7 +495,7 @@ def _stream_stats(strategy, df, columns, n_batches):
     rows = df.height
     step = max(1, (rows + n_batches - 1) // n_batches)
     for start in range(0, rows, step):
-        strategy.update_stats(acc, df[start:start + step], columns)
+        strategy.update_stats(acc, df[start : start + step], columns)
     return strategy.finalize_stats(acc)
 
 
@@ -558,11 +547,11 @@ class TestDifferentialPrivacyStreamingHooks:
         strategy = DifferentialPrivacyMasking(epsilon=1.0)
         df = _df_str({"id": ["a", "b", "c", "d", "e"]})
 
-        with patch(
-            "app.services.strategies.differential_privacy.MAX_CATEGORICAL_CARDINALITY", 3
+        with (
+            patch("app.services.strategies.differential_privacy.MAX_CATEGORICAL_CARDINALITY", 3),
+            pytest.raises(HighCardinalityColumnException),
         ):
-            with pytest.raises(HighCardinalityColumnException):
-                _stream_stats(strategy, df, ["id"], n_batches=2)
+            _stream_stats(strategy, df, ["id"], n_batches=2)
 
     def test_apply_with_stats_numeric_within_global_range(self):
         strategy = DifferentialPrivacyMasking(epsilon=1.0)
@@ -586,14 +575,12 @@ class TestDifferentialPrivacyStreamingHooks:
         unchanged (not silently nulled), and nulls must stay null.
         """
         strategy = DifferentialPrivacyMasking(epsilon=1.0)
-        df = pl.DataFrame({"city": ["SP", "RJ", "UNKNOWN", None]}).with_columns(
-            pl.col("city").cast(pl.Utf8)
-        )
+        df = pl.DataFrame({"city": ["SP", "RJ", "UNKNOWN", None]}).with_columns(pl.col("city").cast(pl.Utf8))
         stats = {"city": {"numeric": False, "vals": ["SP", "RJ"]}}  # omits unknown
 
         out = strategy.apply_with_stats(df, ["city"], stats)["city"].to_list()
         assert out[2] == "UNKNOWN"  # out-of-domain value preserved, not nulled
-        assert out[3] is None       # null stays null
+        assert out[3] is None  # null stays null
         assert out[0] in {"SP", "RJ"} and out[1] in {"SP", "RJ"}
 
 
@@ -616,8 +603,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         enc_path = str(tmp_path / "data.csv.enc")
         _encrypt_csv_to_file(
             enc_path,
-            "name,age,city\n"
-            "Alice,30,SP\nBob,45,RJ\nCarol,25,BH\nDave,60,SP\nEve,40,RJ\n",
+            "name,age,city\nAlice,30,SP\nBob,45,RJ\nCarol,25,BH\nDave,60,SP\nEve,40,RJ\n",
             key,
         )
 

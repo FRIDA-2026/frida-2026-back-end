@@ -3,19 +3,20 @@ Algorithm integration tests — apply each algorithm to real CSV data
 and verify columns are actually anonymized (original data ≠ output).
 """
 
+import numpy as np
 import polars as pl
 import pytest
 
+from app.services.strategies.differential_privacy import DifferentialPrivacyMasking
+from app.services.strategies.k_anonymity import KAnonymityMasking
 from app.services.strategies.proportional import ProportionalMasking
 from app.services.strategies.structure_aware import StructureAwareMasking
-from app.services.strategies.k_anonymity import KAnonymityMasking
-import numpy as np
-from app.services.strategies.differential_privacy import DifferentialPrivacyMasking
-
 
 # ── Helpers ──────────────────────────────────────────────────────────
 
-_DF_CSV = "name,age,email\nAlice,30,alice@a.com\nBob,40,bob@b.com\nCarol,35,carol@c.com\nDave,30,dave@d.com\nEve,40,eve@e.com"
+_DF_CSV = (
+    "name,age,email\nAlice,30,alice@a.com\nBob,40,bob@b.com\nCarol,35,carol@c.com\nDave,30,dave@d.com\nEve,40,eve@e.com"
+)
 _DF_WIDE = "col_a,col_b,col_c\nabc,def,ghi\njkl,mno,pqr\nstu,vwx,yza"
 _DF_WIDE_CSV = _DF_WIDE
 
@@ -38,6 +39,7 @@ def _assert_columns_changed(df: pl.DataFrame, columns: list[str], original_csv: 
 
 # ── Proportional ─────────────────────────────────────────────────────
 
+
 class TestProportionalMasking:
     def test_single_column_email(self):
         df = _df(_DF_CSV)
@@ -54,10 +56,12 @@ class TestProportionalMasking:
     def test_multiple_columns(self):
         df = _df(_DF_CSV)
         strategy = ProportionalMasking(alpha=0.5)
-        result = df.with_columns([
-            strategy.apply_expr(pl.col("name")).alias("name"),
-            strategy.apply_expr(pl.col("email")).alias("email"),
-        ])
+        result = df.with_columns(
+            [
+                strategy.apply_expr(pl.col("name")).alias("name"),
+                strategy.apply_expr(pl.col("email")).alias("email"),
+            ]
+        )
         _assert_columns_changed(result, ["name", "email"])
 
     def test_empty_value_unchanged(self):
@@ -82,6 +86,7 @@ class TestProportionalMasking:
 
 # ── Structure-Aware ──────────────────────────────────────────────────
 
+
 class TestStructureAwareMasking:
     def test_single_column_email(self):
         df = _df(_DF_CSV)
@@ -99,10 +104,12 @@ class TestStructureAwareMasking:
         df = _df(_DF_CSV)
         # p=1 ensures even short names like "Bob" get masked
         strategy = StructureAwareMasking(p=1, q=1)
-        result = df.with_columns([
-            strategy.apply_expr(pl.col("name")).alias("name"),
-            strategy.apply_expr(pl.col("email")).alias("email"),
-        ])
+        result = df.with_columns(
+            [
+                strategy.apply_expr(pl.col("name")).alias("name"),
+                strategy.apply_expr(pl.col("email")).alias("email"),
+            ]
+        )
         _assert_columns_changed(result, ["name", "email"])
 
     def test_empty_value_unchanged(self):
@@ -120,6 +127,7 @@ class TestStructureAwareMasking:
 
 
 # ── K-Anonymity ──────────────────────────────────────────────────────
+
 
 class TestKAnonymityMasking:
     def test_single_qi_column(self):
@@ -158,6 +166,7 @@ class TestKAnonymityMasking:
 
 
 # ── Differential Privacy ─────────────────────────────────────────────
+
 
 class TestDifferentialPrivacyMasking:
     def test_single_numeric_column(self):
@@ -208,20 +217,21 @@ class TestDifferentialPrivacyMasking:
 
 # ── Wide columns ─────────────────────────────────────────────────────
 
+
 class TestWideColumns:
     """All algorithms should work with multiple columns."""
 
-    @pytest.mark.parametrize("strategy_cls,kwargs", [
-        (ProportionalMasking, {"alpha": 0.5}),
-        (StructureAwareMasking, {"p": 1, "q": 1}),
-    ])
+    @pytest.mark.parametrize(
+        "strategy_cls,kwargs",
+        [
+            (ProportionalMasking, {"alpha": 0.5}),
+            (StructureAwareMasking, {"p": 1, "q": 1}),
+        ],
+    )
     def test_column_level_wide(self, strategy_cls, kwargs):
         df = _df(_DF_WIDE)
         strategy = strategy_cls(**kwargs)
-        result = df.with_columns([
-            strategy.apply_expr(pl.col(c)).alias(c)
-            for c in df.columns
-        ])
+        result = df.with_columns([strategy.apply_expr(pl.col(c)).alias(c) for c in df.columns])
         _assert_columns_changed(result, df.columns, _DF_WIDE)
 
     def test_k_anonymity_wide(self):

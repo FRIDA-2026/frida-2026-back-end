@@ -1,33 +1,34 @@
+import contextlib
 import csv
 import io
 import itertools
-import polars as pl
-import os
 import logging
+import os
 import uuid
 
+import polars as pl
+from sqlalchemy import select
+
 from app.core.celery_app import celery_app
+from app.core.config import settings
+from app.core.database import SyncSessionLocal
+from app.core.encryption import DecryptedReader, decrypt_stream, destroy_key_sync, get_key_sync
 from app.core.exceptions import (
-    FileNotFoundException,
     ColumnsNotFoundException,
-    MalformedDatasetException,
     DatasetValidationException,
+    FileNotFoundException,
+    MalformedDatasetException,
 )
+from app.models.background_task import BackgroundTask, TaskStatus
+from app.models.dataset import Dataset, DatasetStatus
 from app.schemas.anonymization import MaskingConfig
 from app.services.strategies.base import (
+    DatasetMaskingStrategy,
     MaskingRegistry,
     MaskingStrategy,
-    DatasetMaskingStrategy,
     StreamableDatasetMaskingStrategy,
 )
-from app.services.strategies import proportional, structure_aware, k_anonymity, differential_privacy
-from app.core.database import SyncSessionLocal
-from app.core.config import settings
-from app.core.encryption import get_key_sync, destroy_key_sync, decrypt_stream, DecryptedReader
-from app.models.dataset import Dataset, DatasetStatus
-from app.models.background_task import BackgroundTask, TaskStatus
 from app.tasks.certificate import generate_certificate_for_dataset
-from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -75,13 +76,13 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
             "status": "validated",
             "dataset_id": dataset_id,
             "file_path": file_path,
-            "encryption_token": encryption_token, # pass the token on to the next task
+            "encryption_token": encryption_token,  # pass the token on to the next task
             "columns": columns,
             "file_size_mb": file_size_mb,
         }
 
     except FileNotFoundException as e:
-        logger.error(f"Dataset {dataset_id}: {str(e)}")
+        logger.error(f"Dataset {dataset_id}: {e!s}")
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
@@ -89,7 +90,7 @@ def process_dataset_task(self, dataset_id: int, file_path: str, encryption_token
         raise
 
     except Exception as e:
-        logger.error(f"Dataset {dataset_id}: Unexpected error during processing: {str(e)}", exc_info=True)
+        logger.error(f"Dataset {dataset_id}: Unexpected error during processing: {e!s}", exc_info=True)
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
@@ -128,7 +129,7 @@ def anonymize_and_persist_task(
                 "dataset_id": dataset_id,
                 "method": method,
                 "columns": columns,
-            }
+            },
         )
 
         config = MaskingConfig(method=method, params=params)
@@ -159,18 +160,24 @@ def anonymize_and_persist_task(
 
         def make_reporter():
             batch = [0]
+
             def report(count):
                 batch[0] = count
                 pct = 40 + min(50, int(50 * count / estimated_total))
                 _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=pct, stage="anonymizing")
+
             return report
 
         if is_large and is_streamable_dataset:
             logger.info(f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)")
-            output_path = _apply_dataset_streaming(file_path, key, columns, config, dataset_id, reporter=make_reporter())
+            output_path = _apply_dataset_streaming(
+                file_path, key, columns, config, dataset_id, reporter=make_reporter()
+            )
         elif is_large and not is_dataset_level:
             logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
-            output_path = _apply_masking_streaming(file_path, key, columns, config, dataset_id, reporter=make_reporter())
+            output_path = _apply_masking_streaming(
+                file_path, key, columns, config, dataset_id, reporter=make_reporter()
+            )
         else:
             # Single full decryption, streamed straight into Polars via the
             # file-like reader.
@@ -202,14 +209,14 @@ def anonymize_and_persist_task(
         _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result, progress=100, stage="complete")
 
     except ColumnsNotFoundException as e:
-        logger.error(f"Dataset {dataset_id}: Columns not found {str(e)}")
+        logger.error(f"Dataset {dataset_id}: Columns not found {e!s}")
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
 
     except Exception as e:
-        logger.error(f"Dataset {dataset_id}: Unexpected error during anonymization: {str(e)}", exc_info=True)
+        logger.error(f"Dataset {dataset_id}: Unexpected error during anonymization: {e!s}", exc_info=True)
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
@@ -228,6 +235,7 @@ def anonymize_and_persist_task(
 
 # Helpers
 
+
 def _read_csv_strict(reader, dataset_id: int, n_rows: int | None = None) -> pl.DataFrame:
     """
     Reads a CSV with Polars, converting its vague parser errors into a clear,
@@ -236,7 +244,7 @@ def _read_csv_strict(reader, dataset_id: int, n_rows: int | None = None) -> pl.D
     try:
         return pl.read_csv(reader, infer_schema=False, n_rows=n_rows)
     except pl.exceptions.ComputeError as e:
-        logger.error(f"Dataset {dataset_id}: Malformed CSV rejected: {str(e)}")
+        logger.error(f"Dataset {dataset_id}: Malformed CSV rejected: {e!s}")
         raise MalformedDatasetException(
             "The file is not a valid, consistent CSV: some rows have a different "
             "number of columns than the header. Please re-export the file with a "
@@ -286,14 +294,10 @@ def _apply_masking_streaming(
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    batches = _iter_decrypted_batches(
-        file_path, key, columns, normalize_nulls=False
-    )
+    batches = _iter_decrypted_batches(file_path, key, columns, normalize_nulls=False)
     return _stream_masked_batches_to_csv(
         batches,
-        lambda batch_df: batch_df.with_columns(
-            [strategy.apply_expr(pl.col(col)).alias(col) for col in columns]
-        ),
+        lambda batch_df: batch_df.with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns]),
         reporter=reporter,
     )
 
@@ -315,7 +319,7 @@ def _stream_masked_batches_to_csv(batches, transform, reporter: "callable | None
     try:
         first = next(iterator)
     except StopIteration:
-        raise MalformedDatasetException("The file is empty.")
+        raise MalformedDatasetException("The file is empty.") from None
 
     header = first[0]
     output_path = _build_output_path("anonymized")
@@ -333,13 +337,11 @@ def _stream_masked_batches_to_csv(batches, transform, reporter: "callable | None
                     reporter(batch_count)
 
             if not wrote_header:
-                schema = {name: pl.Utf8 for name in header}
+                schema = dict.fromkeys(header, pl.Utf8)
                 pl.DataFrame(schema=schema).write_csv(out, include_header=True)
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(output_path)
-        except OSError:
-            pass
         raise
 
     if not os.path.exists(output_path):
@@ -383,7 +385,7 @@ def _iter_decrypted_batches(
             return  # fully empty file (no header)
 
         _validate_columns(header, columns)
-        schema = {name: pl.Utf8 for name in header}
+        schema = dict.fromkeys(header, pl.Utf8)
 
         batch: list[list[str]] = []
         yielded = False
@@ -407,15 +409,13 @@ def _iter_decrypted_batches(
             yield header, None  # header only, no data rows
 
 
-
 def _build_batch_df(batch: list[list[str]], schema: dict, columns: list[str]) -> pl.DataFrame:
     """Builds a batch DataFrame, mapping the target columns' empty strings to null."""
     df = pl.DataFrame(batch, schema=schema, orient="row")
     if columns:
-        df = df.with_columns([
-            pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c)
-            for c in columns
-        ])
+        df = df.with_columns(
+            [pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c) for c in columns]
+        )
     return df
 
 
@@ -465,10 +465,7 @@ def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: Mask
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    lf = df.lazy().with_columns([
-        strategy.apply_expr(pl.col(col)).alias(col)
-        for col in columns
-    ])
+    lf = df.lazy().with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns])
 
     output_path = _build_output_path("anonymized")
     lf.collect().write_csv(output_path)
@@ -528,11 +525,10 @@ def _update_dataset_file_path_and_algorithm(dataset_id: int, new_file_path: str,
 def _reset_dataset_on_failure(dataset_id: int) -> None:
     """Reset dataset status to METADATA_ONLY so the detail page doesn't show a stuck progress bar."""
     from app.models.dataset import Dataset
+
     try:
         with SyncSessionLocal() as db:
-            dataset = db.execute(
-                select(Dataset).where(Dataset.id == dataset_id)
-            ).scalar_one_or_none()
+            dataset = db.execute(select(Dataset).where(Dataset.id == dataset_id)).scalar_one_or_none()
             if dataset:
                 dataset.status = "METADATA_ONLY"
                 db.commit()
@@ -560,9 +556,7 @@ def _update_task_status(
     try:
         logger.info(f"Updating task {task_id} status={status} progress={progress} stage={stage}")
         with SyncSessionLocal() as db:
-            task = db.execute(
-                select(BackgroundTask).where(BackgroundTask.task_id == task_id)
-            ).scalar_one_or_none()
+            task = db.execute(select(BackgroundTask).where(BackgroundTask.task_id == task_id)).scalar_one_or_none()
             if task is None:
                 logger.warning(f"BackgroundTask {task_id} not found for status update")
                 return

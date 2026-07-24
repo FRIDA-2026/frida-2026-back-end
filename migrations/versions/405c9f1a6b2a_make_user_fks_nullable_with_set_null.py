@@ -8,15 +8,16 @@ Revises: 8b9a12c4d9e0
 Create Date: 2026-07-23
 
 """
-from typing import Sequence, Union
+
+from collections.abc import Sequence
 
 from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "405c9f1a6b2a"
-down_revision: Union[str, Sequence[str], None] = "8b9a12c4d9e0"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = "8b9a12c4d9e0"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -27,24 +28,16 @@ def upgrade() -> None:
         # Drop auto-named FK constraints and re-create with ondelete SET NULL
 
         # datasets.uploaded_by_user_id
-        op.execute(
-            "ALTER TABLE datasets DROP CONSTRAINT IF EXISTS datasets_uploaded_by_user_id_fkey"
-        )
-        op.execute(
-            "ALTER TABLE datasets ALTER COLUMN uploaded_by_user_id DROP NOT NULL"
-        )
+        op.execute("ALTER TABLE datasets DROP CONSTRAINT IF EXISTS datasets_uploaded_by_user_id_fkey")
+        op.execute("ALTER TABLE datasets ALTER COLUMN uploaded_by_user_id DROP NOT NULL")
         op.execute(
             "ALTER TABLE datasets ADD CONSTRAINT datasets_uploaded_by_user_id_fkey "
             "FOREIGN KEY (uploaded_by_user_id) REFERENCES users(id) ON DELETE SET NULL"
         )
 
         # certificates.owner_user_id
-        op.execute(
-            "ALTER TABLE certificates DROP CONSTRAINT IF EXISTS certificates_owner_user_id_fkey"
-        )
-        op.execute(
-            "ALTER TABLE certificates ALTER COLUMN owner_user_id DROP NOT NULL"
-        )
+        op.execute("ALTER TABLE certificates DROP CONSTRAINT IF EXISTS certificates_owner_user_id_fkey")
+        op.execute("ALTER TABLE certificates ALTER COLUMN owner_user_id DROP NOT NULL")
         op.execute(
             "ALTER TABLE certificates ADD CONSTRAINT certificates_owner_user_id_fkey "
             "FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE SET NULL"
@@ -80,23 +73,15 @@ def downgrade() -> None:
 
     if dialect == "postgresql":
         # Restore original NOT NULL constraints without ondelete
-        op.execute(
-            "ALTER TABLE datasets DROP CONSTRAINT IF EXISTS datasets_uploaded_by_user_id_fkey"
-        )
-        op.execute(
-            "ALTER TABLE datasets ALTER COLUMN uploaded_by_user_id SET NOT NULL"
-        )
+        op.execute("ALTER TABLE datasets DROP CONSTRAINT IF EXISTS datasets_uploaded_by_user_id_fkey")
+        op.execute("ALTER TABLE datasets ALTER COLUMN uploaded_by_user_id SET NOT NULL")
         op.execute(
             "ALTER TABLE datasets ADD CONSTRAINT datasets_uploaded_by_user_id_fkey "
             "FOREIGN KEY (uploaded_by_user_id) REFERENCES users(id)"
         )
 
-        op.execute(
-            "ALTER TABLE certificates DROP CONSTRAINT IF EXISTS certificates_owner_user_id_fkey"
-        )
-        op.execute(
-            "ALTER TABLE certificates ALTER COLUMN owner_user_id SET NOT NULL"
-        )
+        op.execute("ALTER TABLE certificates DROP CONSTRAINT IF EXISTS certificates_owner_user_id_fkey")
+        op.execute("ALTER TABLE certificates ALTER COLUMN owner_user_id SET NOT NULL")
         op.execute(
             "ALTER TABLE certificates ADD CONSTRAINT certificates_owner_user_id_fkey "
             "FOREIGN KEY (owner_user_id) REFERENCES users(id)"

@@ -9,6 +9,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      ACCESS_TOKEN_SECRET_KEY: test-key
+      REFRESH_TOKEN_SECRET_KEY: test-key
+      EMAIL_TOKEN_SECRET_KEY: test-key
+      DB: dummy
+      DB_USER: dummy
+      DB_PASSWORD: dummy
+      DB_HOST: localhost
     steps:
       - uses: actions/checkout@v4
 
@@ -28,4 +36,10 @@ jobs:
 
       - run: uv run ruff format --check --diff .
 
-      - run: uv run pytest
+      - run: uv run pytest --cov --cov-report=term --cov-report=html
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: htmlcov/

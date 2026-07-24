@@ -1,7 +1,7 @@
 import os
 import time
-import pytest
-from app.tasks.cleanup import cleanup_orphaned_files, _is_too_recent
+
+from app.tasks.cleanup import _is_too_recent, cleanup_orphaned_files
 
 
 class TestIsTooRecent:
@@ -82,12 +82,8 @@ class TestOrphanCleanup:
 
         monkeypatch.setattr("app.tasks.cleanup._live_paths", lambda: set())
         monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", uploads)
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed"
-        )
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp"
-        )
+        monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed")
+        monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp")
         monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", tmp_path / "certificates")
         (tmp_path / "processed").mkdir()
         (tmp_path / "temp").mkdir()
@@ -107,12 +103,8 @@ class TestOrphanCleanup:
         recent.write_text("data")
 
         monkeypatch.setattr("app.tasks.cleanup._live_paths", lambda: set())
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.UPLOAD_DIR", tmp_path / "uploads"
-        )
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed"
-        )
+        monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", tmp_path / "uploads")
+        monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed")
         monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", temp)
         monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", tmp_path / "certificates")
         (tmp_path / "uploads").mkdir()
@@ -134,12 +126,8 @@ class TestOrphanCleanup:
 
         monkeypatch.setattr("app.tasks.cleanup._live_paths", lambda: set())
         monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", uploads)
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed"
-        )
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp"
-        )
+        monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed")
+        monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp")
         monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", tmp_path / "certificates")
         (tmp_path / "processed").mkdir()
         (tmp_path / "temp").mkdir()

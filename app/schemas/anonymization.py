@@ -1,54 +1,60 @@
 import json
-from pydantic import BaseModel, Field, ValidationError
-from typing import List, Any
+from typing import Any
+
 from fastapi import Form
+from pydantic import BaseModel, Field, ValidationError
 
 from app.core.exceptions import ValidationException
 
 EPSILON_MAX = 20.0
 
+
 class MaskingConfig(BaseModel):
     method: str
     params: dict[str, Any] = Field(default_factory=dict)
 
+
 class AnonymizationConfigRequest(BaseModel):
-    columns: List[str]
+    columns: list[str]
     algorithm: str
     params: dict[str, Any] = Field(default_factory=dict)
- 
+
+
 class ProportionalRequest(BaseModel):
-    columns: List[str]
+    columns: list[str]
     alpha: float
 
     @classmethod
-    def as_form(cls, columns: List[str] = Form(...), alpha: float = Form(...)):
+    def as_form(cls, columns: list[str] = Form(...), alpha: float = Form(...)):
         obj = cls.model_construct(
             columns=parse_form_columns(columns),
             alpha=alpha,
         )
         return obj
 
+
 class StructureAwareRequest(BaseModel):
-    columns: List[str]
+    columns: list[str]
     p: int
     q: int
 
     @classmethod
-    def as_form(cls, columns: List[str] = Form(...), p: int = Form(...), q: int = Form(...)):
+    def as_form(cls, columns: list[str] = Form(...), p: int = Form(...), q: int = Form(...)):
         return cls.model_construct(
             columns=parse_form_columns(columns),
             p=p,
             q=q,
         )
-    
+
+
 class KAnonymityRequest(BaseModel):
-    columns: List[str]
+    columns: list[str]
     k: int
- 
+
     @classmethod
     def as_form(
         cls,
-        columns: List[str] = Form(...),
+        columns: list[str] = Form(...),
         k: int = Form(...),
     ):
         return cls.model_construct(
@@ -56,8 +62,9 @@ class KAnonymityRequest(BaseModel):
             k=k,
         )
 
+
 class DifferentialPrivacyRequest(BaseModel):
-    columns: List[str]
+    columns: list[str]
     epsilon: float = Field(gt=0, le=EPSILON_MAX)
     # Optional public, data-independent bounds per numeric column.
     bounds: dict[str, tuple[float, float]] | None = None
@@ -65,7 +72,7 @@ class DifferentialPrivacyRequest(BaseModel):
     @classmethod
     def as_form(
         cls,
-        columns: List[str] = Form(...),
+        columns: list[str] = Form(...),
         epsilon: float = Form(...),
         bounds: str | None = Form(None),
     ):
@@ -99,7 +106,8 @@ class DifferentialPrivacyRequest(BaseModel):
                 ],
             ) from e
 
-def parse_form_columns(columns: List[str]) -> List[str]:
+
+def parse_form_columns(columns: list[str]) -> list[str]:
     if len(columns) == 1 and "," in columns[0]:
         return [c.strip() for c in columns[0].split(",") if c.strip()]
     return [c.strip() for c in columns if c.strip()]
