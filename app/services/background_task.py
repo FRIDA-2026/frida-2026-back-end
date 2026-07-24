@@ -1,6 +1,6 @@
-from app.repositories.background_task import BackgroundTaskRepository
-from app.models.background_task import TaskStatus
 from app.core.exceptions import EntityNotFoundException, PermissionDeniedException
+from app.models.background_task import TaskStatus
+from app.repositories.background_task import BackgroundTaskRepository
 
 
 class TaskService:

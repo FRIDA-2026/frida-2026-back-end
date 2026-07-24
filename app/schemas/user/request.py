@@ -1,6 +1,7 @@
-from pydantic import BaseModel, EmailStr, Field, field_validator, ValidationInfo
-from typing import Optional
 import re
+
+from pydantic import BaseModel, EmailStr, Field, ValidationInfo, field_validator
+
 
 def validate_password_strength(v: str) -> str:
     errors = []
@@ -19,21 +20,22 @@ def validate_password_strength(v: str) -> str:
 
     return v
 
+
 class UserCreate(BaseModel):
     email: EmailStr
     first_name: str = Field(..., min_length=2, max_length=50)
-    middle_name: Optional[str] = Field(None, max_length=50)
+    middle_name: str | None = Field(None, max_length=50)
     last_name: str = Field(..., min_length=2, max_length=50)
     password: str = Field(..., min_length=8, max_length=128)
     password_confirmation: str
     security_question: str = Field(..., min_length=5, max_length=255)
     security_answer: str = Field(..., min_length=2, max_length=128)
-    
+
     @field_validator("password")
     @classmethod
     def validate_password(cls, v: str) -> str:
         return validate_password_strength(v)
-    
+
     @field_validator("password_confirmation")
     @classmethod
     def validate_password_confirmation(cls, v: str, info: ValidationInfo) -> str:
@@ -42,25 +44,27 @@ class UserCreate(BaseModel):
             raise ValueError("Passwords do not match")
         return v
 
+
 class UserUpdate(BaseModel):
     model_config = {
         "extra": "forbid",
     }
 
-    first_name: Optional[str] = Field(None, min_length=2, max_length=50)
-    middle_name: Optional[str] = Field(None, min_length=2, max_length=50)
-    last_name: Optional[str] = Field(None, min_length=2, max_length=50)
+    first_name: str | None = Field(None, min_length=2, max_length=50)
+    middle_name: str | None = Field(None, min_length=2, max_length=50)
+    last_name: str | None = Field(None, min_length=2, max_length=50)
+
 
 class ChangePasswordRequest(BaseModel):
     old_password: str
     new_password: str = Field(..., min_length=8, max_length=128)
     new_password_confirmation: str
-    
+
     @field_validator("new_password")
     @classmethod
     def validate_password(cls, v: str) -> str:
         return validate_password_strength(v)
-    
+
     @field_validator("new_password_confirmation")
     @classmethod
     def validate_password_confirmation(cls, v: str, info: ValidationInfo) -> str:
@@ -68,20 +72,22 @@ class ChangePasswordRequest(BaseModel):
         if new_password is not None and v != new_password:
             raise ValueError("Passwords do not match")
         return v
- 
+
+
 class PasswordResetRequest(BaseModel):
     email: EmailStr
- 
+
+
 class PasswordResetConfirm(BaseModel):
     token: str
     new_password: str = Field(..., min_length=8, max_length=128)
     new_password_confirmation: str
- 
+
     @field_validator("new_password")
     @classmethod
     def validate_password(cls, v: str) -> str:
         return validate_password_strength(v)
- 
+
     @field_validator("new_password_confirmation")
     @classmethod
     def validate_password_confirmation(cls, v: str, info: ValidationInfo) -> str:

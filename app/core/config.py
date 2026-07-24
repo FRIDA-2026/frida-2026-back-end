@@ -1,12 +1,14 @@
 import os
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
 from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 env_suffix = os.getenv("APP_ENV", "")
 env_file_name = ".env.docker" if env_suffix == "docker" else ".env"
+
 
 class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
@@ -40,7 +42,7 @@ class Settings(BaseSettings):
     EMAIL_TOKEN_SECRET_KEY: str = Field(..., min_length=1)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080 # 7 days
+    REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days
     DEBUG: bool = False
     RUN_SEED_DATA: bool = False
 
@@ -67,17 +69,10 @@ class Settings(BaseSettings):
     DB_PORT: int = 5432
 
     @property
-    def DATABASE_URI(self) -> str:
-        return (
-            "postgresql+asyncpg://"
-            f"{self.DB_USER}:{self.DB_PASSWORD}"
-            f"@{self.DB_HOST}:{self.DB_PORT}/{self.DB}"
-        )
+    def DATABASE_URI(self) -> str:  # noqa: N802  # widely referenced as settings.DATABASE_URI
+        return f"postgresql+asyncpg://{self.DB_USER}:{self.DB_PASSWORD}@{self.DB_HOST}:{self.DB_PORT}/{self.DB}"
 
-    model_config = SettingsConfigDict(
-        case_sensitive=True, 
-        env_file=env_file_name,
-        extra="ignore"
-    )
+    model_config = SettingsConfigDict(case_sensitive=True, env_file=env_file_name, extra="ignore")
+
 
 settings = Settings()

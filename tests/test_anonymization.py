@@ -1,18 +1,18 @@
-import pytest
-import os
 import glob
+import os
 import uuid
-import polars as pl
 from unittest.mock import patch
+
+import polars as pl
+import pytest
 from pydantic import ValidationError
 
-from app.services.strategies.k_anonymity import KAnonymityMasking
-from app.services.strategies.base import MaskingRegistry
-from app.tasks.dataset import _apply_masking_columnwise
-from app.schemas.anonymization import MaskingConfig
-from app.tasks.dataset import _apply_masking_eager
-from app.services.strategies.k_anonymity import KAnonymityParams
 from app.core.config import settings
+from app.schemas.anonymization import MaskingConfig
+from app.services.strategies.base import MaskingRegistry
+from app.services.strategies.k_anonymity import KAnonymityMasking, KAnonymityParams
+from app.tasks.dataset import _apply_masking_columnwise, _apply_masking_eager
+
 
 @pytest.fixture(autouse=True)
 def cleanup_generated_files():
@@ -27,16 +27,13 @@ def cleanup_generated_files():
         except Exception:
             pass
 
-@pytest.mark.asyncio
-async def test_submit_anonymization_proportional(
-    client, 
-    test_user, 
-    db_dataset, 
-    normal_user_token_headers
-):
-    with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
-         patch("app.services.anonymization.generate_and_store_key") as mock_key:
 
+@pytest.mark.asyncio
+async def test_submit_anonymization_proportional(client, test_user, db_dataset, normal_user_token_headers):
+    with (
+        patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain,
+        patch("app.services.anonymization.generate_and_store_key") as mock_key,
+    ):
         mock_chain.return_value = "mock-task-id-123"
         mock_key.return_value = os.urandom(32)  # simulate AES key
 
@@ -48,22 +45,19 @@ async def test_submit_anonymization_proportional(
             f"/api/v1/anonymization/{db_dataset.id}/proportional",
             headers=normal_user_token_headers,
             files=files,
-            data=data
+            data=data,
         )
 
         assert response.status_code == 200
         assert "task_id" in response.json()
 
-@pytest.mark.asyncio
-async def test_submit_anonymization_structure_aware(
-    client, 
-    test_user, 
-    db_dataset, 
-    normal_user_token_headers
-):
-    with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
-         patch("app.services.anonymization.generate_and_store_key") as mock_key:
 
+@pytest.mark.asyncio
+async def test_submit_anonymization_structure_aware(client, test_user, db_dataset, normal_user_token_headers):
+    with (
+        patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain,
+        patch("app.services.anonymization.generate_and_store_key") as mock_key,
+    ):
         mock_chain.return_value = "mock-task-id-456"
         mock_key.return_value = os.urandom(32)
 
@@ -75,59 +69,56 @@ async def test_submit_anonymization_structure_aware(
             f"/api/v1/anonymization/{db_dataset.id}/structure-aware",
             headers=normal_user_token_headers,
             files=files,
-            data=data
+            data=data,
         )
 
         assert response.status_code == 200
         assert "task_id" in response.json()
 
+
 @pytest.mark.asyncio
 async def test_list_algorithms(client, normal_user_token_headers):
-    response = await client.get(
-        "/api/v1/anonymization/algorithms",
-        headers=normal_user_token_headers
-    )
+    response = await client.get("/api/v1/anonymization/algorithms", headers=normal_user_token_headers)
     assert response.status_code == 200
     data = response.json()
     names = [algo["name"] for algo in data]
     assert "proportional" in names
     assert "structure_aware" in names
 
+
 @pytest.mark.asyncio
 async def test_validate_config_endpoint(client, normal_user_token_headers):
     response = await client.post(
         "/api/v1/anonymization/anon/config",
         headers=normal_user_token_headers,
-        json={
-            "columns": ["email"],
-            "algorithm": "proportional",
-            "params": {"alpha": 0.8}
-        }
+        json={"columns": ["email"], "algorithm": "proportional", "params": {"alpha": 0.8}},
     )
     assert response.status_code == 200
     assert response.json()["message"] == "Configuration is valid."
+
 
 @pytest.mark.asyncio
 async def test_validate_config_invalid_params(client, normal_user_token_headers):
     response = await client.post(
         "/api/v1/anonymization/anon/config",
         headers=normal_user_token_headers,
-        json={
-            "columns": ["email"],
-            "algorithm": "proportional",
-            "params": {"alpha": 5.0} 
-        }
+        json={"columns": ["email"], "algorithm": "proportional", "params": {"alpha": 5.0}},
     )
     assert response.status_code == 400
     assert "alpha" in response.json()["error"]["details"][0]["field"]
 
+
 @pytest.mark.asyncio
-async def test_submit_anonymization_exceeds_max_size(client, test_user, db_dataset, normal_user_token_headers, monkeypatch):
+async def test_submit_anonymization_exceeds_max_size(
+    client, test_user, db_dataset, normal_user_token_headers, monkeypatch
+):
     """Test: upload larger than MAX_UPLOAD_SIZE_MB is rejected."""
     monkeypatch.setattr(settings, "MAX_UPLOAD_SIZE_MB", 0)  # reject anything > 0 bytes
 
-    with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
-         patch("app.services.anonymization.generate_and_store_key") as mock_key:
+    with (
+        patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain,
+        patch("app.services.anonymization.generate_and_store_key") as mock_key,
+    ):
         mock_chain.return_value = "mock-task-id-123"
         mock_key.return_value = os.urandom(32)
 
@@ -138,7 +129,7 @@ async def test_submit_anonymization_exceeds_max_size(client, test_user, db_datas
             f"/api/v1/anonymization/{db_dataset.id}/proportional",
             headers=normal_user_token_headers,
             files=files,
-            data=data
+            data=data,
         )
 
         assert response.status_code == 400
@@ -147,10 +138,9 @@ async def test_submit_anonymization_exceeds_max_size(client, test_user, db_datas
 
 @pytest.mark.asyncio
 async def test_anonymization_unauthorized(client, db_dataset):
-    response = await client.post(
-        f"/api/v1/anonymization/{db_dataset.id}/proportional"
-    )
+    response = await client.post(f"/api/v1/anonymization/{db_dataset.id}/proportional")
     assert response.status_code == 401
+
 
 #
 # KAnonymity tests
@@ -166,8 +156,8 @@ def _df_num(data: dict) -> pl.DataFrame:
     """Creates a DataFrame with native numeric values."""
     return pl.DataFrame(data)
 
-class TestKAnonymityCore:
 
+class TestKAnonymityCore:
     def test_single_categorical_value_unchanged(self):
         """A partition with a single categorical value must keep the label equal to the value."""
         df = _df_str({"city": ["SP", "SP", "SP"], "age": ["30", "30", "30"]})
@@ -180,10 +170,12 @@ class TestKAnonymityCore:
         When a categorical partition covers multiple values,
         the label must be the sorted values separated by '|'.
         """
-        df = _df_str({
-            "city": ["SP", "SP", "RJ", "RJ"],
-            "age":  ["30", "30", "40", "40"],
-        })
+        df = _df_str(
+            {
+                "city": ["SP", "SP", "RJ", "RJ"],
+                "age": ["30", "30", "40", "40"],
+            }
+        )
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["city"])
         # Mondrian can keep them separate or unify them depending on the span;
         # what matters is that each resulting value is either the original value
@@ -199,7 +191,7 @@ class TestKAnonymityCore:
         df = _df_str({"city": ["SP", "RJ", "BH", "SP"]})
         result = KAnonymityMasking(k=4).apply_dataframe(df, ["city"])
         unique_results = set(result["city"].to_list())
-        assert len(unique_results) == 1  
+        assert len(unique_results) == 1
         label = unique_results.pop()
         assert set(label.split("|")) == {"BH", "RJ", "SP"}
 
@@ -237,7 +229,6 @@ class TestKAnonymityCore:
         for val in result["age"].to_list():
             assert "|" not in val
 
-
     def test_row_order_preserved(self):
         """The original row order must be preserved in the output."""
         df = _df_num({"age": [50, 20, 35, 20], "salary": [1000, 2000, 1500, 2000]})
@@ -248,11 +239,13 @@ class TestKAnonymityCore:
 
     def test_non_qi_columns_untouched(self):
         """Columns outside the QI list must not be altered."""
-        df = _df_str({
-            "city":  ["SP", "SP", "RJ", "RJ"],
-            "age":   ["30", "30", "40", "40"],
-            "email": ["a@a.com", "b@b.com", "c@c.com", "d@d.com"],
-        })
+        df = _df_str(
+            {
+                "city": ["SP", "SP", "RJ", "RJ"],
+                "age": ["30", "30", "40", "40"],
+                "email": ["a@a.com", "b@b.com", "c@c.com", "d@d.com"],
+            }
+        )
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
         assert result["email"].to_list() == ["a@a.com", "b@b.com", "c@c.com", "d@d.com"]
 
@@ -283,35 +276,27 @@ class TestKAnonymityCore:
 
     def test_k2_minimum_partition_size(self):
         """No partition in the output should have fewer than k rows with the same QI label."""
-        df = _df_str({
-            "city": ["SP", "SP", "SP", "RJ", "RJ"],
-            "age":  ["30", "30", "30", "40", "40"],
-        })
+        df = _df_str(
+            {
+                "city": ["SP", "SP", "SP", "RJ", "RJ"],
+                "age": ["30", "30", "30", "40", "40"],
+            }
+        )
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["city", "age"])
 
-        counts = (
-            result
-            .group_by(["city", "age"])
-            .len()
-            .get_column("len")
-            .to_list()
-        )
+        counts = result.group_by(["city", "age"]).len().get_column("len").to_list()
         assert all(c >= 2 for c in counts)
 
     def test_k3_minimum_partition_size(self):
         """With k=3, every partition must have at least 3 rows with the same QI label."""
-        df = _df_str({
-            "city": ["SP", "SP", "SP", "RJ", "RJ", "RJ"],
-            "age":  ["30", "30", "30", "40", "40", "40"],
-        })
-        result = KAnonymityMasking(k=3).apply_dataframe(df, ["city", "age"])
-        counts = (
-            result
-            .group_by(["city", "age"])
-            .len()
-            .get_column("len")
-            .to_list()
+        df = _df_str(
+            {
+                "city": ["SP", "SP", "SP", "RJ", "RJ", "RJ"],
+                "age": ["30", "30", "30", "40", "40", "40"],
+            }
         )
+        result = KAnonymityMasking(k=3).apply_dataframe(df, ["city", "age"])
+        counts = result.group_by(["city", "age"]).len().get_column("len").to_list()
         assert all(c >= 3 for c in counts)
 
     def test_small_dataset_no_split(self):
@@ -322,10 +307,10 @@ class TestKAnonymityCore:
         df = _df_num({"age": [20, 40]})
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["age"])
         unique = set(result["age"].to_list())
-        assert len(unique) == 1 
+        assert len(unique) == 1
+
 
 class TestKAnonymityRegistry:
-
     def test_registered_under_correct_name(self):
         strategy_cls = MaskingRegistry.get("k_anonymity")
         assert strategy_cls is KAnonymityMasking
@@ -359,16 +344,15 @@ class TestKAnonymityRegistry:
         valid = KAnonymityParams(k=100)
         assert valid.k == 100
 
+
 class TestKAnonymityEndpoint:
-
     @pytest.mark.asyncio
-    async def test_submit_k_anonymity_returns_task_id(
-        self, client, db_dataset, normal_user_token_headers
-    ):
+    async def test_submit_k_anonymity_returns_task_id(self, client, db_dataset, normal_user_token_headers):
         """POST /{id}/k-anonymity must return 200 with a task_id."""
-        with patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain, \
-             patch("app.services.anonymization.generate_and_store_key") as mock_key:
-
+        with (
+            patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain,
+            patch("app.services.anonymization.generate_and_store_key") as mock_key,
+        ):
             mock_key.return_value = os.urandom(32)
 
             file_content = b"name,city,age,email\nAlice,SP,30,a@a.com\nBob,SP,30,b@b.com\nCarol,RJ,45,c@c.com"
@@ -390,9 +374,7 @@ class TestKAnonymityEndpoint:
         assert body["status"] == "PROCESSING"
 
     @pytest.mark.asyncio
-    async def test_submit_k_anonymity_invalid_k(
-        self, client, db_dataset, normal_user_token_headers
-    ):
+    async def test_submit_k_anonymity_invalid_k(self, client, db_dataset, normal_user_token_headers):
         """k=1 must be rejected with 400 before processing the file."""
         file_content = b"name,city\nAlice,SP"
         files = {"file": ("test.csv", file_content, "text/csv")}
@@ -460,8 +442,8 @@ class TestKAnonymityEndpoint:
         names = [a["name"] for a in response.json()]
         assert "k_anonymity" in names
 
-class TestKAnonymityTaskRouting:
 
+class TestKAnonymityTaskRouting:
     def test_eager_path_numeric_range_generalisation(self, tmp_path):
         """
         _apply_masking_eager must apply k-anonymity correctly on a real CSV.
@@ -475,7 +457,7 @@ class TestKAnonymityTaskRouting:
         strategy = KAnonymityMasking(k=2)
         df = pl.read_csv(csv, infer_schema=False)
         output_path = _apply_masking_eager(df, ["city", "age"], strategy)
- 
+
         result = pl.read_csv(output_path)
 
         assert len(result) == 3
@@ -495,24 +477,14 @@ class TestKAnonymityTaskRouting:
         With k=2, each (city, age) group in the output must have >= 2 rows.
         """
         csv = tmp_path / "test.csv"
-        csv.write_text(
-            "name,city,age\n"
-            "Alice,SP,30\nBob,SP,30\n"
-            "Carol,RJ,40\nDave,RJ,40\n"
-        )
+        csv.write_text("name,city,age\nAlice,SP,30\nBob,SP,30\nCarol,RJ,40\nDave,RJ,40\n")
 
         strategy = KAnonymityMasking(k=2)
         df = pl.read_csv(csv, infer_schema=False)
         output_path = _apply_masking_eager(df, ["city", "age"], strategy)
         result = pl.read_csv(output_path)
 
-        counts = (
-            result
-            .group_by(["city", "age"])
-            .len()
-            .get_column("len")
-            .to_list()
-        )
+        counts = result.group_by(["city", "age"]).len().get_column("len").to_list()
         assert all(c >= 2 for c in counts)
 
     def test_streaming_path_still_works_for_column_strategy(self, tmp_path):
@@ -526,115 +498,103 @@ class TestKAnonymityTaskRouting:
         config = MaskingConfig(method="proportional", params={"alpha": 0.5})
         df = pl.read_csv(csv, infer_schema=False)
         output_path = _apply_masking_columnwise(df, ["email"], config)
- 
+
         result = pl.read_csv(output_path)
         assert result["email"][0] != "test@example.com"
         assert "*" in result["email"][0]
 
     def test_no_rows_are_lost(self):
-        df = pl.DataFrame({
-            "idade": [20, 30, None, 40, 50],
-            "cidade": ["A", "B", None, "A", "C"],
-            "id": [1, 2, 3, 4, 5],
-        })
-
-        result = KAnonymityMasking(k=2).apply_dataframe(
-            df,
-            ["idade", "cidade"]
+        df = pl.DataFrame(
+            {
+                "idade": [20, 30, None, 40, 50],
+                "cidade": ["A", "B", None, "A", "C"],
+                "id": [1, 2, 3, 4, 5],
+            }
         )
+
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["idade", "cidade"])
 
         assert sorted(result["id"].to_list()) == [1, 2, 3, 4, 5]
 
     def test_try_other_columns_when_best_split_fails(self):
-        df = pl.DataFrame({
-            "idade": [20, 20, 20, 20, 20, 100],
-            "cidade": ["A", "A", "B", "B", "C", "C"],
-        })
-
-        result = KAnonymityMasking(k=2).apply_dataframe(
-            df,
-            ["idade", "cidade"]
+        df = pl.DataFrame(
+            {
+                "idade": [20, 20, 20, 20, 20, 100],
+                "cidade": ["A", "A", "B", "B", "C", "C"],
+            }
         )
+
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["idade", "cidade"])
 
         assert len(result) == len(df)
 
     def test_all_null_numeric_column(self):
-        df = pl.DataFrame({
-            "idade": [None, None, None, None],
-        })
-
-        result = KAnonymityMasking(k=2).apply_dataframe(
-            df,
-            ["idade"]
+        df = pl.DataFrame(
+            {
+                "idade": [None, None, None, None],
+            }
         )
+
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["idade"])
 
         assert len(result) == 4
 
     def test_partition_stops_when_size_is_less_than_2k(self):
-        df = pl.DataFrame({
-            "idade": [20, 30, 40],
-        })
-
-        result = KAnonymityMasking(k=2).apply_dataframe(
-            df,
-            ["idade"]
+        df = pl.DataFrame(
+            {
+                "idade": [20, 30, 40],
+            }
         )
+
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["idade"])
 
         assert len(result) == 3
 
     def test_every_equivalence_class_has_at_least_k_records(self):
-        df = pl.DataFrame({
-            "idade": [20, 21, 22, 23, 50, 51, 52, 53],
-        })
+        df = pl.DataFrame(
+            {
+                "idade": [20, 21, 22, 23, 50, 51, 52, 53],
+            }
+        )
 
         k = 2
 
-        result = KAnonymityMasking(k=k).apply_dataframe(
-            df,
-            ["idade"]
-        )
+        result = KAnonymityMasking(k=k).apply_dataframe(df, ["idade"])
 
-        counts = (
-            result.group_by("idade")
-            .len()
-            .to_dicts()
-        )
+        counts = result.group_by("idade").len().to_dicts()
 
         assert all(row["len"] >= k for row in counts)
 
     def test_categorical_nulls_are_generalised(self):
-        df = pl.DataFrame({
-            "cidade": ["Fortaleza", None, "Caucaia", None],
-        })
-
-        result = KAnonymityMasking(k=2).apply_dataframe(
-            df,
-            ["cidade"]
+        df = pl.DataFrame(
+            {
+                "cidade": ["Fortaleza", None, "Caucaia", None],
+            }
         )
+
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["cidade"])
 
         assert len(result) == 4
 
     def test_numeric_nulls_are_preserved(self):
-        df = pl.DataFrame({
-            "idade": [20, None, 30, None],
-        })
-
-        result = KAnonymityMasking(k=2).apply_dataframe(
-            df,
-            ["idade"]
+        df = pl.DataFrame(
+            {
+                "idade": [20, None, 30, None],
+            }
         )
+
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["idade"])
 
         assert len(result) == 4
 
     def test_k_anonymity_preserves_row_count(self):
-        df = pl.DataFrame({
-            "idade": [20, 30, None, 40],
-            "cidade": ["A", "B", "A", None],
-        })
-
-        result = KAnonymityMasking(k=2).apply_dataframe(
-            df,
-            ["idade", "cidade"]
+        df = pl.DataFrame(
+            {
+                "idade": [20, 30, None, 40],
+                "cidade": ["A", "B", "A", None],
+            }
         )
+
+        result = KAnonymityMasking(k=2).apply_dataframe(df, ["idade", "cidade"])
 
         assert len(result) == len(df)

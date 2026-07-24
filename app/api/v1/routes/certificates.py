@@ -1,26 +1,28 @@
 import os
-from typing import Optional, Annotated
+from typing import Annotated
 
-from fastapi import APIRouter, Query, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies.auth import CurrentUser
+from app.api.v1.dependencies.database import get_db
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.services import CertificateServiceDep
-from app.api.v1.dependencies.database import get_db
-
+from app.repositories.dataset import DatasetRepository
 from app.schemas.certificate import CertificateResponse, DatasetCertificatesResponse
 from app.schemas.pagination import PaginatedResponse
-from app.repositories.dataset import DatasetRepository
 
 router = APIRouter()
+
 
 # --- Helper function for Repository Dependency Injection ---
 def get_dataset_repository(db: AsyncSession = Depends(get_db)) -> DatasetRepository:
     return DatasetRepository(db)
 
+
 DatasetRepositoryDep = Annotated[DatasetRepository, Depends(get_dataset_repository)]
+
 
 @router.get(
     "/",
@@ -34,9 +36,9 @@ async def list_certificates(
     page: int = Query(1, ge=1, description="Page number"),
     # The parameters below are here only for OpenAPI/Swagger documentation.
     # QueryParamsDep automatically captures all of them and stores them in query_options.filters.
-    certificate_type: Optional[str] = Query(None, description="Filter by type (ANONYMIZATION or DELETION)"),
-    dataset_name: Optional[str] = Query(None, description="Search by dataset name"),
-    algorithm: Optional[str] = Query(None, description="Filter by anonymization algorithm"),
+    certificate_type: str | None = Query(None, description="Filter by type (ANONYMIZATION or DELETION)"),
+    dataset_name: str | None = Query(None, description="Search by dataset name"),
+    algorithm: str | None = Query(None, description="Filter by anonymization algorithm"),
 ):
     query_options.filters.pop("page", None)
     # Convert page number to offset for pagination
@@ -58,13 +60,13 @@ async def list_certificates_by_dataset(
     page: int = Query(1, ge=1, description="Page number"),
     # The parameters below are here only for OpenAPI/Swagger documentation.
     # QueryParamsDep automatically captures all of them and stores them in query_options.filters.
-    dataset_name: Optional[str] = Query(None, description="Filter by dataset name (partial match)"),
-    order_by: Optional[str] = Query(None, description="Sort field"),
-    order: Optional[str] = Query(None, description="asc or desc")
+    dataset_name: str | None = Query(None, description="Filter by dataset name (partial match)"),
+    order_by: str | None = Query(None, description="Sort field"),
+    order: str | None = Query(None, description="asc or desc"),
 ):
     """
     Returns certificates grouped by dataset.
-    This endpoint supports grouping orphan certificates (deleted datasets) 
+    This endpoint supports grouping orphan certificates (deleted datasets)
     and handles in-memory pagination to ensure consistent group sizes.
     """
     query_options.filters.pop("page", None)
@@ -74,7 +76,7 @@ async def list_certificates_by_dataset(
     if "order_by" in query_options.filters:
         raw_sort = str(query_options.filters.pop("order_by")).strip().lower()
         query_options.sort_by = raw_sort
-        
+
     if "order" in query_options.filters:
         # Normalizes to lowercase and guarantees Literal['asc', 'desc']
         raw_order = str(query_options.filters.pop("order")).strip().lower()

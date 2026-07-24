@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -94,9 +94,7 @@ def _write_pdf(*, template_name: str, title: str, values: dict, output_path: str
     # Sanitize what goes into the layout, never the layout itself. Every value here
     # arrives from outside this module — user input, config, the database — while
     # the template's own markup is authored in-repo and stays untouched.
-    html = _template(template_name).render(
-        **{key: _sanitize(value) for key, value in values.items()}
-    )
+    html = _template(template_name).render(**{key: _sanitize(value) for key, value in values.items()})
 
     pdf = FPDF()
     pdf.set_title(title)
@@ -169,7 +167,7 @@ def generate_deletion_certificate_pdf(
         echo -n "<dataset_id>:<canonical_timestamp>:<status>" | sha256sum
     """
     # Same stripping the hash function does — second precision, ISO format, UTC.
-    canonical_ts = deletion_timestamp.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+    canonical_ts = deletion_timestamp.astimezone(UTC).replace(microsecond=0).isoformat()
 
     _write_pdf(
         template_name=DELETION_TEMPLATE_NAME,

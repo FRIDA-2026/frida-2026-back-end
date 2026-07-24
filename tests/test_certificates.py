@@ -12,24 +12,23 @@ do not exist yet. Implement in order:
 """
 
 import hashlib
-import pytest
-import socket
 import os
+import socket
 import subprocess
+from datetime import UTC, datetime, timedelta, timezone
+
 import asyncpg
-
+import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.security import get_password_hash
 from app.core.config import settings
+from app.core.security import get_password_hash
+from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.dataset import Dataset, DatasetStatus
 from app.models.user import User, UserRole, UserStatus
-from app.models.certificate import Certificate, CertificateType, CertificateStatus
 from app.services.hash import compute_deletion_hash
-
 from tests.conftest import async_session_test
-from datetime import datetime, timezone, timedelta
 
 # ── Local fixtures ────────────────────────────────────────────────────────────
 
@@ -46,18 +45,18 @@ async def dataset_factory(test_user):
     """Factory fixture that creates a dataset with sensible defaults."""
 
     async def _make(**kwargs):
-        defaults = dict(
-            title="Test Dataset",
-            abstract="This is a test dataset for testing purposes.",
-            description="A longer description for the test dataset.",
-            keywords=["test", "dataset", "certificate"],
-            keywords_number=3,
-            owners_number=0,
-            uploaded_by_user_id=test_user.id,
-            is_deleted=False,
-            status=DatasetStatus.METADATA_ONLY.value,
-            file_path=None,
-        )
+        defaults = {
+            "title": "Test Dataset",
+            "abstract": "This is a test dataset for testing purposes.",
+            "description": "A longer description for the test dataset.",
+            "keywords": ["test", "dataset", "certificate"],
+            "keywords_number": 3,
+            "owners_number": 0,
+            "uploaded_by_user_id": test_user.id,
+            "is_deleted": False,
+            "status": DatasetStatus.METADATA_ONLY.value,
+            "file_path": None,
+        }
         defaults.update(kwargs)
         async with async_session_test() as session:
             d = Dataset(**defaults)
@@ -153,8 +152,9 @@ class TestCertificateModel:
 
     async def test_deletion_cert_survives_dataset_delete(self, db_session, dataset_factory):
         """Certificate row persists after dataset is deleted (no FK cascade)."""
-        from app.models.certificate import Certificate
         from sqlalchemy import text
+
+        from app.models.certificate import Certificate
 
         await db_session.execute(text("PRAGMA foreign_keys=ON"))
 
@@ -420,8 +420,8 @@ class TestCertificatesAPI:
 
     async def test_download_certificate(self, client, normal_user_token_headers, db_session, dataset_factory):
         """GET /certificates/{id}/download returns certificate PDF file."""
+
         from app.models.certificate import Certificate
-        import os
 
         dataset = await dataset_factory()
 
@@ -451,10 +451,9 @@ class TestCertificatesAPI:
         self, client, normal_user_token_headers, db_session, dataset_factory
     ):
         """Cannot download another user's certificate (Returns 403 Forbidden)."""
-        from app.models.certificate import Certificate
-        from app.models.user import User
         from app.core.security import get_password_hash
-        from app.models.user import UserRole
+        from app.models.certificate import Certificate
+        from app.models.user import User, UserRole
 
         other_user = User(
             email="other@test.com",
@@ -517,9 +516,9 @@ class TestCertificatesAPI:
 
     async def test_get_certificate_forbidden(self, client, normal_user_token_headers, db_session, dataset_factory):
         """GET /certificates/{id} returns 403 for another user's certificate."""
+        from app.core.security import get_password_hash
         from app.models.certificate import Certificate
         from app.models.user import User, UserRole
-        from app.core.security import get_password_hash
 
         other_user = User(
             email="other_get@test.com",
@@ -644,7 +643,7 @@ class TestHashServices:
         """Tests that compute_deletion_hash is deterministic and correct."""
 
         dataset_id = 42
-        ts = datetime(2026, 7, 14, 13, 0, 0, tzinfo=timezone.utc)
+        ts = datetime(2026, 7, 14, 13, 0, 0, tzinfo=UTC)
         status = "PROCESSED"
 
         hash1 = compute_deletion_hash(dataset_id, ts, status)
@@ -817,7 +816,7 @@ class TestCertificatesByDatasetAPI:
     async def test_group_certificates_by_dataset_success(
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
     ):
-        """Ensure that the certificates are correctly grouped by dataset and that the batch fetch retrieves the keywords."""
+        """Certificates are correctly grouped by dataset and batch fetch retrieves keywords."""
         from app.models.certificate import Certificate
 
         # Dataset 1: Anonimization + Deletion
@@ -959,9 +958,9 @@ class TestCertificatesByDatasetAPI:
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
     ):
         """Ensures that a user never sees the certificate groups of another user."""
+        from app.core.security import get_password_hash
         from app.models.certificate import Certificate
         from app.models.user import User, UserRole
-        from app.core.security import get_password_hash
 
         ds_logged_user = await dataset_factory(title="Dataset do Usuario Logado", uploaded_by_user_id=test_user.id)
         c_logged = Certificate(
@@ -1016,7 +1015,7 @@ class TestCertificatesByDatasetAPI:
         self, client, normal_user_token_headers, db_session, dataset_factory, test_user
     ):
         """
-        Ensures that in-memory grouping (based on Python dictionaries) does not break with malicious strings (HTML) or Unicode characters (emojis/CJK).
+        In-memory grouping is safe against malicious strings (HTML) and Unicode (emojis/CJK).
         """
         from app.models.certificate import Certificate
 
@@ -1066,7 +1065,8 @@ class TestCertificatesByDatasetAPI:
         self, client, normal_user_token_headers, db_session, test_user
     ):
         """
-        Ensures that an anonymization certificate and a deletion certificate for the SAME deleted dataset (dataset_id=None) are correctly grouped together into a single group in the response.
+        Anonymization + deletion certs for same deleted dataset (dataset_id=None)
+        are grouped together into a single group.
         """
         from app.models.certificate import Certificate
 
@@ -1107,7 +1107,7 @@ class TestCertificatesByDatasetAPI:
         self, client, normal_user_token_headers, db_session, test_user
     ):
         """
-        If the user has TWO different datasets with the EXACT same name, and both are deleted (dataset_id=None), the system must separate them into two distinct groups, avoiding collision and overwriting of orphans.
+        Two deleted datasets with same name → separate groups, no collision/overwrite.
         """
         from app.models.certificate import Certificate
 
@@ -1172,8 +1172,9 @@ class TestCertificatesByDatasetAPI:
         3. Deletion Certificate is generated
         4. Dataset is deleted (Certificates become orphaned)
         """
-        from app.models.certificate import Certificate
         from sqlalchemy import text
+
+        from app.models.certificate import Certificate
 
         # Enables strict Foreign Key enforcement in the in-memory SQLite database
         # so that ON DELETE SET NULL works correctly during the test.

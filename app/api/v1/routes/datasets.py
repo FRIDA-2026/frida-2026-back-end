@@ -1,44 +1,44 @@
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
-from app.api.v1.dependencies.services import DatasetServiceDep
-from app.api.v1.dependencies.form_data import (
-    ValidatedImage,
-    UpdateImageDep
-)
 from app.api.v1.dependencies.auth import CurrentUser
+from app.api.v1.dependencies.form_data import UpdateImageDep, ValidatedImage
 from app.api.v1.dependencies.query_params import QueryParamsDep
-from app.schemas.dataset.request import DatasetCreate, DatasetUpdateJson
+from app.api.v1.dependencies.services import DatasetServiceDep
 from app.core.exceptions import DatasetValidationException
+from app.schemas.common import GenericMessage
+from app.schemas.dataset.request import DatasetCreate, DatasetDeleteRequest, DatasetUpdateJson
 from app.schemas.dataset.response import (
     DatasetGetResponse,
-    DatasetUploadImageResponse,
     DatasetPreviewResponse,
+    DatasetUploadImageResponse,
 )
 from app.schemas.pagination import PaginatedResponse
-from app.schemas.common import GenericMessage
-from app.schemas.dataset.request import DatasetDeleteRequest
 
 router = APIRouter()
 
-@router.get("/", response_model=PaginatedResponse[DatasetGetResponse], summary="List all datasets with pagination, filtering and sorting")
-async def list_datasets(
-    current_user: CurrentUser,
-    dataset_service: DatasetServiceDep,
-    query_options: QueryParamsDep
-):
+
+@router.get(
+    "/",
+    response_model=PaginatedResponse[DatasetGetResponse],
+    summary="List all datasets with pagination, filtering and sorting",
+)
+async def list_datasets(current_user: CurrentUser, dataset_service: DatasetServiceDep, query_options: QueryParamsDep):
     """
-    Lists all available datasets with pagination, filtering and sorting. By default, only non-deleted datasets are returned.
+    Lists all available datasets with pagination, filtering and sorting.
+    By default, only non-deleted datasets are returned.
     Any authenticated user can access this endpoint.
     """
     return await dataset_service.list_datasets(query_options, current_user)
 
 
-@router.get("/me", response_model=PaginatedResponse[DatasetGetResponse], summary="List my datasets with pagination, filtering and sorting")
+@router.get(
+    "/me",
+    response_model=PaginatedResponse[DatasetGetResponse],
+    summary="List my datasets with pagination, filtering and sorting",
+)
 async def list_my_datasets(
-    current_user: CurrentUser,
-    dataset_service: DatasetServiceDep,
-    query_options: QueryParamsDep
+    current_user: CurrentUser, dataset_service: DatasetServiceDep, query_options: QueryParamsDep
 ):
     """
     Lists only the datasets uploaded by the current user with pagination, filtering and sorting.
@@ -48,10 +48,7 @@ async def list_my_datasets(
 
 
 @router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="Get dataset by ID")
-async def get_dataset(
-    current_user: CurrentUser,
-    dataset_id: int, 
-    dataset_service: DatasetServiceDep):
+async def get_dataset(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
     """
     Retrieves a specific dataset by its ID.
     """
@@ -59,10 +56,7 @@ async def get_dataset(
 
 
 @router.post("/", response_model=DatasetGetResponse, summary="Create a new dataset")
-async def create_dataset(
-    current_user: CurrentUser,
-    dataset_in: DatasetCreate, 
-    dataset_service: DatasetServiceDep):
+async def create_dataset(current_user: CurrentUser, dataset_in: DatasetCreate, dataset_service: DatasetServiceDep):
     """
     Creates a new dataset with optional image and at least one owner.
     """
@@ -71,10 +65,7 @@ async def create_dataset(
 
 @router.post("/{dataset_id}/image", response_model=DatasetUploadImageResponse)
 async def upload_image(
-    current_user: CurrentUser,
-    dataset_id: int,
-    dataset_service: DatasetServiceDep, 
-    image_data: ValidatedImage
+    current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep, image_data: ValidatedImage
 ):
     """
     Uploads an image for the specified dataset.
@@ -85,12 +76,10 @@ async def upload_image(
     url = await dataset_service.upload_dataset_image(dataset_id, current_user, content, extension)
     return DatasetUploadImageResponse(image_url=url)
 
+
 @router.put("/{dataset_id}", response_model=DatasetGetResponse, summary="Update dataset data (JSON)")
 async def update_dataset_data(
-    current_user: CurrentUser,
-    dataset_id: int,
-    dataset_in: DatasetUpdateJson,
-    dataset_service: DatasetServiceDep
+    current_user: CurrentUser, dataset_id: int, dataset_in: DatasetUpdateJson, dataset_service: DatasetServiceDep
 ):
     """
     Updates dataset data via JSON body (title, abstract, description, keywords, owners).
@@ -101,10 +90,7 @@ async def update_dataset_data(
 
 @router.put("/{dataset_id}/image", response_model=DatasetUploadImageResponse)
 async def update_dataset_image(
-    current_user: CurrentUser,
-    dataset_id: int,
-    dataset_service: DatasetServiceDep,
-    image_data: UpdateImageDep
+    current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep, image_data: UpdateImageDep
 ):
     """
     Updates the image for the specified dataset. Accepts image files in form-data format.
@@ -119,10 +105,7 @@ async def update_dataset_image(
 
 @router.delete("/{dataset_id}", response_model=GenericMessage, summary="Permanently delete a dataset")
 async def delete_dataset(
-    current_user: CurrentUser,
-    dataset_id: int,
-    confirmation: DatasetDeleteRequest,
-    dataset_service: DatasetServiceDep
+    current_user: CurrentUser, dataset_id: int, confirmation: DatasetDeleteRequest, dataset_service: DatasetServiceDep
 ):
     """
     Permanently deletes a dataset after verifying the user's password.
@@ -137,30 +120,18 @@ async def delete_dataset(
 
 
 @router.get("/{dataset_id}/download", summary="Download a processed dataset")
-async def download_dataset(
-    current_user: CurrentUser,
-    dataset_id: int,
-    dataset_service: DatasetServiceDep
-):
+async def download_dataset(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
     """
     Downloads a processed dataset as a CSV file.
     The dataset must have been processed before it can be downloaded.
     Any authenticated user can download any dataset.
     """
     file_path, filename = await dataset_service.download_dataset(dataset_id, current_user)
-    return FileResponse(
-        path=file_path,
-        media_type="text/csv",
-        filename=filename
-    )
+    return FileResponse(path=file_path, media_type="text/csv", filename=filename)
 
 
 @router.get("/{dataset_id}/preview", response_model=DatasetPreviewResponse, summary="Preview dataset contents")
-async def preview_dataset(
-    current_user: CurrentUser,
-    dataset_id: int,
-    dataset_service: DatasetServiceDep
-):
+async def preview_dataset(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
     """
     Returns a preview of the processed dataset: first 5 rows and
     per-column statistics (count, unique, dtype, top values, etc.).
@@ -169,16 +140,11 @@ async def preview_dataset(
 
 
 @router.get("/{dataset_id}/active-task", summary="Get active processing task for a dataset")
-async def get_active_task(
-    current_user: CurrentUser,
-    dataset_id: int,
-    dataset_service: DatasetServiceDep
-):
+async def get_active_task(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
     """
     Returns the active (PENDING or PROCESSING) task for a dataset.
     Falls back to the most recent task so the frontend can show its final state.
     """
-    from app.models.background_task import BackgroundTask, TaskStatus
 
     task = await dataset_service.task_repository.get_active_by_dataset(dataset_id)
     if not task:

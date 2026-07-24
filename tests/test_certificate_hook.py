@@ -1,4 +1,5 @@
 import logging
+
 import pytest
 
 
@@ -96,20 +97,29 @@ async def test_delivery_is_skipped_when_the_pdf_is_gone(monkeypatch, tmp_path):
 
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
         owner = User(
-            email="dono@test.com", first_name="Dono", last_name="Teste",
-            hashed_password=get_password_hash("pw"), security_question="q",
+            email="dono@test.com",
+            first_name="Dono",
+            last_name="Teste",
+            hashed_password=get_password_hash("pw"),
+            security_question="q",
             hashed_security_answer=get_password_hash("a"),
-            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
+            status=UserStatus.ACTIVE,
+            role=UserRole.CLIENT,
         )
         db.add(owner)
         await db.commit()
         await db.refresh(owner)
-        db.add(Certificate(
-            id=1, certificate_type="ANONYMIZATION", dataset_name="Censo 2026",
-            hash_sha256="a" * 64, certificate_identifier="gone-pdf",
-            pdf_path=str(tmp_path / "deleted_by_something_else.pdf"),  # never written
-            owner_user_id=owner.id,
-        ))
+        db.add(
+            Certificate(
+                id=1,
+                certificate_type="ANONYMIZATION",
+                dataset_name="Censo 2026",
+                hash_sha256="a" * 64,
+                certificate_identifier="gone-pdf",
+                pdf_path=str(tmp_path / "deleted_by_something_else.pdf"),  # never written
+                owner_user_id=owner.id,
+            )
+        )
         await db.commit()
     await engine.dispose()
 
@@ -148,9 +158,7 @@ def test_failed_certificate_gets_no_email(monkeypatch):
         lambda *a, **kw: dispatched.append((a, kw)),
     )
 
-    certificate_tasks._dispatch_certificate_email(
-        SimpleNamespace(id=1, status=CertificateStatus.FAILURE)
-    )
+    certificate_tasks._dispatch_certificate_email(SimpleNamespace(id=1, status=CertificateStatus.FAILURE))
 
     assert dispatched == []
 
@@ -168,9 +176,7 @@ def test_completed_certificate_is_queued_for_delivery(monkeypatch):
         lambda *a, **kw: dispatched.append(kw),
     )
 
-    certificate_tasks._dispatch_certificate_email(
-        SimpleNamespace(id=42, status=CertificateStatus.COMPLETED)
-    )
+    certificate_tasks._dispatch_certificate_email(SimpleNamespace(id=42, status=CertificateStatus.COMPLETED))
 
     assert len(dispatched) == 1
     assert dispatched[0]["args"] == [42]
@@ -202,21 +208,31 @@ async def test_anonymization_notification_still_reaches_the_real_mailer(monkeypa
         await conn.run_sync(BaseModel.metadata.create_all)
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
         owner = User(
-            email="dono@test.com", first_name="Ana", last_name="Silva",
-            hashed_password=get_password_hash("pw"), security_question="q",
+            email="dono@test.com",
+            first_name="Ana",
+            last_name="Silva",
+            hashed_password=get_password_hash("pw"),
+            security_question="q",
             hashed_security_answer=get_password_hash("a"),
-            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
+            status=UserStatus.ACTIVE,
+            role=UserRole.CLIENT,
         )
         db.add(owner)
         await db.commit()
         await db.refresh(owner)
-        db.add(Certificate(
-            id=1, certificate_type=CertificateType.ANONYMIZATION,
-            dataset_id=None, dataset_name="Censo 2026",
-            algorithm="k_anonymity", hash_sha256="a" * 64,
-            certificate_identifier="cert-anon-1", pdf_path=str(pdf),
-            owner_user_id=owner.id,
-        ))
+        db.add(
+            Certificate(
+                id=1,
+                certificate_type=CertificateType.ANONYMIZATION,
+                dataset_id=None,
+                dataset_name="Censo 2026",
+                algorithm="k_anonymity",
+                hash_sha256="a" * 64,
+                certificate_identifier="cert-anon-1",
+                pdf_path=str(pdf),
+                owner_user_id=owner.id,
+            )
+        )
         await db.commit()
     await engine.dispose()
 
@@ -227,8 +243,7 @@ async def test_anonymization_notification_still_reaches_the_real_mailer(monkeypa
         lambda *a, **kw: create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'anon.db'}"),
     )
 
-    with patch("app.services.email.settings") as mail_settings, \
-         patch("app.services.email.FastMail") as fastmail:
+    with patch("app.services.email.settings") as mail_settings, patch("app.services.email.FastMail") as fastmail:
         mail_settings.MAIL_SERVER = "smtp.test.com"
         mail_settings.MAIL_USERNAME = "user"
         mail_settings.MAIL_PASSWORD = "pass"

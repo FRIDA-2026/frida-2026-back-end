@@ -31,8 +31,7 @@ def generate_certificate_for_dataset(dataset_id: int) -> None:
         asyncio.run(_issue_certificate(dataset_id))
     except Exception as e:
         logger.error(
-            f"Dataset {dataset_id}: certificate generation failed, "
-            f"anonymization is unaffected: {e}",
+            f"Dataset {dataset_id}: certificate generation failed, anonymization is unaffected: {e}",
             exc_info=True,
         )
 
@@ -100,8 +99,7 @@ async def issue_deletion_certificate(
         _dispatch_certificate_email(certificate)
     except Exception as e:
         logger.error(
-            f"Dataset {dataset_id}: deletion certificate failed, "
-            f"the deletion itself is unaffected: {e}",
+            f"Dataset {dataset_id}: deletion certificate failed, the deletion itself is unaffected: {e}",
             exc_info=True,
         )
 
@@ -152,7 +150,7 @@ def send_certificate_email_task(self, certificate_id: int) -> None:
             f"Certificate {certificate_id}: notification errored, retrying: {exc}",
             exc_info=True,
         )
-        raise self.retry(exc=exc)
+        raise self.retry(exc=exc) from exc
 
     # None means there was nothing to deliver; only an actual failure is retried.
     if delivered is False:
@@ -170,9 +168,7 @@ async def _deliver_certificate_email(certificate_id: int) -> bool | None:
     not transient failures, and retrying them only buys noise.
     """
     if not EmailService._is_configured():
-        logger.warning(
-            f"Certificate {certificate_id}: email service not configured, skipping notification"
-        )
+        logger.warning(f"Certificate {certificate_id}: email service not configured, skipping notification")
         return None
 
     engine = create_async_engine(settings.DATABASE_URI)
@@ -180,17 +176,14 @@ async def _deliver_certificate_email(certificate_id: int) -> bool | None:
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
             certificate = await db.get(Certificate, certificate_id)
             if certificate is None or not certificate.pdf_path:
-                logger.warning(
-                    f"Certificate {certificate_id}: no PDF on record, nothing to notify about"
-                )
+                logger.warning(f"Certificate {certificate_id}: no PDF on record, nothing to notify about")
                 return None
 
             # Attaching reads the file, so a path pointing at nothing raises rather
             # than reports, and a PDF that is gone won't come back on a retry.
             if not Path(certificate.pdf_path).exists():
                 logger.warning(
-                    f"Certificate {certificate_id}: PDF missing at {certificate.pdf_path}, "
-                    f"nothing to attach"
+                    f"Certificate {certificate_id}: PDF missing at {certificate.pdf_path}, nothing to attach"
                 )
                 return None
 

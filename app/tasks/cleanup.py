@@ -12,12 +12,13 @@ import logging
 import os
 import time
 
+from sqlalchemy import select
+
 from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.core.database import SyncSessionLocal
-from app.models.dataset import Dataset
 from app.models.certificate import Certificate
-from sqlalchemy import select
+from app.models.dataset import Dataset
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +26,8 @@ logger = logging.getLogger(__name__)
 def _live_paths() -> set[str]:
     """Return the set of paths referenced by *any* dataset or certificate (including deleted)."""
     with SyncSessionLocal() as db:
-        dataset_rows = db.execute(
-            select(Dataset.file_path, Dataset.image_url)
-        ).fetchall()
-        cert_rows = db.execute(
-            select(Certificate.pdf_path)
-        ).fetchall()
+        dataset_rows = db.execute(select(Dataset.file_path, Dataset.image_url)).fetchall()
+        cert_rows = db.execute(select(Certificate.pdf_path)).fetchall()
     paths: set[str] = set()
     for file_path, image_url in dataset_rows:
         if file_path and os.path.exists(str(file_path)):
@@ -87,7 +84,7 @@ def cleanup_orphaned_files(self, dry_run: bool = False, min_age_seconds: int = 3
     removed = 0
     skipped_recent = 0
 
-    now = time.time()
+    time.time()
 
     def _should_delete(path: str) -> bool:
         """True if file is orphaned AND old enough."""
@@ -105,25 +102,22 @@ def cleanup_orphaned_files(self, dry_run: bool = False, min_age_seconds: int = 3
     upload_dir = settings.UPLOAD_DIR
     if upload_dir.exists():
         for entry in upload_dir.iterdir():
-            if entry.is_file() and _should_delete(str(entry)):
-                if _delete_if_ready(str(entry)):
-                    removed += 1
+            if entry.is_file() and _should_delete(str(entry)) and _delete_if_ready(str(entry)):
+                removed += 1
 
     # --- PROCESSED_DIR: anonymized output files ---
     processed_dir = settings.PROCESSED_DIR
     if processed_dir.exists():
         for entry in processed_dir.iterdir():
-            if entry.is_file() and _should_delete(str(entry)):
-                if _delete_if_ready(str(entry)):
-                    removed += 1
+            if entry.is_file() and _should_delete(str(entry)) and _delete_if_ready(str(entry)):
+                removed += 1
 
     # --- CERTIFICATES_DIR: orphaned PDFs that no certificate references ---
     cert_dir = settings.CERTIFICATES_DIR
     if cert_dir.exists():
         for entry in cert_dir.iterdir():
-            if entry.is_file() and _should_delete(str(entry)):
-                if _delete_if_ready(str(entry)):
-                    removed += 1
+            if entry.is_file() and _should_delete(str(entry)) and _delete_if_ready(str(entry)):
+                removed += 1
 
     # --- TEMP_DIR: all files are disposable, but skip recent ones ---
     temp_dir = settings.TEMP_DIR

@@ -1,14 +1,14 @@
-from typing import Annotated, Dict, Any
-from fastapi import Request, Query, Depends
+from typing import Annotated, Any
+
+from fastapi import Depends, Query, Request
+
 from app.schemas.pagination import QueryOptions
 
-async def get_query_options(
-    request: Request,
-    options: Annotated[QueryOptions, Query()]
-) -> QueryOptions:
-    
+
+async def get_query_options(request: Request, options: Annotated[QueryOptions, Query()]) -> QueryOptions:
+
     excluded = {"limit", "offset", "sort_by", "order", "filters"}
-    filters: Dict[str, Any] = {}
+    filters: dict[str, Any] = {}
 
     for key, value in request.query_params.multi_items():
         if key in excluded:
@@ -24,5 +24,6 @@ async def get_query_options(
 
     options.filters = filters
     return options
+
 
 QueryParamsDep = Annotated[QueryOptions, Depends(get_query_options)]

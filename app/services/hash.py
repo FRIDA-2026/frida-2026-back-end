@@ -1,6 +1,7 @@
 import hashlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
+
 
 def compute_sha256(file_path: str, chunk_size: int = 65536) -> str:
     """Computes SHA-256 hash of a file using buffered/streaming reads."""
@@ -13,12 +14,13 @@ def compute_sha256(file_path: str, chunk_size: int = 65536) -> str:
             sha256_hash.update(byte_block)
     return sha256_hash.hexdigest()
 
+
 def compute_deletion_hash(dataset_id: int, deletion_timestamp: datetime, status: str) -> str:
     """Computes a deterministic hash for deletion records."""
     if deletion_timestamp.tzinfo is None or deletion_timestamp.tzinfo.utcoffset(deletion_timestamp) is None:
         raise ValueError("deletion_timestamp must be timezone-aware")
 
-    utc_timestamp = deletion_timestamp.astimezone(timezone.utc).replace(microsecond=0)
+    utc_timestamp = deletion_timestamp.astimezone(UTC).replace(microsecond=0)
     ts_str = utc_timestamp.isoformat()
 
     status_str = status.value if isinstance(status, Enum) else str(status)

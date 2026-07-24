@@ -1,29 +1,28 @@
 import asyncio
-import pytest
-from typing import AsyncGenerator
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy.pool import StaticPool
-from app.models.dataset import Dataset
-from app.core.security import create_access_token
-from app.main import app
-from app.core.database import get_db
-from app.models.base import BaseModel
-from app.models.user import UserRole, User, UserStatus
-from app.core.security import get_password_hash
 import shutil
+from collections.abc import AsyncGenerator
 from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.core.database import get_db
+from app.core.redis import redis_client
+from app.core.security import create_access_token, get_password_hash
+from app.main import app
+from app.models.base import BaseModel
+from app.models.dataset import Dataset
+from app.models.user import User, UserRole, UserStatus
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
 from app.services.dataset import DatasetService
-from app.core.redis import redis_client
 
 # SQLite database in memory for quick tests
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
-engine_test = create_async_engine(
-    TEST_DATABASE_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool
-)
+engine_test = create_async_engine(TEST_DATABASE_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool)
 async_session_test = async_sessionmaker(engine_test, expire_on_commit=False)
 
 
@@ -43,7 +42,7 @@ async def setup_db():
         await conn.run_sync(BaseModel.metadata.drop_all)
 
 
-async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
+async def override_get_db() -> AsyncGenerator[AsyncSession]:
     async with async_session_test() as session:
         yield session
 
@@ -56,10 +55,8 @@ app.dependency_overrides[get_db] = override_get_db
 
 
 @pytest.fixture
-async def client() -> AsyncGenerator[AsyncClient, None]:
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
+async def client() -> AsyncGenerator[AsyncClient]:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
 
 

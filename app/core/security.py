@@ -1,12 +1,14 @@
-import jwt
-import uuid
-from datetime import datetime, timedelta, timezone
-from pwdlib import PasswordHash
-from app.core.config import settings
-from app.schemas.token import TokenPayload
-from app.core.exceptions import AuthenticationException
 import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import jwt
+from pwdlib import PasswordHash
+
+from app.core.config import settings
+from app.core.exceptions import AuthenticationException
 from app.core.redis import redis_client
+from app.schemas.token import TokenPayload
 
 logger = logging.getLogger(__name__)
 
@@ -14,11 +16,12 @@ logger = logging.getLogger(__name__)
 # note: the recommended algorithm might change if the package version is updated
 password_hash = PasswordHash.recommended()
 
+
 def _generate_jwt(payload: TokenPayload, expires_delta: timedelta, secret_key: str) -> str:
     """
     Generates a JWT token with the given payload and expiration time.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expire = now + expires_delta
     to_encode = {
         "exp": int(expire.timestamp()),
@@ -26,7 +29,7 @@ def _generate_jwt(payload: TokenPayload, expires_delta: timedelta, secret_key: s
         "sub": payload.sub,
         "type": payload.type,
         "jti": str(uuid.uuid4()),
-        **({"role": payload.role} if payload.role else {}) # include role only if it's present
+        **({"role": payload.role} if payload.role else {}),  # include role only if it's present
     }
     encoded_jwt = jwt.encode(to_encode, secret_key, algorithm=settings.ALGORITHM)
     return encoded_jwt
@@ -39,7 +42,7 @@ def create_access_token(subject: str, role: str) -> str:
     return _generate_jwt(
         TokenPayload(sub=str(subject), role=role, type="access"),
         timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
-        settings.ACCESS_TOKEN_SECRET_KEY
+        settings.ACCESS_TOKEN_SECRET_KEY,
     )
 
 
@@ -66,21 +69,18 @@ def create_refresh_token(subject: str) -> str:
     return _generate_jwt(
         TokenPayload(sub=str(subject), type="refresh"),
         timedelta(minutes=settings.REFRESH_TOKEN_EXPIRE_MINUTES),
-        settings.REFRESH_TOKEN_SECRET_KEY
+        settings.REFRESH_TOKEN_SECRET_KEY,
     )
 
 
 def verify_token(token: str, secret_key: str, expected_type: str) -> TokenPayload:
     try:
         payload = jwt.decode(
-            token, 
-            secret_key, 
-            algorithms=[settings.ALGORITHM],
-            options={"require": ["exp", "sub", "type", "jti"]}
+            token, secret_key, algorithms=[settings.ALGORITHM], options={"require": ["exp", "sub", "type", "jti"]}
         )
         if payload.get("type") != expected_type:
             raise AuthenticationException("Invalid token type")
-        
+
         return TokenPayload(
             sub=payload["sub"],
             role=payload.get("role"),
@@ -89,33 +89,27 @@ def verify_token(token: str, secret_key: str, expected_type: str) -> TokenPayloa
             iat=payload.get("iat"),
             exp=payload.get("exp"),
         )
-    except jwt.ExpiredSignatureError:
+    except jwt.ExpiredSignatureError as e:
         label = expected_type.replace("_", " ").capitalize()
-        raise AuthenticationException(f"{label} token expired")
-    except jwt.PyJWTError:
-        raise AuthenticationException("Invalid token")
-    
+        raise AuthenticationException(f"{label} token expired") from e
+    except jwt.PyJWTError as e:
+        raise AuthenticationException("Invalid token") from e
+
+
 def create_verification_token(email: str) -> str:
     """
     Generate a JWT token for email activation.
     """
     return _generate_jwt(
-        TokenPayload(
-            sub=email,
-            type="email_verification"
-        ),
-        timedelta(hours=24),
-        settings.EMAIL_TOKEN_SECRET_KEY
+        TokenPayload(sub=email, type="email_verification"), timedelta(hours=24), settings.EMAIL_TOKEN_SECRET_KEY
     )
+
 
 def verify_activation_token_email(token: str) -> str:
-    payload = verify_token(
-        token,
-        settings.EMAIL_TOKEN_SECRET_KEY,
-        "email_verification"
-    )
+    payload = verify_token(token, settings.EMAIL_TOKEN_SECRET_KEY, "email_verification")
 
     return payload.sub
+
 
 def create_password_reset_token(email: str) -> str:
     """
@@ -123,26 +117,18 @@ def create_password_reset_token(email: str) -> str:
     Expires in 1 hour.
     """
     return _generate_jwt(
-        TokenPayload(
-            sub=email,
-            type="password_reset"
-        ),
-        timedelta(hours=1),
-        settings.EMAIL_TOKEN_SECRET_KEY
+        TokenPayload(sub=email, type="password_reset"), timedelta(hours=1), settings.EMAIL_TOKEN_SECRET_KEY
     )
- 
- 
+
+
 def verify_password_reset_token(token: str) -> str:
     """
     Verify a password reset token and return the email (sub).
     Raises AuthenticationException if invalid or expired.
     """
-    payload = verify_token(
-        token,
-        settings.EMAIL_TOKEN_SECRET_KEY,
-        "password_reset"
-    )
+    payload = verify_token(token, settings.EMAIL_TOKEN_SECRET_KEY, "password_reset")
     return payload.sub
+
 
 async def invalidate_user_tokens(user_id: int) -> bool:
     """
@@ -155,21 +141,21 @@ async def invalidate_user_tokens(user_id: int) -> bool:
     Returns True on success, False if Redis was unavailable so callers can
     decide how to react (log, degrade, etc.).
     """
-    _TOKENS_VALID_AFTER_TTL = settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60 + 3600
+    _tokens_valid_after_ttl = settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60 + 3600
     try:
-        now = datetime.now(timezone.utc).timestamp()
+        now = datetime.now(UTC).timestamp()
         redis = await redis_client.get_client()
         await redis.setex(
             f"tokens_valid_after:{user_id}",
-            _TOKENS_VALID_AFTER_TTL,
+            _tokens_valid_after_ttl,
             str(now),
         )
         return True
     except Exception:
         logger.error("Failed to set tokens_valid_after for user %s", user_id, exc_info=True)
         return False
- 
- 
+
+
 async def assert_token_not_invalidated(user_id: int, token_iat: int) -> None:
     """
     Raise AuthenticationException if the token was issued before the
@@ -184,4 +170,4 @@ async def assert_token_not_invalidated(user_id: int, token_iat: int) -> None:
         raise
     except Exception as e:
         logger.critical(f"Redis error while checking tokens_valid_after for user {user_id}: {e}", exc_info=True)
-        raise AuthenticationException("Authentication service temporarily unavailable.")
+        raise AuthenticationException("Authentication service temporarily unavailable.") from e

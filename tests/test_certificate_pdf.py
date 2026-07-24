@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pypdf import PdfReader
 
-EXECUTED_AT = datetime(2026, 7, 15, 14, 30, tzinfo=timezone.utc)
+EXECUTED_AT = datetime(2026, 7, 15, 14, 30, tzinfo=UTC)
 HASH = "a1b2c3d4" * 8  # 64 hex chars, like a real digest
 IDENTIFIER = "3f8a1c2e-0000-4000-8000-000000000001"
 
@@ -18,14 +18,14 @@ def _pdf_text(path) -> str:
 def _render(tmp_path, **overrides) -> str:
     from app.services.certificate_pdf import generate_certificate_pdf
 
-    kwargs = dict(
-        dataset_name="Census 2026",
-        algorithm="k_anonymity",
-        execution_timestamp=EXECUTED_AT,
-        hash_sha256=HASH,
-        certificate_identifier=IDENTIFIER,
-        output_path=str(tmp_path / "cert.pdf"),
-    )
+    kwargs = {
+        "dataset_name": "Census 2026",
+        "algorithm": "k_anonymity",
+        "execution_timestamp": EXECUTED_AT,
+        "hash_sha256": HASH,
+        "certificate_identifier": IDENTIFIER,
+        "output_path": str(tmp_path / "cert.pdf"),
+    }
     kwargs.update(overrides)
     return generate_certificate_pdf(**kwargs)
 
@@ -39,7 +39,7 @@ def test_generates_a_valid_pdf_file(tmp_path):
     output_path = generate_certificate_pdf(
         dataset_name="Census 2026",
         algorithm="k_anonymity",
-        execution_timestamp=datetime(2026, 7, 15, 14, 30, tzinfo=timezone.utc),
+        execution_timestamp=datetime(2026, 7, 15, 14, 30, tzinfo=UTC),
         hash_sha256="a" * 64,
         certificate_identifier="3f8a1c2e-0000-4000-8000-000000000001",
         output_path=str(target),

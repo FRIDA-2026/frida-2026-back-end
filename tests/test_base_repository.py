@@ -1,9 +1,11 @@
 import pytest
 from sqlalchemy import select
+
+from app.core.exceptions import QueryValidationException
+from app.core.security import get_password_hash
 from app.models.user import User, UserRole, UserStatus
 from app.repositories.user import UserRepository
-from app.core.security import get_password_hash
-from app.core.exceptions import QueryValidationException
+
 from .conftest import async_session_test
 
 # Unit tests for BaseRepository using UserRepository as a concrete implementation.
@@ -11,32 +13,39 @@ from .conftest import async_session_test
 # that sits below the HTTP layer and cannot be reliably exercised through route tests alone,
 # since invalid inputs are typically rejected before reaching the repository.
 
+
 def make_repo(session):
     return UserRepository(session)
 
+
 def make_user(**kwargs):
-    defaults = dict(
-        email="base@test.com",
-        first_name="Base",
-        middle_name=None,
-        last_name="Test",
-        hashed_password=get_password_hash("password123"),
-        security_question="Q",
-        hashed_security_answer=get_password_hash("a"),
-        status=UserStatus.ACTIVE,
-        role=UserRole.CLIENT,
-    )
+    defaults = {
+        "email": "base@test.com",
+        "first_name": "Base",
+        "middle_name": None,
+        "last_name": "Test",
+        "hashed_password": get_password_hash("password123"),
+        "security_question": "Q",
+        "hashed_security_answer": get_password_hash("a"),
+        "status": UserStatus.ACTIVE,
+        "role": UserRole.CLIENT,
+    }
     defaults.update(kwargs)
     return User(**defaults)
 
+
 def make_bool_column():
     from unittest.mock import MagicMock
+
     from sqlalchemy.sql.sqltypes import Boolean
+
     mock_column = MagicMock()
     mock_column.type = Boolean()
     return mock_column
 
-#cast values
+
+# cast values
+
 
 @pytest.mark.asyncio
 async def test_cast_value_too_long():
@@ -47,6 +56,7 @@ async def test_cast_value_too_long():
         with pytest.raises(QueryValidationException) as exc:
             repo.cast_value(column, "a" * 201)
     assert "too long" in exc.value.message.lower()
+
 
 @pytest.mark.asyncio
 async def test_cast_value_boolean_false():
@@ -67,7 +77,9 @@ async def test_cast_value_boolean_invalid():
             repo.cast_value(make_bool_column(), "maybe")
     assert "invalid" in exc.value.message.lower()
 
-#apply filters
+
+# apply filters
+
 
 @pytest.mark.asyncio
 async def test_apply_filters_too_many_filters():
@@ -79,6 +91,7 @@ async def test_apply_filters_too_many_filters():
         with pytest.raises(QueryValidationException) as exc:
             repo.apply_filters(query, filters)
     assert "too many filters" in exc.value.message.lower()
+
 
 @pytest.mark.asyncio
 async def test_apply_filters_invalid_field():
@@ -149,7 +162,9 @@ async def test_apply_filters_like_non_string_raises():
 
     assert "strings" in exc.value.message.lower()
 
-#apply sorting
+
+# apply sorting
+
 
 @pytest.mark.asyncio
 async def test_apply_sorting_invalid_field():
@@ -172,7 +187,9 @@ async def test_apply_sorting_invalid_order():
             repo.apply_sorting(query, "email", "invalid_order")
     assert "invalid sorting order" in exc.value.message.lower()
 
-#crud
+
+# crud
+
 
 @pytest.mark.asyncio
 async def test_create_with_model_instance():
@@ -199,20 +216,24 @@ async def test_delete_record(test_user):
 
     assert deleted is None
 
+
 @pytest.mark.asyncio
 async def test_cast_value_float():
     """Covers: isinstance(column_type, Float) , return float(value)"""
     async with async_session_test() as session:
         repo = make_repo(session)
-        
+
         from unittest.mock import MagicMock
+
         from sqlalchemy.sql.sqltypes import Float
+
         mock_column = MagicMock()
         mock_column.type = Float()
 
         result = repo.cast_value(mock_column, "3.14")
 
     assert result == 3.14
+
 
 @pytest.mark.asyncio
 async def test_cast_value_datetime():
@@ -221,13 +242,16 @@ async def test_cast_value_datetime():
         repo = make_repo(session)
 
         from unittest.mock import MagicMock
+
         from sqlalchemy.sql.sqltypes import DateTime
+
         mock_column = MagicMock()
         mock_column.type = DateTime()
 
         result = repo.cast_value(mock_column, "2024-01-01T00:00:00")
 
     assert result.year == 2024
+
 
 @pytest.mark.asyncio
 async def test_cast_value_date():
@@ -236,13 +260,16 @@ async def test_cast_value_date():
         repo = make_repo(session)
 
         from unittest.mock import MagicMock
+
         from sqlalchemy.sql.sqltypes import Date
+
         mock_column = MagicMock()
         mock_column.type = Date()
 
         result = repo.cast_value(mock_column, "2024-01-01")
 
     assert result.year == 2024
+
 
 @pytest.mark.asyncio
 async def test_apply_filters_attribute_error():
@@ -260,6 +287,7 @@ async def test_apply_filters_attribute_error():
 
     assert "invalid filter field" in exc.value.message.lower()
 
+
 @pytest.mark.asyncio
 async def test_apply_filters_ilike_operator():
     """Covers: else branch → column.ilike('%value%')"""
@@ -268,6 +296,7 @@ async def test_apply_filters_ilike_operator():
         query = select(User)
         result = repo.apply_filters(query, {"email__ilike": "test"})
     assert result is not None
+
 
 @pytest.mark.asyncio
 async def test_apply_filters_comparison_operators():
@@ -280,6 +309,7 @@ async def test_apply_filters_comparison_operators():
         result = repo.apply_filters(query, {"id__gte": "1"})
 
     assert result is not None
+
 
 @pytest.mark.asyncio
 async def test_apply_filters_comparison_with_list_raises():
@@ -294,6 +324,7 @@ async def test_apply_filters_comparison_with_list_raises():
 
     assert "multiple values" in exc.value.message.lower()
 
+
 @pytest.mark.asyncio
 async def test_apply_filters_comparison_with_null_raises():
     """Covers: Comparison operators do not support null"""
@@ -307,6 +338,7 @@ async def test_apply_filters_comparison_with_null_raises():
 
     assert "null" in exc.value.message.lower()
 
+
 @pytest.mark.asyncio
 async def test_apply_filters_neq_with_value():
     """Covers: operator == 'neq', column != typed_values"""
@@ -315,6 +347,7 @@ async def test_apply_filters_neq_with_value():
         query = select(User)
         result = repo.apply_filters(query, {"email__neq": "test@test.com"})
     assert result is not None
+
 
 @pytest.mark.asyncio
 async def test_apply_filters_neq_with_list():
@@ -325,6 +358,7 @@ async def test_apply_filters_neq_with_list():
         result = repo.apply_filters(query, {"email__neq": ["a@test.com", "b@test.com"]})
     assert result is not None
 
+
 @pytest.mark.asyncio
 async def test_apply_filters_neq_with_null():
     """Covers: operator == 'neq', column.isnot(None)"""
@@ -333,6 +367,7 @@ async def test_apply_filters_neq_with_null():
         query = select(User)
         result = repo.apply_filters(query, {"email__neq": "null"})
     assert result is not None
+
 
 @pytest.mark.asyncio
 async def test_cast_value_boolean_native_true():
@@ -343,6 +378,7 @@ async def test_cast_value_boolean_native_true():
         assert repo.cast_value(column, True) is True
         assert repo.cast_value(column, False) is False
 
+
 @pytest.mark.asyncio
 async def test_cast_value_boolean_native_int():
     """Covers: isinstance(value, int) → return bool(value)"""
@@ -351,6 +387,7 @@ async def test_cast_value_boolean_native_int():
         column = make_bool_column()
         assert repo.cast_value(column, 1) is True
         assert repo.cast_value(column, 0) is False
+
 
 @pytest.mark.asyncio
 async def test_apply_filters_unsupported_operator():
@@ -382,6 +419,7 @@ async def test_apply_sorting_asc():
         result = repo.apply_sorting(query, "email", "asc")
     assert result is not None
 
+
 @pytest.mark.asyncio
 async def test_cast_value_boolean_true_string():
     """Covers: value.lower() in {'true', '1'} → return True"""
@@ -390,6 +428,7 @@ async def test_cast_value_boolean_true_string():
         column = make_bool_column()
         assert repo.cast_value(column, "true") is True
         assert repo.cast_value(column, "1") is True
+
 
 @pytest.mark.asyncio
 async def test_cast_value_enum_invalid():

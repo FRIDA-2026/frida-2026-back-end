@@ -1,6 +1,7 @@
-from pydantic import BaseModel, EmailStr, ConfigDict
-from typing import Optional
 from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, EmailStr
+
 from app.models.user import UserRole, UserStatus
 
 
@@ -10,10 +11,11 @@ class UserGetResponse(BaseModel):
     id: int
     email: EmailStr
     first_name: str
-    middle_name: Optional[str] = None
+    middle_name: str | None = None
     last_name: str
     role: UserRole
     status: UserStatus
+
 
 class AdminUserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -21,10 +23,10 @@ class AdminUserResponse(BaseModel):
     id: int
     email: EmailStr
     first_name: str
-    middle_name: Optional[str] = None
+    middle_name: str | None = None
     last_name: str
     role: UserRole
     status: UserStatus
-    deleted_at: Optional[datetime] = None
+    deleted_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

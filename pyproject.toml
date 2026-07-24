@@ -43,10 +43,15 @@ concurrency = ["greenlet", "thread"]
 source = ["app"]
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM", "T20", "RUF"]
+ignore = ["B008", "RUF012"]  # B008: FastAPI File/Form; RUF012: mutable class attrs need per-case review
+
+[tool.ruff.lint.per-file-ignores]
+"migrations/**/*.py" = ["E501"]
+"scripts/**/*.py" = ["E501"]
 
 [tool.ruff.format]
 quote-style = "double"

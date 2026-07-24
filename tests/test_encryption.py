@@ -1,10 +1,9 @@
-import pytest
 import io
+
+import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app.core.encryption import (
-    generate_aes_key, encrypt_chunk, decrypt_stream, DecryptedReader
-)
+from app.core.encryption import DecryptedReader, decrypt_stream, encrypt_chunk, generate_aes_key
 
 
 def _encrypt_stream(aesgcm, chunks: list[bytes]) -> bytes:
@@ -43,7 +42,7 @@ def test_decryption_fails_after_key_destruction():
     # decrypt_stream is lazy, so the InvalidTag only surfaces on consumption.
     wrong_key = generate_aes_key()
     buf2 = io.BytesIO(encrypted)
-    with pytest.raises(Exception):  # InvalidTag
+    with pytest.raises(Exception):  # noqa: B017  # cryptography raises InvalidTag (not imported)
         b"".join(decrypt_stream(buf2, wrong_key))
 
 
@@ -78,5 +77,5 @@ def test_reordered_chunks_are_rejected():
     sentinel = encrypt_chunk(aesgcm, b"", 2, is_last=True)
 
     reordered = frame1 + frame0 + sentinel
-    with pytest.raises(Exception):  # InvalidTag
+    with pytest.raises(Exception):  # noqa: B017  # cryptography raises InvalidTag (not imported)
         b"".join(decrypt_stream(io.BytesIO(reordered), key))

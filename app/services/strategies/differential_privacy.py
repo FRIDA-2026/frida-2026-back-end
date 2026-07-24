@@ -1,5 +1,6 @@
 import math
 import os
+
 import numpy as np
 import polars as pl
 from pydantic import BaseModel, Field, field_validator
@@ -10,9 +11,17 @@ from app.services.strategies.base import StreamableDatasetMaskingStrategy, regis
 EPSILON_MAX = 20.0
 
 NUMERIC_DTYPES = (
-    pl.Int8, pl.Int16, pl.Int32, pl.Int64,
-    pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
-    pl.Float32, pl.Float64, pl.Decimal,
+    pl.Int8,
+    pl.Int16,
+    pl.Int32,
+    pl.Int64,
+    pl.UInt8,
+    pl.UInt16,
+    pl.UInt32,
+    pl.UInt64,
+    pl.Float32,
+    pl.Float64,
+    pl.Decimal,
 )
 
 
@@ -22,7 +31,7 @@ MAX_CATEGORICAL_CARDINALITY = 10_000
 class _ColumnStat:
     """Mutable per-column accumulator folded over batches in the streaming stats pass."""
 
-    __slots__ = ("saw_numeric", "non_numeric", "lo", "hi", "distinct", "capped")
+    __slots__ = ("capped", "distinct", "hi", "lo", "non_numeric", "saw_numeric")
 
     def __init__(self):
         self.saw_numeric = False  # at least one non-null value parsed as a number
@@ -30,7 +39,7 @@ class _ColumnStat:
         self.lo = None
         self.hi = None
         self.distinct: set = set()
-        self.capped = False       # distinct set exceeded MAX_CATEGORICAL_CARDINALITY
+        self.capped = False  # distinct set exceeded MAX_CATEGORICAL_CARDINALITY
 
     def is_numeric(self) -> bool:
         # Numeric iff every non-null value seen parsed as a number. Mirrors the
@@ -49,9 +58,7 @@ class DifferentialPrivacyParams(BaseModel):
         if v:
             for col, (lo, hi) in v.items():
                 if hi <= lo:
-                    raise ValueError(
-                        f"bounds for column '{col}' must have lower < upper, got [{lo}, {hi}]"
-                    )
+                    raise ValueError(f"bounds for column '{col}' must have lower < upper, got [{lo}, {hi}]")
         return v
 
 
@@ -101,7 +108,7 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
                 "required": False,
                 "description": (
                     "Optional public, data-independent bounds per numeric column, as "
-                    "{\"column\": [lower, upper]}. When provided, the Laplace sensitivity uses "
+                    '{"column": [lower, upper]}. When provided, the Laplace sensitivity uses '
                     "these bounds (a proper DP mechanism). When omitted, sensitivity falls back "
                     "to the column's observed min/max, which is data-dependent and carries no "
                     "formal DP guarantee."
@@ -153,9 +160,7 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
     def apply_dataframe(self, df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
         missing = [c for c in columns if c not in df.columns]
         if missing:
-            raise ValueError(
-                f"Differential Privacy: columns not found in DataFrame: {missing}"
-            )
+            raise ValueError(f"Differential Privacy: columns not found in DataFrame: {missing}")
 
         stats = {col: self._stats_from_series(df[col]) for col in columns}
         return self.apply_with_stats(df, columns, stats)
@@ -268,8 +273,7 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
 
         # ponytail: integer-preserving post-processing — round to whole number
         # and cast back to the original dtype. Valid DP post-processing.
-        if series.dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64,
-                            pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
+        if series.dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
             return result.round(0).cast(series.dtype)
 
         return result.round(2)
