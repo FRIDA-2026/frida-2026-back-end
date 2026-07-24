@@ -1,6 +1,6 @@
 import builtins
 
-from sqlalchemy import func, select
+from sqlalchemy import func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -33,7 +33,7 @@ class DatasetRepository(BaseRepository[Dataset]):
             select(Dataset)
             .options(joinedload(Dataset.owners), joinedload(Dataset.uploaded_by))
             .where(Dataset.id == id)
-            .where(not Dataset.is_deleted)
+            .where(not_(Dataset.is_deleted))
         )
         result = await self.db.execute(query)
         return result.scalars().first()
@@ -42,7 +42,7 @@ class DatasetRepository(BaseRepository[Dataset]):
         """
         List datasets with pagination, filtering and sorting.
         """
-        base_query = select(self.model).where(not self.model.is_deleted)
+        base_query = select(self.model).where(not_(self.model.is_deleted))
         base_query = self.apply_filters(base_query, options.filters)
 
         count_query = select(func.count()).select_from(base_query.subquery())
