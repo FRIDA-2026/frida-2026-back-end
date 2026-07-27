@@ -77,9 +77,7 @@ class DatasetService:
         try:
             await self._remove_file(path)
         except Exception as e:
-            logger.warning(
-                f"Dataset {dataset_id} deleted from DB, but failed to remove file '{path}': {e}"
-            )
+            logger.warning(f"Dataset {dataset_id} deleted from DB, but failed to remove file '{path}': {e}")
 
     async def create_dataset(self, user_id: int, dataset_in) -> Dataset:
         """Create a new dataset with owners and persist to database."""
