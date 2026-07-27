@@ -14,45 +14,52 @@ from app.models.user import User, UserRole, UserStatus
 logger = logging.getLogger(__name__)
 
 
+async def _get_or_create_user(db, email: str, defaults: dict):
+    """Fetch existing user or create one with *defaults*."""
+    result = await db.execute(select(User).where(User.email == email))
+    user = result.scalar_one_or_none()
+    if not user:
+        user = User(**defaults)
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+    return user
+
+
 async def seed():
     try:
         async with AsyncSessionLocal() as db:
             # 1. Base Users
-            result = await db.execute(select(User).where(User.email == "admin@admin.com"))
-            admin = result.scalar_one_or_none()
-            if not admin:
-                admin = User(
-                    first_name="Admin",
-                    middle_name=None,
-                    last_name="System",
-                    email="admin@admin.com",
-                    hashed_password=get_password_hash("admin"),
-                    security_question="Default question",
-                    hashed_security_answer=get_password_hash("admin"),
-                    role=UserRole.ADMIN,
-                    status=UserStatus.ACTIVE,
-                )
-                db.add(admin)
-
-            result = await db.execute(select(User).where(User.email == "client@client.com"))
-            client = result.scalar_one_or_none()
-            if not client:
-                client = User(
-                    first_name="Client",
-                    middle_name=None,
-                    last_name="User",
-                    email="client@client.com",
-                    hashed_password=get_password_hash("client"),
-                    security_question="Default question",
-                    hashed_security_answer=get_password_hash("client"),
-                    role=UserRole.CLIENT,
-                    status=UserStatus.ACTIVE,
-                )
-                db.add(client)
-
-            await db.commit()
-            await db.refresh(admin)
-            await db.refresh(client)
+            admin = await _get_or_create_user(
+                db,
+                "admin@admin.com",
+                {
+                    "first_name": "Admin",
+                    "middle_name": None,
+                    "last_name": "System",
+                    "email": "admin@admin.com",
+                    "hashed_password": get_password_hash("admin"),
+                    "security_question": "Default question",
+                    "hashed_security_answer": get_password_hash("admin"),
+                    "role": UserRole.ADMIN,
+                    "status": UserStatus.ACTIVE,
+                },
+            )
+            client = await _get_or_create_user(
+                db,
+                "client@client.com",
+                {
+                    "first_name": "Client",
+                    "middle_name": None,
+                    "last_name": "User",
+                    "email": "client@client.com",
+                    "hashed_password": get_password_hash("client"),
+                    "security_question": "Default question",
+                    "hashed_security_answer": get_password_hash("client"),
+                    "role": UserRole.CLIENT,
+                    "status": UserStatus.ACTIVE,
+                },
+            )
 
             # 2. Generic Owner
             result = await db.execute(select(Owner).where(Owner.first_name == "Sample", Owner.last_name == "Owner"))

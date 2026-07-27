@@ -72,6 +72,15 @@ class DatasetService:
 
         await anyio.to_thread.run_sync(sync_remove)
 
+    async def _remove_file_safe(self, path: str, dataset_id: int):
+        """Remove a file and log warnings instead of raising."""
+        try:
+            await self._remove_file(path)
+        except Exception as e:
+            logger.warning(
+                f"Dataset {dataset_id} deleted from DB, but failed to remove file '{path}': {e}"
+            )
+
     async def create_dataset(self, user_id: int, dataset_in) -> Dataset:
         """Create a new dataset with owners and persist to database."""
         # ORCID validation
@@ -265,6 +274,17 @@ class DatasetService:
             logger.error(f"Failed to update dataset image: {e}")
             raise InternalServerException("Could not update the image.") from e
 
+    @staticmethod
+    async def _hard_delete_dataset(db, dataset, audit_log):
+        """Delete the dataset row and commit the audit log."""
+        try:
+            await db.delete(dataset)
+            db.add(audit_log)
+            await db.commit()
+        except Exception as e:
+            await db.rollback()
+            raise InternalServerException("Hard Deletion failed.") from e
+
     async def delete_dataset(
         self,
         user: User,
@@ -275,31 +295,24 @@ class DatasetService:
         dataset = await self.repository.get_by_id(dataset_id)
         if not dataset or dataset.is_deleted:
             raise EntityNotFoundException("Dataset")
-
         if dataset.uploaded_by_user_id != user.id:
             raise AuthenticationException("Not authorized to delete this dataset.")
-
         if not verify_password(password, user.hashed_password):
             raise AuthenticationException("Incorrect password.")
 
-        # collect related files for deletion after the dataset is hard-deleted
         image_to_delete = None
         if dataset.image_url:
             image_to_delete = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
-
         dataset_file_to_delete = None
         if dataset.file_path:
             dataset_file_to_delete = str(dataset.file_path)
 
-        # The deletion certificate attests a dataset that will no longer exist, so
-        # what it records has to be read while the row is still here.
         certificate_subject = {
             "dataset_id": dataset.id,
             "dataset_name": dataset.title,
             "owner_user_id": dataset.uploaded_by_user_id,
         }
 
-        # prepare audit log entry before deletion
         audit_log = AuditLog(
             action=AuditAction.DATASET_HARD_DELETE,
             user_id=user.id,
@@ -312,44 +325,15 @@ class DatasetService:
             },
         )
 
-        try:
-            # Hard Delete
-            await self.repository.db.delete(dataset)
-            self.repository.db.add(audit_log)
-            await self.repository.db.commit()
+        await self._hard_delete_dataset(self.repository.db, dataset, audit_log)
 
-        except Exception as e:
-            await self.repository.db.rollback()
-            logger.error(f"Critical Database Error during hard deletion of dataset {dataset_id}: {e}")
-            raise InternalServerException("Hard Deletion failed.") from e
-
-        # The instant the dataset stopped existing, captured here rather than where
-        # the certificate is issued: removing a multi-gigabyte file can take
-        # seconds.
         deleted_at = datetime.now(UTC)
 
-        # Cleanup failures are non-critical after commit and should not fail the request.
         if image_to_delete:
-            try:
-                await self._remove_file(image_to_delete)
-            except Exception as e:
-                logger.warning(
-                    f"Dataset {dataset_id} deleted from DB, but failed to remove image file '{image_to_delete}': {e}"
-                )
-
+            await self._remove_file_safe(image_to_delete, dataset_id)
         if dataset_file_to_delete:
-            try:
-                await self._remove_file(dataset_file_to_delete)
-            except Exception as e:
-                logger.warning(
-                    f"Dataset {dataset_id} deleted from DB, "
-                    f"but failed to remove dataset file '{dataset_file_to_delete}': {e}"
-                )
+            await self._remove_file_safe(dataset_file_to_delete, dataset_id)
 
-        # Issued last, once the row and the files are all gone, so the certificate
-        # attests a deletion that has fully happened rather than one still in
-        # progress. It swallows and logs its own failures, so a certificate problem
-        # can never turn a completed deletion into an error for the user.
         await issue_deletion_certificate(
             self.repository.db,
             deletion_timestamp=deleted_at,

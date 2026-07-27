@@ -269,44 +269,31 @@ class CertificateService:
             )
             return None, CertificateStatus.FAILURE
 
-    async def list_certificates_grouped_by_dataset(
-        self, options: QueryOptions, current_user, dataset_repository: DatasetRepository
-    ) -> PaginatedResponse[DatasetCertificatesResponse]:
+    @staticmethod
+    def _find_orphan_key(groups, cert):
+        """Find a unique group key for an orphan certificate (no dataset_id)."""
+        idx = 0
+        while True:
+            key = f"orphan:{cert.dataset_name}:{idx}"
+            if key not in groups:
+                return key
+            slot = (
+                "anonymization_certificate"
+                if cert.certificate_type == CertificateType.ANONYMIZATION
+                else "deletion_certificate"
+            )
+            if groups[key][slot] is None:
+                return key
+            idx += 1
 
-        # 1. Extract frontend parameters and remove them from options to avoid breaking the database query
-        dataset_name_filter = options.filters.pop("dataset_name", None)
-
-        sort_field = options.sort_by or "dataset_name"
-        # Since we strictly normalize 'order' to Literal['asc', 'desc'] in the route, we just check for "desc"
-        is_desc = options.order == "desc"
-
-        # Note: We fetch all certificates. The underlying repository method
-        # deliberately ignores limit/offset/sort_by to allow our in-memory grouping below.
-        all_certificates = await self.repository.list_all_certificates_by_user(options, current_user.id)
-
+    @staticmethod
+    def _group_certificates(all_certificates):
+        """Group certificates by dataset_id (or orphan key), return (groups, dataset_ids)."""
         groups = {}
-        dataset_ids_to_fetch = set()
+        dataset_ids: set = set()
 
-        # 3. Group certificates (collision-safe system)
         for cert in all_certificates:
-            if cert.dataset_id:
-                group_key = cert.dataset_id
-            else:
-                idx = 0
-                while True:
-                    group_key = f"orphan:{cert.dataset_name}:{idx}"
-                    if group_key not in groups:
-                        break
-
-                    slot_key = (
-                        "anonymization_certificate"
-                        if cert.certificate_type == CertificateType.ANONYMIZATION
-                        else "deletion_certificate"
-                    )
-                    if groups[group_key][slot_key] is not None:
-                        idx += 1
-                    else:
-                        break
+            group_key = cert.dataset_id if cert.dataset_id else CertificateService._find_orphan_key(groups, cert)
 
             if group_key not in groups:
                 groups[group_key] = {
@@ -318,56 +305,61 @@ class CertificateService:
                     "deletion_certificate": None,
                 }
                 if cert.dataset_id:
-                    dataset_ids_to_fetch.add(cert.dataset_id)
-            else:
-                if not groups[group_key]["dataset_algorithm"] and cert.algorithm:
-                    groups[group_key]["dataset_algorithm"] = cert.algorithm
+                    dataset_ids.add(cert.dataset_id)
+            elif not groups[group_key]["dataset_algorithm"] and cert.algorithm:
+                groups[group_key]["dataset_algorithm"] = cert.algorithm
 
             summary = CertificateSummaryResponse.model_validate(cert)
-
             if cert.certificate_type == CertificateType.ANONYMIZATION:
                 groups[group_key]["anonymization_certificate"] = summary
             elif cert.certificate_type == CertificateType.DELETION:
                 groups[group_key]["deletion_certificate"] = summary
 
-        # 4. Batch-fetch datasets
+        return groups, dataset_ids
+
+    @staticmethod
+    def _group_sort_key(sort_field: str):
+        """Build a sort-key function for grouped certificate data."""
+
+        def keyfn(group):
+            if sort_field == "execution_timestamp":
+                cert = group["anonymization_certificate"] or group["deletion_certificate"]
+                if not cert:
+                    return datetime.min.replace(tzinfo=UTC)
+                return cert.execution_timestamp
+            val = group.get(sort_field, group.get("dataset_name"))
+            return str(val).lower() if val else ""
+
+        return keyfn
+
+    async def list_certificates_grouped_by_dataset(
+        self, options: QueryOptions, current_user, dataset_repository: DatasetRepository
+    ) -> PaginatedResponse[DatasetCertificatesResponse]:
+        dataset_name_filter = options.filters.pop("dataset_name", None)
+        sort_field = options.sort_by or "dataset_name"
+        is_desc = options.order == "desc"
+
+        all_certificates = await self.repository.list_all_certificates_by_user(options, current_user.id)
+        groups, dataset_ids_to_fetch = self._group_certificates(all_certificates)
+
         if dataset_ids_to_fetch:
             datasets = await dataset_repository.get_datasets_by_ids(list(dataset_ids_to_fetch))
             dataset_map = {ds.id: ds for ds in datasets}
-
             for _key, group in groups.items():
                 if group["dataset_id"] and group["dataset_id"] in dataset_map:
                     ds = dataset_map[group["dataset_id"]]
                     group["dataset_keywords"] = ds.keywords if ds.keywords else []
                     group["dataset_algorithm"] = ds.anonymization_algorithm
 
-        # 5. In-memory filtering (partial search for the frontend)
         grouped_list = list(groups.values())
         if dataset_name_filter:
             search_term = dataset_name_filter.lower()
             grouped_list = [g for g in grouped_list if search_term in g["dataset_name"].lower()]
 
-        # 6. Dynamic in-memory sorting
-        def sort_key(group):
-            if sort_field == "execution_timestamp":
-                cert = group["anonymization_certificate"] or group["deletion_certificate"]
-                if not cert:
-                    logger.warning(
-                        f"Group '{group.get('dataset_name')}' has no certificates. "
-                        "Falling back to min datetime for execution_timestamp sort."
-                    )
-                    return datetime.min.replace(tzinfo=UTC)
-                return cert.execution_timestamp
+        grouped_list.sort(key=self._group_sort_key(sort_field), reverse=is_desc)
 
-            val = group.get(sort_field, group.get("dataset_name"))
-            return str(val).lower() if val else ""
-
-        grouped_list.sort(key=sort_key, reverse=is_desc)
-
-        # 7. Final pagination based on the processed order
         total = len(grouped_list)
         paginated_items = grouped_list[options.offset : options.offset + options.limit]
-
         response_items = [DatasetCertificatesResponse.model_validate(item) for item in paginated_items]
 
         return PaginatedResponse(
