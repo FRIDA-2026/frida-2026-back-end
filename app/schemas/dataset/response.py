@@ -43,6 +43,7 @@ class DatasetGetResponse(BaseModel):
     uploaded_by: DatasetUploaderResponse
     is_deleted: bool
     status: str  # Dataset lifecycle status: METADATA_ONLY, PROCESSING, PROCESSED
+    original_format: str
     anonymization_algorithm: str | None = None
     # canonical_path: Optional[str] = None
 

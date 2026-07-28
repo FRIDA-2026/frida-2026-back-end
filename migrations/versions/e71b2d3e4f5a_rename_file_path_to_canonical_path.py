@@ -22,9 +22,11 @@ def upgrade() -> None:
     """Upgrade schema."""
     with op.batch_alter_table("datasets") as batch_op:
         batch_op.alter_column("file_path", new_column_name="canonical_path")
+        batch_op.add_column(sa.Column("original_format", sa.String(length=10), server_default="csv", nullable=False))
 
 
 def downgrade() -> None:
     """Downgrade schema."""
     with op.batch_alter_table("datasets") as batch_op:
+        batch_op.drop_column("original_format")
         batch_op.alter_column("canonical_path", new_column_name="file_path")
