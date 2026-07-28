@@ -68,13 +68,9 @@ def _algorithm_label(algorithm: str | None) -> str:
     # Imported here, not at module load: this pulls in the masking stack, and
     # importing the concrete strategies is what triggers their registration.
     from app.core.exceptions import AlgorithmNotFoundException
-    from app.services.strategies import (  # noqa: F401 -- side effect: registers strategies
-        differential_privacy,
-        k_anonymity,
-        proportional,
-        structure_aware,
-    )
-    from app.services.strategies.base import MaskingRegistry
+    from app.services.strategies import MaskingRegistry
+
+    # Import strategies to ensure they are registered in the masking registry.
 
     try:
         return MaskingRegistry.get(algorithm).metadata["display_name"]

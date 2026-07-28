@@ -94,6 +94,26 @@ async def test_user(setup_db):
 
 
 @pytest.fixture
+async def admin_user(setup_db):
+    async with async_session_test() as session:
+        user = User(
+            email="admin@example.com",
+            first_name="Admin",
+            middle_name="",
+            last_name="User",
+            hashed_password=get_password_hash("password123"),
+            security_question="What's your pet name?",
+            hashed_security_answer=get_password_hash("Rex"),
+            status=UserStatus.ACTIVE,
+            role=UserRole.ADMIN,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+        return user
+
+
+@pytest.fixture
 async def db_dataset(test_user):
     async with async_session_test() as session:
         dataset = Dataset(

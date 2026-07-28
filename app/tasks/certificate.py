@@ -36,6 +36,12 @@ def generate_certificate_for_dataset(dataset_id: int) -> None:
         )
 
 
+@celery_app.task(name="app.tasks.certificate.generate_certificate")
+def generate_certificate_task(dataset_id: int) -> None:
+    """Celery wrapper for generate_certificate_for_dataset."""
+    generate_certificate_for_dataset(dataset_id)
+
+
 async def _issue_certificate(dataset_id: int) -> None:
     """
     Runs the async certificate service from the sync worker.

@@ -11,6 +11,7 @@ from .base import BaseModel
 if TYPE_CHECKING:
     from .certificate import Certificate
     from .dataset import Dataset
+    from .peer import Peer
 
 
 class UserRole(enum.StrEnum):
@@ -48,3 +49,4 @@ class User(BaseModel):
     # relationships
     datasets: Mapped[list["Dataset"]] = relationship("Dataset", back_populates="uploaded_by")
     certificates: Mapped[list["Certificate"]] = relationship("Certificate", back_populates="owner")
+    peers: Mapped[list["Peer"]] = relationship("Peer", back_populates="user")

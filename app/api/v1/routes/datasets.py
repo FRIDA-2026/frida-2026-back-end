@@ -157,3 +157,11 @@ async def get_active_task(current_user: CurrentUser, dataset_id: int, dataset_se
         "status": task.status,
         "meta_data": task.meta_data,
     }
+
+
+@router.post("/{dataset_id}/publish", response_model=DatasetGetResponse, summary="Publish dataset to catalog")
+async def publish_dataset(
+    current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep
+):
+    """Owner publishes a processed dataset to the public catalog."""
+    return await dataset_service.publish_dataset(dataset_id, current_user)

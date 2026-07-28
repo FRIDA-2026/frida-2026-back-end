@@ -1,22 +1,19 @@
 import logging
-import os
 import uuid
 
-import anyio
 from celery import chain
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import ValidationError as PydanticValidationError
 
 from app.core.config import settings
-from app.core.encryption import CHUNK_SIZE, destroy_key, encrypt_chunk, generate_and_store_key
+from app.core.encryption import destroy_key, generate_and_store_key
 from app.core.exceptions import (
-    DatasetFileTypeException,
     InternalServerException,
     ValidationException,
 )
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.models.dataset import DatasetStatus
-from app.services.strategies.base import MaskingRegistry
+from app.services.file_storage import remove_file, save_encrypted_temp_file, validate_csv_file
+from app.services.strategies import MaskingRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -29,13 +26,6 @@ class AnonymizationService:
     @staticmethod
     def get_algorithms() -> list[dict]:
         return MaskingRegistry.list_all()
-
-    @staticmethod
-    def _validate_csv_file(file) -> None:
-        """Type-only gate: only .csv datasets are accepted."""
-        filename = getattr(file, "filename", None) or ""
-        if not filename.lower().endswith(".csv"):
-            raise DatasetFileTypeException("Only CSV files are allowed.")
 
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
         if not columns:
@@ -73,13 +63,13 @@ class AnonymizationService:
         5 Returns a dict with task_id, status and a message.
         """
         await self.dataset_service.get_dataset(dataset_id, user)
-        self._validate_csv_file(file)
+        validate_csv_file(file)
         self.validate_config(columns, method, params)
 
         encryption_token = str(uuid.uuid4())
         key = await generate_and_store_key(encryption_token)
 
-        temp_path, file_size_mb = await self._save_temp_file(file, key)
+        temp_path, file_size_mb = await save_encrypted_temp_file(file, key)
 
         # The task_id is our own correlation id (not Celery's). The workers locate
         # this BackgroundTask row by it to record PROCESSING/SUCCESS/FAILURE, so it
@@ -105,7 +95,7 @@ class AnonymizationService:
             )
             await self.dataset_service.repository.db.commit()
         except Exception as e:
-            await self._remove_file(temp_path)
+            await remove_file(temp_path)
             await destroy_key(encryption_token)
             logger.error(f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}", exc_info=True)
             raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
@@ -128,7 +118,7 @@ class AnonymizationService:
             dataset.status = DatasetStatus.PROCESSING
             await self.dataset_service.repository.db.commit()
         except Exception as e:
-            await self._remove_file(temp_path)
+            await remove_file(temp_path)
             await destroy_key(encryption_token)
             await self._mark_task_failed(task_id, "Could not enqueue anonymization.")
             logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
@@ -150,52 +140,6 @@ class AnonymizationService:
                 await self.dataset_service.repository.db.commit()
         except Exception as e:
             logger.error(f"Failed to mark task {task_id} as failed: {e}", exc_info=True)
-
-    async def _save_temp_file(self, file, key: bytes) -> tuple[str, float]:
-        """
-        Streams file from upload, encrypts chunk by chunk, saves .enc to disk.
-        Returns the temp file path and size in MB.
-        """
-        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{file.filename}.enc"
-        temp_path.parent.mkdir(parents=True, exist_ok=True)
-
-        aesgcm = AESGCM(key)
-        file_size_bytes = 0
-
-        try:
-            async with await anyio.open_file(str(temp_path), "wb") as enc_file:
-                seq = 0
-                while True:
-                    chunk = await file.read(CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    file_size_bytes += len(chunk)
-                    if file_size_bytes > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
-                        raise DatasetFileTypeException(f"File exceeds maximum size of {settings.MAX_UPLOAD_SIZE_MB}MB.")
-                    await enc_file.write(encrypt_chunk(aesgcm, chunk, seq, is_last=False))
-                    seq += 1
-                # Empty sentinel marks a complete stream so truncation is detectable.
-                await enc_file.write(encrypt_chunk(aesgcm, b"", seq, is_last=True))
-        except DatasetFileTypeException:
-            await self._remove_file(str(temp_path))
-            raise
-        except Exception as e:
-            await self._remove_file(str(temp_path))
-            logger.error(f"Failed to save encrypted temp file: {e}")
-            raise InternalServerException("Could not save the uploaded file.") from e
-
-        return str(temp_path), file_size_bytes / (1024 * 1024)
-
-    async def _remove_file(self, path: str) -> None:
-        """Removes a file in a thread to avoid blocking the event loop."""
-        if not path:
-            return
-
-        def sync_remove():
-            if os.path.exists(path):
-                os.remove(path)
-
-        await anyio.to_thread.run_sync(sync_remove)
 
     @staticmethod
     def _get_queue_config(file_size_mb: float) -> tuple[str, str]:

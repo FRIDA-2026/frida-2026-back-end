@@ -11,7 +11,7 @@ from .base_repository import BaseRepository
 
 
 class DatasetRepository(BaseRepository[Dataset]):
-    filterable_fields = ["title", "keywords_number", "owners_number", "uploaded_by_user_id", "status"]
+    filterable_fields = ["title", "keywords_number", "owners_number", "uploaded_by_user_id", "status", "is_published"]
     sortable_fields = ["title", "created_at"]
 
     def __init__(self, db: AsyncSession):

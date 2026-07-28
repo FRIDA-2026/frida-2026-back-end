@@ -1,7 +1,8 @@
+from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, Column, ForeignKey, String, Table, Text
+from sqlalchemy import JSON, Column, DateTime, ForeignKey, String, Table, Text
 from sqlalchemy import Enum as SQLAlchemyEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
@@ -19,6 +20,7 @@ class DatasetStatus(StrEnum):
     METADATA_ONLY = "METADATA_ONLY"  # Only metadata, no CSV file
     PROCESSING = "PROCESSING"  # CSV uploaded, currently being processed
     PROCESSED = "PROCESSED"  # CSV processed and anonymized
+    AWAITING_ACCEPTANCE = "AWAITING_ACCEPTANCE"  # Hub binding complete, awaiting owner review
 
 
 dataset_owners = Table(
@@ -46,6 +48,8 @@ class Dataset(BaseModel):
     )  # Dataset lifecycle status
     file_path: Mapped[str | None] = mapped_column(String(512), nullable=True)  # Path to processed CSV file for auditing
     anonymization_algorithm: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    is_published: Mapped[bool] = mapped_column(default=False, nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     owners: Mapped[list["Owner"]] = relationship("Owner", secondary=dataset_owners, back_populates="datasets")

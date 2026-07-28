@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -42,8 +44,10 @@ class DatasetGetResponse(BaseModel):
     image_url: str | None = None
     uploaded_by: DatasetUploaderResponse
     is_deleted: bool
-    status: str  # Dataset lifecycle status: METADATA_ONLY, PROCESSING, PROCESSED
+    status: str  # Dataset lifecycle status: METADATA_ONLY, PROCESSING, PROCESSED, AWAITING_ACCEPTANCE
     anonymization_algorithm: str | None = None
+    is_published: bool
+    published_at: datetime | None = None
     # file_path: Optional[str] = None
 
 

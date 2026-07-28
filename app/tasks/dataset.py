@@ -22,7 +22,7 @@ from app.core.exceptions import (
 from app.models.background_task import BackgroundTask, TaskStatus
 from app.models.dataset import Dataset, DatasetStatus
 from app.schemas.anonymization import MaskingConfig
-from app.services.strategies.base import (
+from app.services.strategies import (
     DatasetMaskingStrategy,
     MaskingRegistry,
     MaskingStrategy,

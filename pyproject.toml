@@ -12,6 +12,7 @@ dependencies = [
     "fastapi-mail>=1.6.2",
     "fastapi[standard]>=0.128.8",
     "fpdf2>=2.8.7",
+    "httpx>=0.28.1",
     "numpy>=2.0.0",
     "polars>=1.40.0",
     "psycopg[binary]>=3.3.4",
@@ -20,6 +21,9 @@ dependencies = [
     "redis>=7.4.0",
     "sqlalchemy>=2.0.46",
 ]
+
+[project.scripts]
+frida-peer = "app.peer.__main__:main"
 
 [dependency-groups]
 dev = [

@@ -182,6 +182,33 @@ class DatasetService:
 
         return PaginatedResponse(total=total, limit=options.limit, offset=options.offset, items=items)
 
+    async def list_catalog(
+        self, options: QueryOptions, current_user: User
+    ) -> PaginatedResponse[DatasetGetResponse]:
+        """List published datasets visible to any authenticated user."""
+        options.filters["is_published"] = True
+        total, items = await self.repository.list(options)
+
+        return PaginatedResponse(total=total, limit=options.limit, offset=options.offset, items=items)
+
+    async def publish_dataset(self, dataset_id: int, user: User) -> Dataset:
+        """Owner publishes a processed/accepted dataset to the public catalog."""
+        dataset = await self.get_dataset_for_update(dataset_id, user)
+
+        if (
+            not dataset.is_published
+            and dataset.status not in {DatasetStatus.PROCESSED, DatasetStatus.AWAITING_ACCEPTANCE}
+        ):
+            raise DatasetValidationException(
+                "Only datasets that are processed or awaiting acceptance can be published."
+            )
+
+        dataset.is_published = True
+        dataset.published_at = datetime.now(UTC)
+        await self.repository.save(dataset)
+        await self.repository.db.commit()
+        return dataset
+
     async def list_my_datasets(
         self, options: QueryOptions, current_user: User
     ) -> PaginatedResponse[DatasetGetResponse]:
