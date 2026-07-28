@@ -52,7 +52,7 @@ class TestDatasetFilters:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test.csv",
+                canonical_path="/tmp/test.csv",
             )
 
             session.add(ds_metadata)
@@ -117,7 +117,7 @@ class TestDatasetFilters:
                     uploaded_by_user_id=test_user.id,
                     is_deleted=False,
                     status=status,
-                    file_path="/tmp/test.csv" if status == DatasetStatus.PROCESSED.value else None,
+                    canonical_path="/tmp/test.csv" if status == DatasetStatus.PROCESSED.value else None,
                 )
                 session.add(ds)
             await session.commit()
@@ -131,7 +131,7 @@ class TestDatasetFilters:
             assert len(items) == 3
             for item in items:
                 assert item.status == DatasetStatus.PROCESSED.value
-                assert item.file_path is not None
+                assert item.canonical_path is not None
 
     @pytest.mark.asyncio
     async def test_filter_excludes_deleted_regardless_of_status(self, test_user):
@@ -148,7 +148,7 @@ class TestDatasetFilters:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=True,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test.csv",
+                canonical_path="/tmp/test.csv",
             )
 
             # Create active processed dataset
@@ -162,7 +162,7 @@ class TestDatasetFilters:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test.csv",
+                canonical_path="/tmp/test.csv",
             )
 
             session.add(ds_deleted_processed)
@@ -191,7 +191,7 @@ class TestDatasetFilters:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test.csv",
+                canonical_path="/tmp/test.csv",
             )
             session.add(ds)
             await session.commit()
@@ -283,10 +283,10 @@ class TestDatasetFiltersAPI:
             for i in range(5):
                 if i < 2:
                     status = DatasetStatus.PROCESSED.value
-                    file_path = f"/tmp/test{i}.csv"
+                    canonical_path = f"/tmp/test{i}.csv"
                 else:
                     status = DatasetStatus.PROCESSING.value
-                    file_path = None
+                    canonical_path = None
 
                 ds = Dataset(
                     title=f"Dataset {i}",
@@ -298,7 +298,7 @@ class TestDatasetFiltersAPI:
                     uploaded_by_user_id=test_user.id,
                     is_deleted=False,
                     status=status,
-                    file_path=file_path,
+                    canonical_path=canonical_path,
                 )
                 session.add(ds)
             await session.commit()
@@ -385,7 +385,7 @@ class TestDatasetFiltersIntegration:
         async with async_session_test() as session:
             dataset = await session.get(Dataset, dataset_id)
             dataset.status = DatasetStatus.PROCESSING.value
-            dataset.file_path = "/tmp/temp_file.csv"
+            dataset.canonical_path = "/tmp/temp_file.csv"
             await session.commit()
 
         # 4. Filter by processing
@@ -397,7 +397,7 @@ class TestDatasetFiltersIntegration:
         async with async_session_test() as session:
             dataset = await session.get(Dataset, dataset_id)
             dataset.status = DatasetStatus.PROCESSED.value
-            dataset.file_path = "/tmp/processed_file.csv"
+            dataset.canonical_path = "/tmp/processed_file.csv"
             await session.commit()
 
         # 6. Filter by processed
@@ -430,7 +430,7 @@ class TestDatasetFiltersIntegration:
                     uploaded_by_user_id=test_user.id,
                     is_deleted=False,
                     status=status,
-                    file_path="/tmp/test.csv" if status == DatasetStatus.PROCESSED.value else None,
+                    canonical_path="/tmp/test.csv" if status == DatasetStatus.PROCESSED.value else None,
                 )
                 session.add(ds)
             await session.commit()

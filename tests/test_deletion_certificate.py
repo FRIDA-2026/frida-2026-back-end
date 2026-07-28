@@ -154,7 +154,7 @@ async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(m
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.PROCESSED,
-            file_path="/tmp/whatever.csv",  # _remove_file is stubbed out
+            canonical_path="/tmp/whatever.csv",  # _remove_file is stubbed out
         )
         session.add(dataset)
         await session.commit()
@@ -220,7 +220,7 @@ async def test_deleting_a_dataset_issues_its_certificate(monkeypatch, test_user,
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.PROCESSED,
-            file_path=str(anonymized),
+            canonical_path=str(anonymized),
         )
         session.add(dataset)
         await session.commit()
@@ -278,7 +278,7 @@ async def test_a_broken_certificate_does_not_fail_the_deletion_request(monkeypat
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.METADATA_ONLY,
-            file_path=None,
+            canonical_path=None,
             image_url=None,
         )
         session.add(dataset)
@@ -323,7 +323,7 @@ async def test_a_dataset_with_only_metadata_still_gets_its_certificate(monkeypat
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.METADATA_ONLY,
-            file_path=None,  # never anonymized
+            canonical_path=None,  # never anonymized
             image_url=None,
         )
         session.add(dataset)

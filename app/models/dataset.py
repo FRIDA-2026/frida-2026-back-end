@@ -44,7 +44,7 @@ class Dataset(BaseModel):
     status: Mapped[DatasetStatus] = mapped_column(
         SQLAlchemyEnum(DatasetStatus, name="datasetstatus"), default=DatasetStatus.METADATA_ONLY, nullable=False
     )  # Dataset lifecycle status
-    file_path: Mapped[str | None] = mapped_column(String(512), nullable=True)  # Path to processed CSV file for auditing
+    canonical_path: Mapped[str | None] = mapped_column(String(512), nullable=True)  # Path to processed CSV file for auditing
     anonymization_algorithm: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Relationships

@@ -47,14 +47,14 @@ class CertificateService:
         violations surface here, but nothing commits.
         """
         dataset = await self.repository.get_dataset_including_deleted(dataset_id)
-        if dataset is None or not dataset.file_path:
+        if dataset is None or not dataset.canonical_path:
             logger.info(f"Dataset {dataset_id}: no anonymized file to certify, skipping certificate")
             return None
 
         # Hashing streams the whole file, so it runs off the loop: a route calling
         # this service would otherwise stall every request it serves while a
         # multi-GB dataset is read.
-        hash_sha256 = await anyio.to_thread.run_sync(compute_sha256, dataset.file_path)
+        hash_sha256 = await anyio.to_thread.run_sync(compute_sha256, dataset.canonical_path)
 
         # The model defaults these, but defaults only land on flush and the PDF needs
         # both values now. Generating them here keeps the document and the row

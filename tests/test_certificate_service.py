@@ -53,7 +53,7 @@ async def anonymized_dataset(test_user, tmp_path):
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.PROCESSED,
-            file_path=str(csv_path),
+            canonical_path=str(csv_path),
             anonymization_algorithm="k_anonymity",
         )
         session.add(dataset)
