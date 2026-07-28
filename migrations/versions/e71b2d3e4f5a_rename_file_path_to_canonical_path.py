@@ -1,5 +1,5 @@
 """rename file_path to canonical_path
- 
+
 Revision ID: e71b2d3e4f5a
 Revises: 405c9f1a6b2a
 Create Date: 2026-07-28 15:30:00.000000
