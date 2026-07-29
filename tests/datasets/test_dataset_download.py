@@ -216,7 +216,7 @@ class TestDatasetDownloadAPI:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
             f.write("col1,col2,col3\n")
             f.write("val1,val2,val3\n")
-            temp_filepath = f.name
+            temp_file_path = f.name
 
         try:
             async with async_session_test() as session:
@@ -231,7 +231,7 @@ class TestDatasetDownloadAPI:
                     uploaded_by_user_id=test_user.id,
                     is_deleted=False,
                     status=DatasetStatus.PROCESSED.value,
-                    canonical_path=temp_filepath,
+                    canonical_path=temp_file_path,
                 )
                 session.add(dataset)
                 await session.commit()
@@ -244,8 +244,8 @@ class TestDatasetDownloadAPI:
             assert b"col1,col2,col3" in response.content
         finally:
             # Clean up temp file
-            if os.path.exists(temp_filepath):
-                os.remove(temp_filepath)
+            if os.path.exists(temp_file_path):
+                os.remove(temp_file_path)
 
     @pytest.mark.asyncio
     async def test_download_dataset_api_metadata_only(self, client: AsyncClient, auth_headers, test_user):
@@ -430,13 +430,13 @@ class TestDatasetDownloadIntegration:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
             f.write("col1,col2,col3\n")
             f.write("val1,val2,val3\n")
-            temp_filepath = f.name
+            temp_file_path = f.name
 
         try:
             async with async_session_test() as session:
                 dataset = await session.get(Dataset, dataset_id)
                 dataset.status = DatasetStatus.PROCESSED.value
-                dataset.canonical_path = temp_filepath
+                dataset.canonical_path = temp_file_path
                 await session.commit()
 
             # 4. Now download should succeed
@@ -445,8 +445,8 @@ class TestDatasetDownloadIntegration:
             assert response.headers["content-type"].startswith("text/csv")
             assert b"col1,col2,col3" in response.content
         finally:
-            if os.path.exists(temp_filepath):
-                os.remove(temp_filepath)
+            if os.path.exists(temp_file_path):
+                os.remove(temp_file_path)
 
     @pytest.mark.asyncio
     async def test_download_multiple_processed_datasets(self, client: AsyncClient, auth_headers, test_user):
@@ -459,8 +459,8 @@ class TestDatasetDownloadIntegration:
             with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
                 f.write(f"dataset{i}_col1,dataset{i}_col2\n")
                 f.write(f"dataset{i}_val1,dataset{i}_val2\n")
-                temp_filepath = f.name
-                temp_files.append(temp_filepath)
+                temp_file_path = f.name
+                temp_files.append(temp_file_path)
 
         try:
             async with async_session_test() as session:
