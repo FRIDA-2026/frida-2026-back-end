@@ -19,7 +19,7 @@ class FormatReaderCsv(FormatReader):
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
         try:
             return pl.read_csv(source, **options)
-        except pl.exceptions.ComputeError as e:
+        except pl.exceptions.PolarsError as e:
             raise MalformedDatasetException(_MALFORMED_CSV_MESSAGE) from e
 
     def read_batches(
@@ -27,7 +27,7 @@ class FormatReaderCsv(FormatReader):
     ) -> Iterator[pl.DataFrame]:
         try:
             yield from pl.scan_csv(source, **options).collect_batches(chunk_size=batch_size)
-        except pl.exceptions.ComputeError as e:
+        except pl.exceptions.PolarsError as e:
             raise MalformedDatasetException(_MALFORMED_CSV_MESSAGE) from e
 
 

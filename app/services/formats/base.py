@@ -36,13 +36,16 @@ _EXTENSION_MAP: dict[str, Format] = {
 }
 
 # Signatures long enough to disambiguate every supported format from a single
-# prefix read, ordered most-specific-first so no signature is a prefix of
-# another (SQLite's is the longest, so it drives how many bytes we peek).
+# prefix read; none is a prefix of another, so check order doesn't matter.
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 _PARQUET_MAGIC = b"PAR1"
 _ZIP_MAGIC = b"PK\x03\x04"  # .xlsx (and other zip-based Office formats)
 _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # legacy .xls (Compound File)
 _JSON_LEADING_CHARS = (b"{", b"[")
+
+# Generous enough to skip past leading whitespace/newlines before JSON's
+# first token, while staying cheap (a single small read either way).
+_SNIFF_BUFFER_SIZE = 128
 
 
 class FormatRegistry:
@@ -128,7 +131,10 @@ class FormatReader(ABC):
         clear parse error, rather than a silent misdetection.
         """
         if override is not None:
-            return Format(override)
+            try:
+                return Format(override)
+            except ValueError as e:
+                raise DatasetFileTypeException(f"Unknown format override: '{override}'.") from e
 
         name = _source_name(source)
         if name:
@@ -158,7 +164,7 @@ def _source_name(source: Source) -> str | None:
 
 
 def _sniff_content(source: Source) -> Format:
-    header = _peek(source, len(_SQLITE_MAGIC))
+    header = _peek(source, _SNIFF_BUFFER_SIZE)
 
     if header.startswith(_SQLITE_MAGIC):
         return Format.SQLITE

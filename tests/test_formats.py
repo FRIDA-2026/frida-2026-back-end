@@ -26,6 +26,12 @@ def test_detect_override_accepts_plain_string():
     assert FormatReader.detect("data.bin", override="parquet") is Format.PARQUET
 
 
+def test_detect_override_with_unknown_value_raises_domain_exception():
+    """An invalid override must not leak a raw ValueError past the module's error handling."""
+    with pytest.raises(DatasetFileTypeException):
+        FormatReader.detect("data.bin", override="xml")
+
+
 # ── detect(): extension ─────────────────────────────────────────────
 
 
@@ -91,6 +97,13 @@ def test_detect_uses_upload_file_style_filename_attribute():
 )
 def test_detect_sniffs_content_when_no_name(content, expected):
     assert FormatReader.detect(io.BytesIO(content)) is expected
+
+
+def test_detect_sniffs_json_past_leading_whitespace_beyond_old_16_byte_buffer():
+    """Regression test: the sniff buffer must be large enough that >16 bytes of
+    leading whitespace before JSON's first token doesn't misdetect as CSV."""
+    content = (b" " * 40) + b'{"a": 1}'
+    assert FormatReader.detect(io.BytesIO(content)) is Format.JSON
 
 
 def test_detect_sniffs_file_without_extension(tmp_path):
@@ -172,6 +185,18 @@ def test_format_reader_csv_read_batches_raises_malformed_dataset_exception_on_ra
     bad_csv = io.BytesIO(b"a,b,c\n1,2,3\n4,5,6,7\n")
     with pytest.raises(MalformedDatasetException):
         list(FormatReaderCsv().read_batches(bad_csv, batch_size=10))
+
+
+def test_format_reader_csv_raises_malformed_dataset_exception_on_empty_file():
+    """Regression test: an empty file raises pl.exceptions.NoDataError, a
+    PolarsError but not a ComputeError -- must still map to our domain exception."""
+    with pytest.raises(MalformedDatasetException):
+        FormatReaderCsv().read(io.BytesIO(b""))
+
+
+def test_format_reader_csv_read_batches_raises_malformed_dataset_exception_on_empty_file():
+    with pytest.raises(MalformedDatasetException):
+        list(FormatReaderCsv().read_batches(io.BytesIO(b""), batch_size=10))
 
 
 def test_format_writer_csv_round_trips_through_format_reader_csv(tmp_path):
