@@ -16,7 +16,7 @@ from app.core.exceptions import (
 )
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.models.dataset import DatasetStatus
-from app.services.strategies.base import MaskingRegistry
+from app.services.strategies import MaskingRegistry
 
 logger = logging.getLogger(__name__)
 
