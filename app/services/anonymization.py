@@ -9,21 +9,30 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.models.dataset import DatasetStatus
 from app.services.strategies.base import MaskingRegistry
-from app.services.strategies import proportional, structure_aware, k_anonymity, differential_privacy
+from app.services.strategies import (
+    proportional,
+    structure_aware,
+    k_anonymity,
+    differential_privacy,
+)
 from app.schemas.anonymization import MaskingConfig
-from app.core.exceptions import ValidationException, InternalServerException, DatasetFileTypeException
+from app.core.exceptions import (
+    ValidationException,
+    InternalServerException,
+    DatasetFileTypeException,
+)
 from app.core.config import settings
 from app.core.encryption import (
     generate_and_store_key,
     destroy_key,
     encrypt_chunk,
-    CHUNK_SIZE
+    CHUNK_SIZE,
 )
 
 logger = logging.getLogger(__name__)
 
-class AnonymizationService:
 
+class AnonymizationService:
     def __init__(self, dataset_repository, dataset_service):
         self.dataset_repository = dataset_repository
         self.dataset_service = dataset_service
@@ -31,7 +40,7 @@ class AnonymizationService:
     @staticmethod
     def get_algorithms() -> list[dict]:
         return MaskingRegistry.list_all()
-    
+
     @staticmethod
     def _validate_csv_file(file) -> None:
         """Type-only gate: only .csv datasets are accepted."""
@@ -42,7 +51,7 @@ class AnonymizationService:
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
         if not columns:
             raise ValidationException(message="At least one column must be selected.")
-        
+
         strategy_cls = MaskingRegistry.get(algorithm)
         try:
             strategy_cls.params_schema(**params)
@@ -51,11 +60,13 @@ class AnonymizationService:
                 message="Invalid params for algorithm.",
                 details=[
                     {
-                        "field": ".".join(str(part) for part in error["loc"]) if error["loc"] else "unknown",
-                        "message": error["msg"]
+                        "field": ".".join(str(part) for part in error["loc"])
+                        if error["loc"]
+                        else "unknown",
+                        "message": error["msg"],
                     }
                     for error in e.errors()
-                ]
+                ],
             ) from e
 
     async def submit_anonymization(
@@ -102,15 +113,20 @@ class AnonymizationService:
                         "file_size_mb": round(file_size_mb, 2),
                         "progress": 0,
                         "stage": "queued",
-                    }
+                    },
                 )
             )
             await self.dataset_service.repository.db.commit()
         except Exception as e:
             await self._remove_file(temp_path)
             await destroy_key(encryption_token)
-            logger.error(f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}", exc_info=True)
-            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
+            logger.error(
+                f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}",
+                exc_info=True,
+            )
+            raise InternalServerException(
+                "Could not enqueue anonymization. Please try again."
+            ) from e
 
         try:
             self._dispatch_chain(
@@ -126,7 +142,9 @@ class AnonymizationService:
 
             # Only set dataset to PROCESSING after chain is successfully dispatched.
             # If dispatch fails, the dataset stays at its previous status.
-            dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
+            dataset = await self.dataset_service.get_dataset_for_update(
+                dataset_id, user
+            )
             dataset.status = DatasetStatus.PROCESSING
             await self.dataset_service.repository.db.commit()
         except Exception as e:
@@ -134,7 +152,9 @@ class AnonymizationService:
             await destroy_key(encryption_token)
             await self._mark_task_failed(task_id, "Could not enqueue anonymization.")
             logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
-            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
+            raise InternalServerException(
+                "Could not enqueue anonymization. Please try again."
+            ) from e
 
         return {
             "status": TaskStatus.PROCESSING.value,
@@ -152,7 +172,7 @@ class AnonymizationService:
                 await self.dataset_service.repository.db.commit()
         except Exception as e:
             logger.error(f"Failed to mark task {task_id} as failed: {e}", exc_info=True)
-    
+
     async def _save_temp_file(self, file, key: bytes) -> tuple[str, float]:
         """
         Streams file from upload, encrypts chunk by chunk, saves .enc to disk.
@@ -176,7 +196,9 @@ class AnonymizationService:
                         raise DatasetFileTypeException(
                             f"File exceeds maximum size of {settings.MAX_UPLOAD_SIZE_MB}MB."
                         )
-                    await enc_file.write(encrypt_chunk(aesgcm, chunk, seq, is_last=False))
+                    await enc_file.write(
+                        encrypt_chunk(aesgcm, chunk, seq, is_last=False)
+                    )
                     seq += 1
                 # Empty sentinel marks a complete stream so truncation is detectable.
                 await enc_file.write(encrypt_chunk(aesgcm, b"", seq, is_last=True))
@@ -187,18 +209,18 @@ class AnonymizationService:
             await self._remove_file(str(temp_path))
             logger.error(f"Failed to save encrypted temp file: {e}")
             raise InternalServerException("Could not save the uploaded file.") from e
- 
+
         return str(temp_path), file_size_bytes / (1024 * 1024)
- 
+
     async def _remove_file(self, path: str) -> None:
         """Removes a file in a thread to avoid blocking the event loop."""
         if not path:
             return
- 
+
         def sync_remove():
             if os.path.exists(path):
                 os.remove(path)
- 
+
         await anyio.to_thread.run_sync(sync_remove)
 
     @staticmethod
@@ -207,7 +229,7 @@ class AnonymizationService:
         queue = "large_datasets" if is_large else "small_datasets"
         routing_key = "dataset.large" if is_large else "dataset.small"
         return queue, routing_key
- 
+
     def _dispatch_chain(
         self,
         dataset_id: int,
@@ -225,7 +247,9 @@ class AnonymizationService:
         queue_name, routing_key = self._get_queue_config(file_size_mb)
 
         anonymization_chain = chain(
-            process_dataset_task.s(dataset_id, temp_path, encryption_token, task_id).set(
+            process_dataset_task.s(
+                dataset_id, temp_path, encryption_token, task_id
+            ).set(
                 queue=queue_name,
                 routing_key=routing_key,
             ),

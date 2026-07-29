@@ -11,23 +11,22 @@ from app.schemas.anonymization import (
     DifferentialPrivacyRequest,
 )
 
-router = APIRouter() 
+router = APIRouter()
+
 
 @router.get("/algorithms")
-async def list_algorithms(
-    current_user: CurrentUser,
-    service: AnonymizationServiceDep
-):
+async def list_algorithms(current_user: CurrentUser, service: AnonymizationServiceDep):
     """
     Returns the available anon methods along with their required parameters.
     """
     return service.get_algorithms()
 
+
 @router.post("/anon/config")
 async def anonymization_config(
     request: AnonymizationConfigRequest,
     current_user: CurrentUser,
-    service: AnonymizationServiceDep
+    service: AnonymizationServiceDep,
 ):
     """
     Validate if the provided columns and parameters are compatible with the selected algorithm.
@@ -35,13 +34,17 @@ async def anonymization_config(
     service.validate_config(request.columns, request.algorithm, request.params)
     return {"message": "Configuration is valid."}
 
-@router.post("/{dataset_id}/proportional", summary="Upload a CSV and Anonymize using proportional")
+
+@router.post(
+    "/{dataset_id}/proportional",
+    summary="Upload a CSV and Anonymize using proportional",
+)
 async def anonymize_proportional(
     dataset_id: int,
     current_user: CurrentUser,
     service: AnonymizationServiceDep,
     file: UploadFile = File(...),
-    config: ProportionalRequest = Depends(ProportionalRequest.as_form)
+    config: ProportionalRequest = Depends(ProportionalRequest.as_form),
 ):
     """
     Upload a CSV file and initiate the Proportional anonymization pipeline via Celery.
@@ -53,16 +56,20 @@ async def anonymize_proportional(
         columns=config.columns,
         method="proportional",
         params={"alpha": config.alpha},
-        user=current_user
+        user=current_user,
     )
 
-@router.post("/{dataset_id}/structure-aware", summary="Upload a CSV and Anonymize using Structure-Aware")
+
+@router.post(
+    "/{dataset_id}/structure-aware",
+    summary="Upload a CSV and Anonymize using Structure-Aware",
+)
 async def anonymize_structure_aware(
     dataset_id: int,
     current_user: CurrentUser,
     service: AnonymizationServiceDep,
     file: UploadFile = File(...),
-    config: StructureAwareRequest = Depends(StructureAwareRequest.as_form)
+    config: StructureAwareRequest = Depends(StructureAwareRequest.as_form),
 ):
     """
     Upload a CSV file and initiate the Structure aware anonymization pipeline via Celery.
@@ -74,10 +81,13 @@ async def anonymize_structure_aware(
         columns=config.columns,
         method="structure_aware",
         params={"p": config.p, "q": config.q},
-        user=current_user
+        user=current_user,
     )
 
-@router.post("/{dataset_id}/k-anonymity", summary="Upload a CSV and anonymize using k-Anonymity")
+
+@router.post(
+    "/{dataset_id}/k-anonymity", summary="Upload a CSV and anonymize using k-Anonymity"
+)
 async def anonymize_k_anonymity(
     dataset_id: int,
     current_user: CurrentUser,
@@ -87,11 +97,11 @@ async def anonymize_k_anonymity(
 ):
     """
     Upload a CSV and run true k-Anonymity via the Celery pipeline.
- 
+
     The selected columns are treated as quasi-identifiers (QI). Every distinct
     combination of QI values must appear in at least k rows; combinations
     that appear fewer times have all their QI columns suppressed.
- 
+
     Unlike the column-level strategies, this loads the full DataFrame into
     memory so that tuple frequencies can be computed globally. Large files are
     automatically routed to the large_datasets Celery queue.
@@ -105,7 +115,11 @@ async def anonymize_k_anonymity(
         user=current_user,
     )
 
-@router.post("/{dataset_id}/differential-privacy", summary="Upload a CSV and anonymize using Differential Privacy")
+
+@router.post(
+    "/{dataset_id}/differential-privacy",
+    summary="Upload a CSV and anonymize using Differential Privacy",
+)
 async def anonymize_differential_privacy(
     dataset_id: int,
     current_user: CurrentUser,

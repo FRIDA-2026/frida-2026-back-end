@@ -156,8 +156,12 @@ def send_certificate_email_task(self, certificate_id: int) -> None:
 
     # None means there was nothing to deliver; only an actual failure is retried.
     if delivered is False:
-        logger.warning(f"Certificate {certificate_id}: notification not delivered, retrying")
-        raise self.retry(exc=RuntimeError(f"Certificate {certificate_id}: email delivery failed"))
+        logger.warning(
+            f"Certificate {certificate_id}: notification not delivered, retrying"
+        )
+        raise self.retry(
+            exc=RuntimeError(f"Certificate {certificate_id}: email delivery failed")
+        )
 
 
 async def _deliver_certificate_email(certificate_id: int) -> bool | None:
@@ -196,7 +200,9 @@ async def _deliver_certificate_email(certificate_id: int) -> bool | None:
 
             owner = await db.get(User, certificate.owner_user_id)
             if owner is None:
-                logger.warning(f"Certificate {certificate_id}: owner is gone, nothing to notify")
+                logger.warning(
+                    f"Certificate {certificate_id}: owner is gone, nothing to notify"
+                )
                 return None
 
             # Both certificate types share this task, its queue and its retries;
