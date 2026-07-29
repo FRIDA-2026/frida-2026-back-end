@@ -124,8 +124,11 @@ class AnonymizationService:
 
             # Only set dataset to PROCESSING after chain is successfully dispatched.
             # If dispatch fails, the dataset stays at its previous status.
+            # In eager/test mode the chain may already have finished and set PROCESSED,
+            # so guard against overwriting a terminal success state.
             dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
-            dataset.status = DatasetStatus.PROCESSING
+            if dataset.status != DatasetStatus.PROCESSED:
+                dataset.status = DatasetStatus.PROCESSING
             await self.dataset_service.repository.db.commit()
         except Exception as e:
             await self._remove_file(temp_path)
