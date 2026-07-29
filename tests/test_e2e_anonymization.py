@@ -93,8 +93,12 @@ def celery_eager_mode():
         task_eager_propagates=True,
         result_backend="cache+memory://",
     )
+    celery_app._backend_cache = None
+    celery_app._local.backend = None
     yield
     celery_app.conf.update(original)
+    celery_app._backend_cache = None
+    celery_app._local.backend = None
 
 
 @pytest.fixture
