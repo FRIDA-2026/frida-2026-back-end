@@ -1,33 +1,22 @@
-import anyio
 import logging
 import os
 import uuid
-from celery import chain
-from pydantic import ValidationError as PydanticValidationError
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+import anyio
+from celery import chain
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pydantic import ValidationError as PydanticValidationError
+
+from app.core.config import settings
+from app.core.encryption import CHUNK_SIZE, destroy_key, encrypt_chunk, generate_and_store_key
+from app.core.exceptions import (
+    DatasetFileTypeException,
+    InternalServerException,
+    ValidationException,
+)
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.models.dataset import DatasetStatus
-from app.services.strategies.base import MaskingRegistry
-from app.services.strategies import (
-    proportional,
-    structure_aware,
-    k_anonymity,
-    differential_privacy,
-)
-from app.schemas.anonymization import MaskingConfig
-from app.core.exceptions import (
-    ValidationException,
-    InternalServerException,
-    DatasetFileTypeException,
-)
-from app.core.config import settings
-from app.core.encryption import (
-    generate_and_store_key,
-    destroy_key,
-    encrypt_chunk,
-    CHUNK_SIZE,
-)
+from app.services.strategies import MaskingRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +49,7 @@ class AnonymizationService:
                 message="Invalid params for algorithm.",
                 details=[
                     {
-                        "field": ".".join(str(part) for part in error["loc"])
-                        if error["loc"]
-                        else "unknown",
+                        "field": ".".join(str(part) for part in error["loc"]) if error["loc"] else "unknown",
                         "message": error["msg"],
                     }
                     for error in e.errors()
@@ -142,10 +129,12 @@ class AnonymizationService:
 
             # Only set dataset to PROCESSING after chain is successfully dispatched.
             # If dispatch fails, the dataset stays at its previous status.
-            dataset = await self.dataset_service.get_dataset_for_update(
-                dataset_id, user
-            )
-            dataset.status = DatasetStatus.PROCESSING
+            # In eager/test mode the chain may already have finished and set PROCESSED,
+            # so guard against overwriting a terminal success state.
+            dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
+            if dataset.status != DatasetStatus.PROCESSED:
+                dataset.status = DatasetStatus.PROCESSING
+
             await self.dataset_service.repository.db.commit()
         except Exception as e:
             await self._remove_file(temp_path)
@@ -193,12 +182,8 @@ class AnonymizationService:
                         break
                     file_size_bytes += len(chunk)
                     if file_size_bytes > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
-                        raise DatasetFileTypeException(
-                            f"File exceeds maximum size of {settings.MAX_UPLOAD_SIZE_MB}MB."
-                        )
-                    await enc_file.write(
-                        encrypt_chunk(aesgcm, chunk, seq, is_last=False)
-                    )
+                        raise DatasetFileTypeException(f"File exceeds maximum size of {settings.MAX_UPLOAD_SIZE_MB}MB.")
+                    await enc_file.write(encrypt_chunk(aesgcm, chunk, seq, is_last=False))
                     seq += 1
                 # Empty sentinel marks a complete stream so truncation is detectable.
                 await enc_file.write(encrypt_chunk(aesgcm, b"", seq, is_last=True))
@@ -242,7 +227,7 @@ class AnonymizationService:
         task_id: str,
     ) -> None:
         """Builds and dispatches the process -> anonymize chain, threading task_id to both steps."""
-        from app.tasks.dataset import process_dataset_task, anonymize_and_persist_task
+        from app.tasks.dataset import anonymize_and_persist_task, process_dataset_task
 
         queue_name, routing_key = self._get_queue_config(file_size_mb)
 

@@ -1,20 +1,19 @@
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
-from typing import List, Optional
 
 
 class OwnerCreate(BaseModel):
     first_name: str = Field(..., min_length=1, max_length=50)
     last_name: str = Field(..., min_length=1, max_length=50)
-    orcid_id: Optional[str] = Field(None, min_length=19, max_length=19)
+    orcid_id: str | None = Field(None, min_length=19, max_length=19)
 
 
 class DatasetBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     abstract: str = Field(..., min_length=1, max_length=500)
     description: str
-    keywords: List[str] = Field(...)
-    owners: List[OwnerCreate] = Field(..., min_length=1)
+    keywords: list[str] = Field(...)
+    owners: list[OwnerCreate] = Field(..., min_length=1)
 
     @field_validator("keywords", mode="before")
     @classmethod
@@ -25,11 +24,9 @@ class DatasetBase(BaseModel):
 
     @field_validator("keywords")
     @classmethod
-    def check_keywords_count(cls, v: List[str]) -> List[str]:
+    def check_keywords_count(cls, v: list[str]) -> list[str]:
         if not v or len(v) < 3:
-            raise PydanticCustomError(
-                "too_few_keywords", "At least 3 keywords are required."
-            )
+            raise PydanticCustomError("too_few_keywords", "At least 3 keywords are required.")
         return v
 
 
@@ -49,8 +46,8 @@ class DatasetUpdateJson(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     abstract: str = Field(..., min_length=1, max_length=500)
     description: str
-    keywords: List[str] = Field(...)
-    owners: List[OwnerCreate] = Field(..., min_length=1)
+    keywords: list[str] = Field(...)
+    owners: list[OwnerCreate] = Field(..., min_length=1)
 
     @field_validator("keywords", mode="before")
     @classmethod
@@ -61,11 +58,9 @@ class DatasetUpdateJson(BaseModel):
 
     @field_validator("keywords")
     @classmethod
-    def check_keywords_count(cls, v: List[str]) -> List[str]:
+    def check_keywords_count(cls, v: list[str]) -> list[str]:
         if not v or len(v) < 3:
-            raise PydanticCustomError(
-                "too_few_keywords", "At least 3 keywords are required."
-            )
+            raise PydanticCustomError("too_few_keywords", "At least 3 keywords are required.")
         return v
 
 

@@ -1,43 +1,34 @@
+import contextlib
 import csv
 import io
 import itertools
-import polars as pl
-import os
 import logging
+import os
 import uuid
 
+import polars as pl
+from sqlalchemy import select
+
 from app.core.celery_app import celery_app
+from app.core.config import settings
+from app.core.database import SyncSessionLocal
+from app.core.encryption import DecryptedReader, decrypt_stream, destroy_key_sync, get_key_sync
 from app.core.exceptions import (
-    FileNotFoundException,
     ColumnsNotFoundException,
-    MalformedDatasetException,
     DatasetValidationException,
+    FileNotFoundException,
+    MalformedDatasetException,
 )
+from app.models.background_task import BackgroundTask, TaskStatus
+from app.models.dataset import Dataset, DatasetStatus
 from app.schemas.anonymization import MaskingConfig
-from app.services.strategies.base import (
+from app.services.strategies import (
+    DatasetMaskingStrategy,
     MaskingRegistry,
     MaskingStrategy,
-    DatasetMaskingStrategy,
     StreamableDatasetMaskingStrategy,
 )
-from app.services.strategies import (
-    proportional,
-    structure_aware,
-    k_anonymity,
-    differential_privacy,
-)
-from app.core.database import SyncSessionLocal
-from app.core.config import settings
-from app.core.encryption import (
-    get_key_sync,
-    destroy_key_sync,
-    decrypt_stream,
-    DecryptedReader,
-)
-from app.models.dataset import Dataset, DatasetStatus
-from app.models.background_task import BackgroundTask, TaskStatus
 from app.tasks.certificate import generate_certificate_for_dataset
-from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +37,7 @@ logger = logging.getLogger(__name__)
 def process_dataset_task(
     self,
     dataset_id: int,
-    file_path: str,
+    temp_path: str,
     encryption_token: str,
     task_id: str | None = None,
 ):
@@ -58,17 +49,17 @@ def process_dataset_task(
     valid CSV). The full decryption happens once, in anonymize_and_persist_task,
     to avoid paying the decrypt cost twice.
     """
-    logger.info(f"Started processing dataset {dataset_id} from {file_path}")
+    logger.info(f"Started processing dataset {dataset_id} from {temp_path}")
 
     try:
         _update_task_status(
             task_id, TaskStatus.PROCESSING.value, progress=5, stage="validating"
         )
 
-        if not os.path.exists(file_path):
-            raise FileNotFoundException(f"File not found at {file_path}")
+        if not os.path.exists(temp_path):
+            raise FileNotFoundException(f"File not found at {temp_path}")
 
-        file_size_mb = os.path.getsize(file_path) / (1024 * 1024)
+        file_size_mb = os.path.getsize(temp_path) / (1024 * 1024)
         logger.info(f"Dataset {dataset_id}: File size {file_size_mb:.2f}MB")
 
         self.update_state(
@@ -80,7 +71,7 @@ def process_dataset_task(
         # is parseable as CSV. n_rows=1 stops the reader early, so the generator
         # only pulls the first chunk(s) instead of the whole file.
         key = get_key_sync(encryption_token)
-        with open(file_path, "rb") as f:
+        with open(temp_path, "rb") as f:
             reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
             header_df = _read_csv_strict(reader, dataset_id, n_rows=1)
 
@@ -94,29 +85,29 @@ def process_dataset_task(
         return {
             "status": "validated",
             "dataset_id": dataset_id,
-            "file_path": file_path,
+            "temp_path": temp_path,
             "encryption_token": encryption_token,  # pass the token on to the next task
             "columns": columns,
             "file_size_mb": file_size_mb,
         }
 
     except FileNotFoundException as e:
-        logger.error(f"Dataset {dataset_id}: {str(e)}")
+        logger.error(f"Dataset {dataset_id}: {e!s}")
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
-        _safe_remove(file_path, dataset_id)
+        _safe_remove(temp_path, dataset_id)
         raise
 
     except Exception as e:
         logger.error(
-            f"Dataset {dataset_id}: Unexpected error during processing: {str(e)}",
+            f"Dataset {dataset_id}: Unexpected error during processing: {e!s}",
             exc_info=True,
         )
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
-        _safe_remove(file_path, dataset_id)
+        _safe_remove(temp_path, dataset_id)
         raise
 
 
@@ -136,7 +127,7 @@ def anonymize_and_persist_task(
     Decrypts in memory, applies masking, persists anonymized file.
     Destroys encryption key and removes .enc file in finally.
     """
-    file_path = process_result["file_path"]
+    temp_path = process_result["temp_path"]
     logger.info(
         f"Started anonymization of dataset {dataset_id} using method '{method}' on columns {columns}"
     )
@@ -208,19 +199,19 @@ def anonymize_and_persist_task(
                 f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)"
             )
             output_path = _apply_dataset_streaming(
-                file_path, key, columns, config, dataset_id, reporter=make_reporter()
+                temp_path, key, columns, config, dataset_id, reporter=make_reporter()
             )
         elif is_large and not is_dataset_level:
             logger.info(
                 f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)"
             )
             output_path = _apply_masking_streaming(
-                file_path, key, columns, config, dataset_id, reporter=make_reporter()
+                temp_path, key, columns, config, dataset_id, reporter=make_reporter()
             )
         else:
             # Single full decryption, streamed straight into Polars via the
             # file-like reader.
-            with open(file_path, "rb") as f:
+            with open(temp_path, "rb") as f:
                 reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
                 df = _read_csv_strict(reader, dataset_id)
 
@@ -236,11 +227,11 @@ def anonymize_and_persist_task(
             task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving"
         )
 
-        _update_dataset_file_path_and_algorithm(
+        _update_canonical_path(
             dataset_id, output_path, algorithm=method
         )
 
-        logger.info(f"Dataset {dataset_id}: file_path updated in database")
+        logger.info(f"Dataset {dataset_id}: canonical_path updated in database")
 
         result = {
             "status": "completed",
@@ -258,7 +249,7 @@ def anonymize_and_persist_task(
         )
 
     except ColumnsNotFoundException as e:
-        logger.error(f"Dataset {dataset_id}: Columns not found {str(e)}")
+        logger.error(f"Dataset {dataset_id}: Columns not found {e!s}")
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
         _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
@@ -266,7 +257,7 @@ def anonymize_and_persist_task(
 
     except Exception as e:
         logger.error(
-            f"Dataset {dataset_id}: Unexpected error during anonymization: {str(e)}",
+            f"Dataset {dataset_id}: Unexpected error during anonymization: {e!s}",
             exc_info=True,
         )
         _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
@@ -276,7 +267,7 @@ def anonymize_and_persist_task(
 
     finally:
         destroy_key_sync(encryption_token)  # always destroy the key
-        _safe_remove(file_path, dataset_id)  # always remove the .enc
+        _safe_remove(temp_path, dataset_id)  # always remove the .enc
 
     # Only reachable once the anonymization succeeded and its state is committed:
     # both except branches re-raise.
@@ -298,7 +289,7 @@ def _read_csv_strict(
     try:
         return pl.read_csv(reader, infer_schema=False, n_rows=n_rows)
     except pl.exceptions.ComputeError as e:
-        logger.error(f"Dataset {dataset_id}: Malformed CSV rejected: {str(e)}")
+        logger.error(f"Dataset {dataset_id}: Malformed CSV rejected: {e!s}")
         raise MalformedDatasetException(
             "The file is not a valid, consistent CSV: some rows have a different "
             "number of columns than the header. Please re-export the file with a "
@@ -324,7 +315,7 @@ def _check_memory_budget(file_size_mb: float, method: str, dataset_id: int) -> N
 
 
 def _apply_masking_streaming(
-    file_path: str,
+    temp_path: str,
     key: bytes,
     columns: list[str],
     config: MaskingConfig,
@@ -348,7 +339,7 @@ def _apply_masking_streaming(
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    batches = _iter_decrypted_batches(file_path, key, columns, normalize_nulls=False)
+    batches = _iter_decrypted_batches(temp_path, key, columns, normalize_nulls=False)
     return _stream_masked_batches_to_csv(
         batches,
         lambda batch_df: batch_df.with_columns(
@@ -377,7 +368,7 @@ def _stream_masked_batches_to_csv(
     try:
         first = next(iterator)
     except StopIteration:
-        raise MalformedDatasetException("The file is empty.")
+        raise MalformedDatasetException("The file is empty.") from None
 
     header = first[0]
     output_path = _build_output_path("anonymized")
@@ -395,13 +386,11 @@ def _stream_masked_batches_to_csv(
                     reporter(batch_count)
 
             if not wrote_header:
-                schema = {name: pl.Utf8 for name in header}
+                schema = dict.fromkeys(header, pl.Utf8)
                 pl.DataFrame(schema=schema).write_csv(out, include_header=True)
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(output_path)
-        except OSError:
-            pass
         raise
 
     if not os.path.exists(output_path):
@@ -411,7 +400,7 @@ def _stream_masked_batches_to_csv(
 
 
 def _iter_decrypted_batches(
-    file_path: str,
+    temp_path: str,
     key: bytes,
     columns: list[str],
     *,
@@ -434,7 +423,7 @@ def _iter_decrypted_batches(
     re-decrypted on every call, so a two-pass strategy decrypts it twice.
     """
     norm_cols = columns if normalize_nulls else []
-    with open(file_path, "rb") as f:
+    with open(temp_path, "rb") as f:
         reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
         text = io.TextIOWrapper(reader, encoding="utf-8", newline="")
         csv_reader = csv.reader(text)
@@ -445,7 +434,7 @@ def _iter_decrypted_batches(
             return  # fully empty file (no header)
 
         _validate_columns(header, columns)
-        schema = {name: pl.Utf8 for name in header}
+        schema = dict.fromkeys(header, pl.Utf8)
 
         batch: list[list[str]] = []
         yielded = False
@@ -488,7 +477,7 @@ def _build_batch_df(
 
 
 def _apply_dataset_streaming(
-    file_path: str,
+    temp_path: str,
     key: bytes,
     columns: list[str],
     config: MaskingConfig,
@@ -508,7 +497,7 @@ def _apply_dataset_streaming(
     # gather global stats.
     accumulator = strategy.new_stats_accumulator(columns)
     header = None
-    for hdr, batch_df in _iter_decrypted_batches(file_path, key, columns):
+    for hdr, batch_df in _iter_decrypted_batches(temp_path, key, columns):
         header = hdr
         if batch_df is not None:
             strategy.update_stats(accumulator, batch_df, columns)
@@ -520,7 +509,7 @@ def _apply_dataset_streaming(
 
     # perturb batch by batch and stream to the output file.
     return _stream_masked_batches_to_csv(
-        _iter_decrypted_batches(file_path, key, columns),
+        _iter_decrypted_batches(temp_path, key, columns),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
         reporter=reporter,
     )
@@ -574,27 +563,27 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
         raise ColumnsNotFoundException(missing)
 
 
-def _update_dataset_file_path_and_algorithm(
-    dataset_id: int, new_file_path: str, algorithm: str | None = None
+def _update_canonical_path(
+    dataset_id: int, new_canonical_path: str, algorithm: str | None = None
 ) -> None:
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
         if dataset:
-            old_file_path = dataset.file_path
+            old_canonical_path = dataset.canonical_path
 
-            if old_file_path and old_file_path != new_file_path:
+            if old_canonical_path and old_canonical_path != new_canonical_path:
                 try:
-                    if os.path.exists(old_file_path):
-                        os.remove(old_file_path)
+                    if os.path.exists(old_canonical_path):
+                        os.remove(old_canonical_path)
                         logger.info(
-                            f"Dataset {dataset_id}: Old file removed: {old_file_path}"
+                            f"Dataset {dataset_id}: Old file removed: {old_canonical_path}"
                         )
                 except OSError as e:
                     logger.warning(
-                        f"Dataset {dataset_id}: Could not remove old file {old_file_path}: {e}"
+                        f"Dataset {dataset_id}: Could not remove old file {old_canonical_path}: {e}"
                     )
 
-            dataset.file_path = new_file_path
+            dataset.canonical_path = new_canonical_path
             dataset.anonymization_algorithm = algorithm
             dataset.status = DatasetStatus.PROCESSED
             db.commit()

@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import time
 from pathlib import Path
 
@@ -52,7 +53,7 @@ async def anonymized_dataset(test_user, tmp_path):
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.PROCESSED,
-            file_path=str(csv_path),
+            canonical_path=str(csv_path),
             anonymization_algorithm="k_anonymity",
         )
         session.add(dataset)
@@ -94,10 +95,10 @@ async def test_hashing_does_not_freeze_the_event_loop(db_session, anonymized_dat
     serving while it works."""
     from app.services import certificate as certificate_service
 
-    HASH_DURATION = 0.3
+    hash_duration = 0.3
 
     def _slow_hash(path, *args, **kwargs):
-        time.sleep(HASH_DURATION)  # blocking, the way hashing a large file is
+        time.sleep(hash_duration)  # blocking, the way hashing a large file is
         return "a" * 64
 
     monkeypatch.setattr(certificate_service, "compute_sha256", _slow_hash)
@@ -116,10 +117,8 @@ async def test_hashing_does_not_freeze_the_event_loop(db_session, anonymized_dat
     await running
 
     # A loop held by the hash leaves a gap the length of the hash between ticks.
-    longest_gap = max(b - a for a, b in zip(ticks, ticks[1:]))
-    assert longest_gap < HASH_DURATION / 2, (
-        f"event loop was frozen for {longest_gap:.2f}s while hashing"
-    )
+    longest_gap = max(b - a for a, b in itertools.pairwise(ticks))
+    assert longest_gap < hash_duration / 2, f"event loop was frozen for {longest_gap:.2f}s while hashing"
 
 
 async def test_issued_certificate_is_completed(db_session, anonymized_dataset):
@@ -130,9 +129,7 @@ async def test_issued_certificate_is_completed(db_session, anonymized_dataset):
     assert cert.status == CertificateStatus.COMPLETED
 
 
-async def test_pdf_failure_still_records_what_was_certified(
-    db_session, anonymized_dataset, monkeypatch
-):
+async def test_pdf_failure_still_records_what_was_certified(db_session, anonymized_dataset, monkeypatch):
     """The hash is what the certificate exists to prove; a failed render must not
     take it down with it. The record survives, marked FAILURE, and the PDF can be
     reissued from it later."""

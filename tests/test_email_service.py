@@ -1,6 +1,9 @@
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+
 from app.services.email import EmailService
+
 
 @pytest.fixture
 def valid_email_settings():
@@ -29,6 +32,7 @@ def mock_fastmail():
         mock_fastmail_class.return_value = mock_fm_instance
         yield mock_fm_instance
 
+
 @pytest.mark.asyncio
 async def test_send_activation_email_not_configured(valid_email_settings):
     valid_email_settings.MAIL_SERVER = None
@@ -40,7 +44,7 @@ async def test_send_activation_email_not_configured(valid_email_settings):
 @pytest.mark.asyncio
 async def test_send_activation_email_success(valid_email_settings, mock_fastmail):
     result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
-    
+
     assert result is True
     mock_fastmail.send_message.assert_called_once()
 
@@ -48,9 +52,10 @@ async def test_send_activation_email_success(valid_email_settings, mock_fastmail
 @pytest.mark.asyncio
 async def test_send_activation_email_smtp_failure(valid_email_settings, mock_fastmail):
     mock_fastmail.send_message.side_effect = Exception("SMTP error")
-    
+
     result = await EmailService.send_activation_email("test@example.com", "token123", "Test", "User")
     assert result is False
+
 
 @pytest.mark.asyncio
 async def test_send_certificate_email_attaches_the_pdf(valid_email_settings, mock_fastmail, tmp_path):
@@ -82,8 +87,11 @@ async def test_send_certificate_email_not_configured(valid_email_settings, tmp_p
     pdf.write_bytes(b"%PDF-1.4 fake certificate")
 
     result = await EmailService.send_certificate_email(
-        email_to="dono@example.com", first_name="Ana", last_name="Silva",
-        dataset_name="Censo", pdf_path=str(pdf),
+        email_to="dono@example.com",
+        first_name="Ana",
+        last_name="Silva",
+        dataset_name="Censo",
+        pdf_path=str(pdf),
     )
     assert result is False
 
@@ -127,7 +135,7 @@ async def test_send_password_reset_email_success(valid_email_settings, mock_fast
 
     assert result is True
     mock_fastmail.send_message.assert_called_once()
-    
+
     call_args = mock_fastmail.send_message.call_args
     assert call_args[1]["template_name"] == "password_reset.html"
 
@@ -137,4 +145,18 @@ async def test_send_password_reset_email_not_configured(valid_email_settings):
     valid_email_settings.MAIL_SERVER = None
 
     result = await EmailService.send_password_reset_email("reset@example.com", "token_reset_123", "John", "Doe")
+    assert result is False
+
+
+@pytest.mark.asyncio
+async def test_broken_attachment_returns_false_not_exception(valid_email_settings):
+    """A missing or unreadable attachment file must be caught and return False,
+    not propagate an unhandled exception."""
+    result = await EmailService.send_certificate_email(
+        email_to="dono@example.com",
+        first_name="Ana",
+        last_name="Silva",
+        dataset_name="Censo 2026",
+        pdf_path="/nonexistent/certificate.pdf",
+    )
     assert result is False

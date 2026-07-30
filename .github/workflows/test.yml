@@ -1,0 +1,79 @@
+name: Test
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  pytest:
+    needs: lint
+    runs-on: ubuntu-latest
+    env:
+      ACCESS_TOKEN_SECRET_KEY: test-key
+      REFRESH_TOKEN_SECRET_KEY: test-key
+      EMAIL_TOKEN_SECRET_KEY: test-key
+      DB: dummy
+      DB_USER: dummy
+      DB_PASSWORD: dummy
+      DB_HOST: localhost
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-${{ runner.os }}-
+
+      - run: uv sync --dev
+
+      - run: uv run pytest --cov --cov-report=term --cov-report=html
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: htmlcov/
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-${{ runner.os }}-
+
+      - run: uv sync --dev
+
+      - run: uv run ruff check .
+
+      - run: uv run ruff format --check --diff .
+
+      - name: Check cyclomatic complexity vs base
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch origin "${{ github.base_ref }}"
+          base_count=$(uv run ruff check --select C90 --output-format concise origin/"${{ github.base_ref }}" 2>/dev/null | wc -l)
+          pr_count=$(uv run ruff check --select C90 --output-format concise 2>/dev/null | wc -l)
+          echo "base (${{ github.base_ref }}) complexity violations: $base_count"
+          echo "PR complexity violations: $pr_count"
+          if [ "$pr_count" -gt "$base_count" ]; then
+            echo "FAIL: cyclomatic complexity violations increased from $base_count to $pr_count"
+            exit 1
+          fi
+          echo "OK: complexity not increased"

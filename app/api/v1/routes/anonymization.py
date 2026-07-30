@@ -1,14 +1,13 @@
-from fastapi import APIRouter, UploadFile
-from fastapi import File, Depends
+from fastapi import APIRouter, Depends, File, UploadFile
 
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
 from app.schemas.anonymization import (
+    AnonymizationConfigRequest,
+    DifferentialPrivacyRequest,
+    KAnonymityRequest,
     ProportionalRequest,
     StructureAwareRequest,
-    AnonymizationConfigRequest,
-    KAnonymityRequest,
-    DifferentialPrivacyRequest,
 )
 
 router = APIRouter()

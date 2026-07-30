@@ -1,0 +1,209 @@
+"""
+Unit tests for the format detection/reader/writer interfaces in
+app.services.formats. Covers detect() priority order and its edge cases,
+plus the CSV adapters that prove the interface out end to end.
+"""
+
+import io
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+from app.core.exceptions import DatasetFileTypeException, MalformedDatasetException
+from app.services.formats.base import Format, FormatReader, FormatRegistry
+from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
+
+# ── detect(): override ──────────────────────────────────────────────
+
+
+def test_detect_override_wins_over_everything():
+    """An override beats both the (wrong) extension and the (JSON-like) content."""
+    assert FormatReader.detect("data.csv", override=Format.JSON) is Format.JSON
+
+
+def test_detect_override_accepts_plain_string():
+    assert FormatReader.detect("data.bin", override="parquet") is Format.PARQUET
+
+
+def test_detect_override_with_unknown_value_raises_domain_exception():
+    """An invalid override must not leak a raw ValueError past the module's error handling."""
+    with pytest.raises(DatasetFileTypeException):
+        FormatReader.detect("data.bin", override="xml")
+
+
+# ── detect(): extension ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("dataset.csv", Format.CSV),
+        ("dataset.CSV", Format.CSV),
+        ("dataset.xlsx", Format.XLSX),
+        ("dataset.xls", Format.XLS),
+        ("dataset.json", Format.JSON),
+        ("dataset.parquet", Format.PARQUET),
+        ("dataset.sqlite", Format.SQLITE),
+        ("dataset.db", Format.SQLITE),
+    ],
+)
+def test_detect_by_extension(filename, expected):
+    assert FormatReader.detect(filename) is expected
+
+
+def test_detect_by_extension_accepts_path_object():
+    """`Path` sources take a different `_source_name` branch than plain strings."""
+    assert FormatReader.detect(Path("dataset.csv")) is Format.CSV
+
+
+def test_detect_extension_wins_over_content():
+    """
+    A .csv-named file containing JSON bytes is still detected as CSV: the
+    extension is trusted over the real content. It fails later, at parse
+    time, with a clear error -- not silently as the wrong format.
+    """
+    stream = io.BytesIO(b'{"a": 1}')
+    stream.name = "dataset.csv"
+    assert FormatReader.detect(stream) is Format.CSV
+
+
+def test_detect_uses_upload_file_style_filename_attribute():
+    """FastAPI's UploadFile exposes `.filename`, not `.name`."""
+
+    class FakeUploadFile:
+        filename = "dataset.parquet"
+
+        def read(self, *_args, **_kwargs):
+            raise AssertionError("should not need to read content when filename is present")
+
+    assert FormatReader.detect(FakeUploadFile()) is Format.PARQUET
+
+
+# ── detect(): content sniffing fallback ─────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (b"a,b,c\n1,2,3\n", Format.CSV),
+        (b'{"a": 1}', Format.JSON),
+        (b"  [1, 2, 3]", Format.JSON),
+        (b"PAR1" + b"\x00" * 20, Format.PARQUET),
+        (b"SQLite format 3\x00" + b"\x00" * 20, Format.SQLITE),
+        (b"PK\x03\x04" + b"\x00" * 20, Format.XLSX),
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 20, Format.XLS),
+    ],
+)
+def test_detect_sniffs_content_when_no_name(content, expected):
+    assert FormatReader.detect(io.BytesIO(content)) is expected
+
+
+def test_detect_sniffs_json_past_leading_whitespace_beyond_old_16_byte_buffer():
+    """Regression test: the sniff buffer must be large enough that >16 bytes of
+    leading whitespace before JSON's first token doesn't misdetect as CSV."""
+    content = (b" " * 40) + b'{"a": 1}'
+    assert FormatReader.detect(io.BytesIO(content)) is Format.JSON
+
+
+def test_detect_sniffs_file_without_extension(tmp_path):
+    path = tmp_path / "no_extension_dataset"
+    path.write_bytes(b"a,b\n1,2\n")
+    assert FormatReader.detect(str(path)) is Format.CSV
+
+
+def test_detect_sniffs_text_mode_stream():
+    """A text-mode stream's `.read()` returns `str`, not `bytes` -- `_peek` must encode it."""
+    stream = io.StringIO("a,b,c\n1,2,3\n")
+    assert FormatReader.detect(stream) is Format.CSV
+
+
+def test_detect_non_seekable_stream_without_name_or_override_raises():
+    class NonSeekableStream:
+        def seekable(self):
+            return False
+
+    with pytest.raises(DatasetFileTypeException):
+        FormatReader.detect(NonSeekableStream())
+
+
+def test_detect_leaves_stream_position_unchanged():
+    stream = io.BytesIO(b"a,b,c\n1,2,3\n")
+    FormatReader.detect(stream)
+    assert stream.tell() == 0
+    assert stream.read() == b"a,b,c\n1,2,3\n"
+
+
+# ── FormatRegistry ───────────────────────────────────────────────────
+
+
+def test_registry_returns_csv_reader_and_writer():
+    assert isinstance(FormatRegistry.get_reader(Format.CSV), FormatReaderCsv)
+    assert isinstance(FormatRegistry.get_writer(Format.CSV), FormatWriterCsv)
+
+
+def test_registry_raises_for_unregistered_format():
+    with pytest.raises(DatasetFileTypeException):
+        FormatRegistry.get_reader(Format.JSON)
+    with pytest.raises(DatasetFileTypeException):
+        FormatRegistry.get_writer(Format.SQLITE)
+
+
+# ── FormatReaderCsv / FormatWriterCsv ────────────────────────────────
+
+
+def test_format_reader_csv_reads_existing_csv_file(tmp_path):
+    path = tmp_path / "dataset.csv"
+    path.write_text("name,age\nAlice,30\nBob,40\n")
+
+    df = FormatReaderCsv().read(str(path))
+
+    assert df.columns == ["name", "age"]
+    assert df.to_dicts() == [{"name": "Alice", "age": 30}, {"name": "Bob", "age": 40}]
+
+
+def test_format_reader_csv_read_batches_streams_all_rows(tmp_path):
+    path = tmp_path / "dataset.csv"
+    rows = "\n".join(f"row{i},{i}" for i in range(10))
+    path.write_text(f"name,n\n{rows}\n")
+
+    batches = list(FormatReaderCsv().read_batches(str(path), batch_size=3))
+
+    assert len(batches) > 1
+    total = pl.concat(batches)
+    assert total.height == 10
+    assert total["n"].to_list() == list(range(10))
+
+
+def test_format_reader_csv_raises_malformed_dataset_exception_on_ragged_rows():
+    bad_csv = io.BytesIO(b"a,b,c\n1,2,3\n4,5,6,7\n")
+    with pytest.raises(MalformedDatasetException):
+        FormatReaderCsv().read(bad_csv)
+
+
+def test_format_reader_csv_read_batches_raises_malformed_dataset_exception_on_ragged_rows():
+    bad_csv = io.BytesIO(b"a,b,c\n1,2,3\n4,5,6,7\n")
+    with pytest.raises(MalformedDatasetException):
+        list(FormatReaderCsv().read_batches(bad_csv, batch_size=10))
+
+
+def test_format_reader_csv_raises_malformed_dataset_exception_on_empty_file():
+    """Regression test: an empty file raises pl.exceptions.NoDataError, a
+    PolarsError but not a ComputeError -- must still map to our domain exception."""
+    with pytest.raises(MalformedDatasetException):
+        FormatReaderCsv().read(io.BytesIO(b""))
+
+
+def test_format_reader_csv_read_batches_raises_malformed_dataset_exception_on_empty_file():
+    with pytest.raises(MalformedDatasetException):
+        list(FormatReaderCsv().read_batches(io.BytesIO(b""), batch_size=10))
+
+
+def test_format_writer_csv_round_trips_through_format_reader_csv(tmp_path):
+    df = pl.DataFrame({"name": ["Alice", "Bob"], "age": [30, 40]})
+    path = tmp_path / "out.csv"
+
+    FormatWriterCsv().write(df, str(path))
+    result = FormatReaderCsv().read(str(path))
+
+    assert result.to_dicts() == df.to_dicts()

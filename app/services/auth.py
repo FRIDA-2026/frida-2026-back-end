@@ -1,23 +1,26 @@
-import jwt
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
+import jwt
+
+from app.core.config import settings
+from app.core.exceptions import AuthenticationException
+from app.core.redis import redis_client
+from app.core.security import (
+    assert_token_not_invalidated,
+    create_access_token,
+    create_refresh_token,
+    invalidate_user_tokens,
+    verify_password,
+    verify_token,
+)
+from app.models.user import UserStatus
 from app.repositories.user import UserRepository
 from app.schemas.auth.response import TokenResponse
-from app.core.security import (
-    verify_password, 
-    create_access_token, 
-    create_refresh_token,
-    verify_token,
-    invalidate_user_tokens,
-    assert_token_not_invalidated
-)
-from app.core.exceptions import AuthenticationException
-from app.core.config import settings
-from app.models.user import UserStatus
-from app.core.redis import redis_client
 from app.schemas.common import GenericMessage
 
 logger = logging.getLogger(__name__)
+
 
 class AuthService:
     def __init__(self, repository: UserRepository):
@@ -28,26 +31,27 @@ class AuthService:
 
         if not user or not verify_password(password, user.hashed_password):
             raise AuthenticationException("Invalid email or password")
-        
+
         if user.status == UserStatus.PENDING:
             raise AuthenticationException("Account not activated. Please check your email.")
-        
+
         if user.status in (UserStatus.DISABLED, UserStatus.DELETED):
             raise AuthenticationException("Account is inactive. Please contact support.")
-        
+
         if user.status != UserStatus.ACTIVE:
-            raise AuthenticationException("Invalid email or password") # don't reveal that the user exists but is inactive
-        
+            # don't reveal that the user exists but is inactive
+            raise AuthenticationException("Invalid email or password")
+
         access_token = create_access_token(subject=str(user.id), role=user.role)
         refresh_token = create_refresh_token(subject=str(user.id))
-        
+
         return TokenResponse(
             access_token=access_token,
             refresh_token=refresh_token,
             token_type="bearer",
-            access_token_expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, # convert minutes to seconds
+            access_token_expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,  # convert minutes to seconds
             refresh_token_expires_in=settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60,
-            role=user.role
+            role=user.role,
         )
 
     async def logout(self, access_token: str) -> GenericMessage:
@@ -55,7 +59,7 @@ class AuthService:
         Invalidate all active sessions for the user by updating the
         'tokens_valid_after' timestamp in Redis.
         """
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         user_id: int | None = None
         jti: str | None = None
         exp: int | None = None
@@ -73,11 +77,8 @@ class AuthService:
         except Exception as e:
             logger.warning("logout: failed to decode JWT: %s", e)
 
-        if user_id is not None:
-            if not await invalidate_user_tokens(user_id):
-                logger.warning(
-                    "logout: session invalidation failed for user %s", user_id
-                )
+        if user_id is not None and not await invalidate_user_tokens(user_id):
+            logger.warning("logout: session invalidation failed for user %s", user_id)
 
         if jti and exp:
             try:
@@ -89,15 +90,11 @@ class AuthService:
                 logger.error(f"Redis error during logout jti blacklist: {e}")
 
         return GenericMessage(message="Successfully logged out")
-    
+
     async def refresh_access_token(self, refresh_token: str) -> TokenResponse:
         # strict validation
-        payload = verify_token(
-            refresh_token,
-            settings.REFRESH_TOKEN_SECRET_KEY,
-            expected_type="refresh"
-        )
-        
+        payload = verify_token(refresh_token, settings.REFRESH_TOKEN_SECRET_KEY, expected_type="refresh")
+
         if payload.jti:
             try:
                 redis = await redis_client.get_client()
@@ -107,26 +104,26 @@ class AuthService:
             except AuthenticationException:
                 raise
             except Exception as e:
-                    logger.critical(f"Redis error during refresh token validation: {e}")
-                    raise AuthenticationException("Authentication service temporarily unavailable.")
+                logger.critical(f"Redis error during refresh token validation: {e}")
+                raise AuthenticationException("Authentication service temporarily unavailable.") from e
 
         # user integrity check in the database
         user = await self.repository.get_by_id(int(payload.sub))
         if not user or user.status != UserStatus.ACTIVE:
             raise AuthenticationException("Could not validate credentials")
-        
+
         if payload.iat is None:
             raise AuthenticationException("Invalid token")
         await assert_token_not_invalidated(user.id, payload.iat)
-        
+
         # token rotation
         new_access_token = create_access_token(subject=str(user.id), role=user.role)
         new_refresh_token = create_refresh_token(subject=str(user.id))
-        
+
         if payload.jti:
             try:
                 redis = await redis_client.get_client()
-                now = int(datetime.now(timezone.utc).timestamp())
+                now = int(datetime.now(UTC).timestamp())
                 ttl = max(0, payload.exp - now) if payload.exp else settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60
 
                 if ttl > 0:
@@ -140,5 +137,5 @@ class AuthService:
             token_type="bearer",
             access_token_expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
             refresh_token_expires_in=settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60,
-            role=user.role
+            role=user.role,
         )

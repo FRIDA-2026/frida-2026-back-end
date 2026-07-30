@@ -1,14 +1,14 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.security import OAuth2PasswordRequestForm
-from fastapi import Depends
 
-from app.schemas.auth.response import TokenResponse
-from app.schemas.auth.request import LoginRequest, RefreshTokenRequest
-from app.api.v1.dependencies.services import AuthServiceDep
 from app.api.v1.dependencies.auth import TokenDep
+from app.api.v1.dependencies.services import AuthServiceDep
+from app.schemas.auth.request import LoginRequest, RefreshTokenRequest
+from app.schemas.auth.response import TokenResponse
 from app.schemas.common import GenericMessage
 
 router = APIRouter()
+
 
 @router.post("/login", response_model=TokenResponse, summary="Authenticate user and return tokens")
 async def login(auth_data: LoginRequest, auth_service: AuthServiceDep):
@@ -23,10 +23,7 @@ async def login(auth_data: LoginRequest, auth_service: AuthServiceDep):
 
 
 @router.post("/login/access-token", response_model=TokenResponse, include_in_schema=False)
-async def login_swagger(
-    auth_service: AuthServiceDep,
-    form_data: OAuth2PasswordRequestForm = Depends()
-):
+async def login_swagger(auth_service: AuthServiceDep, form_data: OAuth2PasswordRequestForm = Depends()):
     """
     Exclusive route for Swagger's 'Authorize' button.
     Uses form-data instead of JSON.
@@ -38,10 +35,7 @@ async def login_swagger(
 
 
 @router.post("/refresh-token", response_model=TokenResponse, summary="Refresh access token using refresh token")
-async def refresh_token(
-    auth_service: AuthServiceDep,
-    refresh_data: RefreshTokenRequest
-):
+async def refresh_token(auth_service: AuthServiceDep, refresh_data: RefreshTokenRequest):
     """
     Refresh the access token using a valid refresh token.
     """

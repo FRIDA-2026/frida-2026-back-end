@@ -1,7 +1,10 @@
-import polars as pl
-from app.services.strategies.base import DatasetMaskingStrategy, register_strategy
-from pydantic import BaseModel, Field
 from typing import Any
+
+import polars as pl
+from pydantic import BaseModel, Field
+
+from app.services.strategies.base import DatasetMaskingStrategy, register_strategy
+
 
 class KAnonymityParams(BaseModel):
     k: int = Field(ge=2)
@@ -38,24 +41,30 @@ class KAnonymityMasking(DatasetMaskingStrategy):
     def apply_dataframe(self, df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
         missing = [c for c in columns if c not in df.columns]
         if missing:
-            raise ValueError(
-                f"k-Anonymity: columns not found in DataFrame: {missing}"
-            )
- 
+            raise ValueError(f"k-Anonymity: columns not found in DataFrame: {missing}")
+
         if df.height < self.k:
             raise ValueError(
                 f"k-Anonymity: Dataset size ({df.height}) is smaller than the "
                 f"required k ({self.k}). Cannot guarantee k-anonymity."
             )
 
-        NUMERIC_DTYPES = (
-            pl.Int8, pl.Int16, pl.Int32, pl.Int64,
-            pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64,
-            pl.Float32, pl.Float64, pl.Decimal,
+        numeric_dtypes = (
+            pl.Int8,
+            pl.Int16,
+            pl.Int32,
+            pl.Int64,
+            pl.UInt8,
+            pl.UInt16,
+            pl.UInt32,
+            pl.UInt64,
+            pl.Float32,
+            pl.Float64,
+            pl.Decimal,
         )
 
         def _is_numeric(col: str) -> bool:
-            if df[col].dtype in NUMERIC_DTYPES:
+            if df[col].dtype in numeric_dtypes:
                 return True
             if df[col].dtype in (pl.Utf8, pl.String):
                 non_null = df[col].drop_nulls()
@@ -73,9 +82,7 @@ class KAnonymityMasking(DatasetMaskingStrategy):
         num_cols = [c for c in columns if _is_numeric(c)]
         cat_cols = [c for c in columns if c not in num_cols]
 
-        casts = [pl.col(c).cast(pl.Float64) for c in num_cols] + [
-            pl.col(c).cast(pl.Utf8) for c in cat_cols
-        ]
+        casts = [pl.col(c).cast(pl.Float64) for c in num_cols] + [pl.col(c).cast(pl.Utf8) for c in cat_cols]
         df = df.with_columns(casts)
         df = df.with_row_index("__row_idx__")
 
@@ -83,9 +90,7 @@ class KAnonymityMasking(DatasetMaskingStrategy):
 
         partitions = self._mondrian_partition(df, columns, num_cols, global_stats)
 
-        generalised_parts = [
-            self._generalise(part, columns, num_cols) for part in partitions
-        ]
+        generalised_parts = [self._generalise(part, columns, num_cols) for part in partitions]
 
         result = pl.concat(generalised_parts, how="vertical").sort("__row_idx__")
         return result.drop("__row_idx__")
@@ -131,7 +136,6 @@ class KAnonymityMasking(DatasetMaskingStrategy):
         )
 
         for col in candidate_cols:
-
             if spans[col] == 0.0:
                 continue
 
@@ -170,7 +174,6 @@ class KAnonymityMasking(DatasetMaskingStrategy):
 
         for col in qi_cols:
             if col in num_cols:
-
                 g_min = global_stats[col]["min"]
                 g_max = global_stats[col]["max"]
 
@@ -207,20 +210,14 @@ class KAnonymityMasking(DatasetMaskingStrategy):
     ) -> tuple[pl.DataFrame, pl.DataFrame]:
 
         if col in num_cols:
-
             median = partition[col].median()
 
             if median is None:
                 return partition, pl.DataFrame(schema=partition.schema)
 
-            left = partition.filter(
-                (pl.col(col) <= median) |
-                pl.col(col).is_null()
-            )
+            left = partition.filter((pl.col(col) <= median) | pl.col(col).is_null())
 
-            right = partition.filter(
-                pl.col(col) > median
-            )
+            right = partition.filter(pl.col(col) > median)
 
         else:
             vals = self._sorted_unique_values(partition[col])
@@ -272,21 +269,14 @@ class KAnonymityMasking(DatasetMaskingStrategy):
             else:
                 vals = self._sorted_unique_values(partition[col])
 
-                label_values = [
-                    "None" if v is None else str(v)
-                    for v in vals
-                ]
+                label_values = ["None" if v is None else str(v) for v in vals]
 
-                label = (
-                    label_values[0]
-                    if len(label_values) == 1
-                    else "|".join(label_values)
-                )
+                label = label_values[0] if len(label_values) == 1 else "|".join(label_values)
 
                 exprs.append(pl.lit(label).alias(col))
 
         return partition.with_columns(exprs)
-    
+
     def _sorted_unique_values(
         self,
         series: pl.Series,
@@ -296,9 +286,10 @@ class KAnonymityMasking(DatasetMaskingStrategy):
         non_null = sorted(v for v in vals if v is not None)
 
         if any(v is None for v in vals):
-            return [None] + non_null
+            return [None, *non_null]
 
         return non_null
+
 
 def _fmt_number(v: float | int) -> str:
     """Format a number dropping unnecessary decimal places."""

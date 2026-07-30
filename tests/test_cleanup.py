@@ -1,7 +1,7 @@
 import os
 import time
-import pytest
-from app.tasks.cleanup import cleanup_orphaned_files, _is_too_recent
+
+from app.tasks.cleanup import _is_too_recent, cleanup_orphaned_files
 
 
 class TestIsTooRecent:
@@ -29,7 +29,8 @@ class TestOrphanCleanup:
         monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", tmp_path / "uploads")
         monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed")
         monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp")
-        for d in ["uploads", "processed", "temp"]:
+        monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", tmp_path / "certificates")
+        for d in ["uploads", "processed", "temp", "certificates"]:
             (tmp_path / d).mkdir()
 
         result = cleanup_orphaned_files(dry_run=True, min_age_seconds=0)
@@ -60,6 +61,8 @@ class TestOrphanCleanup:
         monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", uploads)
         monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", processed)
         monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", temp)
+        monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", tmp_path / "certificates")
+        (tmp_path / "certificates").mkdir()
 
         result = cleanup_orphaned_files(dry_run=False, min_age_seconds=0)
         assert result["removed"] == 3
@@ -79,14 +82,12 @@ class TestOrphanCleanup:
 
         monkeypatch.setattr("app.tasks.cleanup._live_paths", lambda: set())
         monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", uploads)
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed"
-        )
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp"
-        )
+        monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed")
+        monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp")
+        monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", tmp_path / "certificates")
         (tmp_path / "processed").mkdir()
         (tmp_path / "temp").mkdir()
+        (tmp_path / "certificates").mkdir()
 
         result = cleanup_orphaned_files(dry_run=False)
         assert result["removed"] == 0
@@ -102,15 +103,13 @@ class TestOrphanCleanup:
         recent.write_text("data")
 
         monkeypatch.setattr("app.tasks.cleanup._live_paths", lambda: set())
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.UPLOAD_DIR", tmp_path / "uploads"
-        )
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed"
-        )
+        monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", tmp_path / "uploads")
+        monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed")
         monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", temp)
+        monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", tmp_path / "certificates")
         (tmp_path / "uploads").mkdir()
         (tmp_path / "processed").mkdir()
+        (tmp_path / "certificates").mkdir()
 
         result = cleanup_orphaned_files(dry_run=False)
         assert result["removed"] == 0
@@ -127,16 +126,46 @@ class TestOrphanCleanup:
 
         monkeypatch.setattr("app.tasks.cleanup._live_paths", lambda: set())
         monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", uploads)
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed"
-        )
-        monkeypatch.setattr(
-            "app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp"
-        )
+        monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", tmp_path / "processed")
+        monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", tmp_path / "temp")
+        monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", tmp_path / "certificates")
         (tmp_path / "processed").mkdir()
         (tmp_path / "temp").mkdir()
+        (tmp_path / "certificates").mkdir()
 
         result = cleanup_orphaned_files(dry_run=True, min_age_seconds=0)
         assert result["removed"] == 1
         assert result["dry_run"] is True
         assert orphan.exists()
+
+
+class TestCertificateCleanup:
+    def test_keeps_referenced_certificate_pdf(self, tmp_path, monkeypatch):
+        """A PDF referenced by a Certificate row must survive cleanup."""
+        certs = tmp_path / "certificates"
+        uploads = tmp_path / "uploads"
+        processed = tmp_path / "processed"
+        temp = tmp_path / "temp"
+        for d in [certs, uploads, processed, temp]:
+            d.mkdir()
+
+        referenced_pdf = certs / "certificate_abc.pdf"
+        referenced_pdf.write_text("content")
+        orphaned_pdf = certs / "orphaned.pdf"
+        orphaned_pdf.write_text("content")
+        for f in [referenced_pdf, orphaned_pdf]:
+            os.utime(str(f), (time.time() - 600, time.time() - 600))
+
+        monkeypatch.setattr(
+            "app.tasks.cleanup._live_paths",
+            lambda: {str(referenced_pdf)},
+        )
+        monkeypatch.setattr("app.tasks.cleanup.settings.CERTIFICATES_DIR", certs)
+        monkeypatch.setattr("app.tasks.cleanup.settings.UPLOAD_DIR", uploads)
+        monkeypatch.setattr("app.tasks.cleanup.settings.PROCESSED_DIR", processed)
+        monkeypatch.setattr("app.tasks.cleanup.settings.TEMP_DIR", temp)
+
+        result = cleanup_orphaned_files(dry_run=False, min_age_seconds=0)
+        assert result["removed"] == 1  # only the orphan
+        assert referenced_pdf.exists()
+        assert not orphaned_pdf.exists()

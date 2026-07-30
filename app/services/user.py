@@ -1,39 +1,46 @@
-from app.repositories.user import UserRepository
-from app.api.v1.dependencies.query_params import QueryOptions
-from app.schemas.pagination import PaginatedResponse
-from app.schemas.common import GenericMessage
-from app.core.exceptions import (
-    EntityNotFoundException,
-    PermissionDeniedException,
-    InvalidActivationToken,
-    ConflictException,
-    AuthenticationException
-)
-from app.schemas.user.request import UserUpdate, UserCreate, ChangePasswordRequest
-from app.models.user import User, UserRole, UserStatus
+import logging
+from datetime import UTC, datetime
+
 from fastapi import BackgroundTasks
 from sqlalchemy.exc import IntegrityError
-from app.core.security import (
-    get_password_hash,
-    verify_password,
-    create_verification_token,
-    verify_activation_token_email,
-    create_password_reset_token,
-    invalidate_user_tokens,
-    create_access_token,
-    create_refresh_token,
-   )
-from app.services.email import EmailService
-import logging
-from app.core.exceptions import InvalidPasswordResetToken
-from app.schemas.user.request import PasswordResetConfirm
-from app.schemas.auth.response import TokenResponse
+
+from app.api.v1.dependencies.query_params import QueryOptions
 from app.core.config import settings
+from app.core.exceptions import (
+    AuthenticationException,
+    ConflictException,
+    EntityNotFoundException,
+    InvalidActivationToken,
+    InvalidPasswordResetToken,
+    PermissionDeniedException,
+)
 from app.core.redis import redis_client
-from app.core.security import verify_token
-from datetime import datetime, timezone
+from app.core.security import (
+    create_access_token,
+    create_password_reset_token,
+    create_refresh_token,
+    create_verification_token,
+    get_password_hash,
+    invalidate_user_tokens,
+    verify_activation_token_email,
+    verify_password,
+    verify_token,
+)
+from app.models.user import User, UserRole, UserStatus
+from app.repositories.user import UserRepository
+from app.schemas.auth.response import TokenResponse
+from app.schemas.common import GenericMessage
+from app.schemas.pagination import PaginatedResponse
+from app.schemas.user.request import (
+    ChangePasswordRequest,
+    PasswordResetConfirm,
+    UserCreate,
+    UserUpdate,
+)
+from app.services.email import EmailService
 
 logger = logging.getLogger(__name__)
+
 
 class UserService:
     def __init__(self, repository: UserRepository):
@@ -47,37 +54,28 @@ class UserService:
         user = await self.repository.get_by_id(user_id)
         if not user:
             raise EntityNotFoundException("User")
-        
+
         return user
-    
-    
+
     async def list_users(self, options: QueryOptions):
         """
         List users with pagination and optional filters.
         """
         total, users = await self.repository.list(options)
 
-        return PaginatedResponse(
-            total=total,
-            limit=options.limit,
-            offset=options.offset,
-            items=users
-        )
-    
-    
+        return PaginatedResponse(total=total, limit=options.limit, offset=options.offset, items=users)
+
     async def update_user(self, user_id: int, user_data: UserUpdate, current_user: User):
         """
         Update user profile information.
         """
         if current_user.role != UserRole.ADMIN and current_user.id != user_id:
-            raise PermissionDeniedException(
-                "You can only update your own profile."
-            )
+            raise PermissionDeniedException("You can only update your own profile.")
 
         user = await self.repository.get_by_id(user_id)
         if not user:
             raise EntityNotFoundException("User")
-        
+
         updated_data = user_data.model_dump(exclude_unset=True)
         updated_user = await self.repository.update(user, updated_data)
 
@@ -85,7 +83,7 @@ class UserService:
         await self.repository.db.refresh(updated_user)
 
         return updated_user
-    
+
     async def change_password(
         self,
         user_id: int,
@@ -93,29 +91,28 @@ class UserService:
     ) -> TokenResponse:
         """
         Change the authenticated user's password.
- 
+
         Invalidates ALL existing sessions for this user, then issues a
         fresh token pair so the client stays logged in without re-login.
         """
         user = await self.repository.get_by_id(user_id)
         if not user:
             raise EntityNotFoundException("User")
- 
+
         if not verify_password(passwords_data.old_password, user.hashed_password):
             raise PermissionDeniedException("Incorrect old password.")
- 
+
         user.hashed_password = get_password_hash(passwords_data.new_password)
         await self.repository.db.commit()
- 
+
         if not await invalidate_user_tokens(user_id):
             logger.warning(
-                "change_password: password changed but old sessions could not be "
-                "invalidated for user %s", user_id
+                "change_password: password changed but old sessions could not be invalidated for user %s", user_id
             )
 
         new_access_token = create_access_token(subject=str(user.id), role=user.role)
         new_refresh_token = create_refresh_token(subject=str(user.id))
- 
+
         return TokenResponse(
             access_token=new_access_token,
             refresh_token=new_refresh_token,
@@ -124,21 +121,22 @@ class UserService:
             refresh_token_expires_in=settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60,
             role=user.role,
         )
- 
-    async def request_password_reset(
-        self, email: str, background_tasks: BackgroundTasks
-    ) -> GenericMessage:
+
+    async def request_password_reset(self, email: str, background_tasks: BackgroundTasks) -> GenericMessage:
         """
         Initiate a password reset flow for the given email address.
         """
         email = email.strip().lower()
-        success_message = "If an account with that email exists and is active, a password reset link has been sent, you can try again in 1 minute."
-        
+        success_message = (
+            "If an account with that email exists and is active, "
+            "a password reset link has been sent, you can try again in 1 minute."
+        )
+
         if await redis_client.is_rate_limited("pwd_reset", email):
             return GenericMessage(message=success_message)
 
         user = await self.repository.get_by_email(email)
- 
+
         if user and user.status == UserStatus.ACTIVE:
             token = create_password_reset_token(user.email)
             background_tasks.add_task(
@@ -148,9 +146,9 @@ class UserService:
                 user.first_name,
                 user.last_name,
             )
- 
+
         return GenericMessage(message=success_message)
- 
+
     async def reset_password(self, payload: PasswordResetConfirm) -> GenericMessage:
         """
         Validate the reset token and update the user's password.
@@ -161,14 +159,10 @@ class UserService:
         """
 
         try:
-            token_payload = verify_token(
-                payload.token,
-                settings.EMAIL_TOKEN_SECRET_KEY,
-                "password_reset"
-            )
+            token_payload = verify_token(payload.token, settings.EMAIL_TOKEN_SECRET_KEY, "password_reset")
         except AuthenticationException as exc:
             logger.warning(f"Password reset token verification failed: {exc}")
-            raise InvalidPasswordResetToken("Invalid or expired password reset token.")
+            raise InvalidPasswordResetToken("Invalid or expired password reset token.") from exc
 
         email = token_payload.sub.strip().lower()
 
@@ -177,7 +171,7 @@ class UserService:
         if not token_payload.jti or not token_payload.exp:
             raise InvalidPasswordResetToken("Invalid or expired password reset token.")
 
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(datetime.now(UTC).timestamp())
         ttl = token_payload.exp - now
 
         if ttl <= 0:
@@ -209,16 +203,13 @@ class UserService:
         try:
             if not await invalidate_user_tokens(user.id):
                 logger.error(
-                    "reset_password: password reset but old sessions could not be "
-                    "invalidated for user %s", user.id
+                    "reset_password: password reset but old sessions could not be invalidated for user %s", user.id
                 )
         except Exception as e:
             logger.error(f"Failed to invalidate user sessions after password reset success: {e}")
 
-        return GenericMessage(
-            message="Password reset successfully. Please log in with your new password."
-        )
-    
+        return GenericMessage(message="Password reset successfully. Please log in with your new password.")
+
     def _build_user_data(self, user_in: UserCreate, role: UserRole) -> dict:
         """
         Normalize and hash user input, returning a dict ready for persistence.
@@ -234,7 +225,7 @@ class UserService:
             "role": role,
             "status": UserStatus.PENDING,
         }
-    
+
     async def create_user(self, user_in: UserCreate, background_tasks: BackgroundTasks):
         """
         Register a client account and send email verification.
@@ -253,7 +244,7 @@ class UserService:
 
         await self._send_activation_email(new_user, background_tasks)
         return GenericMessage(message="If the email is valid, instructions were sent.")
-    
+
     async def create_admin(self, user_in: UserCreate, background_tasks: BackgroundTasks):
         """
         Create an admin or client account and send email verification. (Admin only)
@@ -267,16 +258,19 @@ class UserService:
         except IntegrityError as exc:
             await self.repository.db.rollback()
             if "email" in str(exc.orig).lower():
-                raise ConflictException("Email already registered.")
+                raise ConflictException("Email already registered.") from exc
             raise
 
         await self._send_activation_email(new_user, background_tasks)
         return GenericMessage(message="Account created. Activation email sent.")
-    
-    async def resend_activation(self, email: str, background_tasks: BackgroundTasks)-> GenericMessage:
+
+    async def resend_activation(self, email: str, background_tasks: BackgroundTasks) -> GenericMessage:
         email = email.strip().lower()
-        success_message = "If the account exists and is not active, a new activation email has been sent, you can try again in 1 minute."
-        
+        success_message = (
+            "If the account exists and is not active, "
+            "a new activation email has been sent, you can try again in 1 minute."
+        )
+
         if await redis_client.is_rate_limited("resend_act", email):
             return GenericMessage(message=success_message)
 
@@ -289,18 +283,14 @@ class UserService:
 
         return GenericMessage(message=success_message)
 
-    async def _send_activation_email( self, user: User, background_tasks: BackgroundTasks)-> None:
+    async def _send_activation_email(self, user: User, background_tasks: BackgroundTasks) -> None:
         """
         Generate activation token and enqueue email sending.
         """
         token = create_verification_token(user.email)
 
         background_tasks.add_task(
-            EmailService.send_activation_email,
-            user.email,
-            token,
-            user.first_name,
-            user.last_name
+            EmailService.send_activation_email, user.email, token, user.first_name, user.last_name
         )
 
     async def activate_account(self, token: str):
@@ -315,7 +305,7 @@ class UserService:
 
         if user.status == UserStatus.ACTIVE:
             return GenericMessage(message="Account already activated.")
-        
+
         if user.status != UserStatus.PENDING:
             raise InvalidActivationToken("Invalid or expired activation token")
 
@@ -324,7 +314,7 @@ class UserService:
         await self.repository.db.refresh(user)
 
         return GenericMessage(message="Account successfully activated.")
-    
+
     async def deactivate_user(self, user_id: int, current_admin_id: int):
         """
         Deactivate a user account (admin only).
@@ -335,7 +325,7 @@ class UserService:
 
         if user.id == current_admin_id:
             raise PermissionDeniedException("Admins cannot deactivate their own account.")
-        
+
         if user.status == UserStatus.DELETED:
             raise PermissionDeniedException("Cannot deactivate a deleted account.")
 
@@ -347,7 +337,7 @@ class UserService:
         await self.repository.db.refresh(user)
 
         return GenericMessage(message="User account deactivated successfully.")
-    
+
     async def soft_delete_user(self, user_id: int, current_admin_id: int):
         """
         Soft delete a user account (admin only).
@@ -384,15 +374,14 @@ class UserService:
             raise PermissionDeniedException("User account must be soft deleted before permanent deletion.")
 
         logger.warning(
-            "WARNING hard_delete_user: user_id=%s email=%s deleted_by=%s",
-            user.id, user.email, current_admin_id
-            )
+            "WARNING hard_delete_user: user_id=%s email=%s deleted_by=%s", user.id, user.email, current_admin_id
+        )
 
         await self.repository.hard_delete(user)
         await self.repository.db.commit()
 
         return GenericMessage(message="User account permanently deleted.")
-    
+
     async def restore_user(self, user_id: int, current_admin_id: int, background_tasks: BackgroundTasks):
         """
         Restore a soft deleted user account (admin only). Account will be inactive and require email reactivation.
@@ -411,7 +400,7 @@ class UserService:
         await self._send_activation_email(user, background_tasks)
 
         return GenericMessage(message="User account restored. Activation email sent.")
-    
+
     async def reactivate_user(self, user_id: int, current_admin_id: int, background_tasks: BackgroundTasks):
         """
         Reactivate a disabled user account (admin only). Account will require email reactivation.
@@ -422,7 +411,7 @@ class UserService:
 
         if user.id == current_admin_id:
             raise PermissionDeniedException("Admins cannot reactivate their own account.")
-        
+
         if user.status == UserStatus.DELETED:
             raise PermissionDeniedException("Deleted users cannot be reactivated.")
 

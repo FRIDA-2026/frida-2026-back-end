@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -94,9 +94,7 @@ def _write_pdf(*, template_name: str, title: str, values: dict, output_path: str
     # Sanitize what goes into the layout, never the layout itself. Every value here
     # arrives from outside this module — user input, config, the database — while
     # the template's own markup is authored in-repo and stays untouched.
-    html = _template(template_name).render(
-        **{key: _sanitize(value) for key, value in values.items()}
-    )
+    html = _template(template_name).render(**{key: _sanitize(value) for key, value in values.items()})
 
     pdf = FPDF()
     pdf.set_title(title)
@@ -161,7 +159,16 @@ def generate_deletion_certificate_pdf(
     the dataset row is gone by the time this is issued, so the foreign key is
     null. The id is an input to the deletion hash, so without it on the page
     nobody could recompute and verify the digest.
+
+    ``canonical_timestamp`` is the exact string fed into the deletion hash
+    (``dataset_id:canonical:status``). A verifier can reconstruct the hash by
+    running:
+
+        echo -n "<dataset_id>:<canonical_timestamp>:<status>" | sha256sum
     """
+    # Same stripping the hash function does — second precision, ISO format, UTC.
+    canonical_ts = deletion_timestamp.astimezone(UTC).replace(microsecond=0).isoformat()
+
     _write_pdf(
         template_name=DELETION_TEMPLATE_NAME,
         title=DELETION_TITLE,
@@ -171,6 +178,7 @@ def generate_deletion_certificate_pdf(
             "dataset_id": dataset_id,
             "dataset_name": dataset_name,
             "deletion_timestamp": _format_timestamp(deletion_timestamp),
+            "canonical_timestamp": canonical_ts,
             "status": status,
             "hash_sha256": hash_sha256,
             "certificate_identifier": certificate_identifier,

@@ -1,16 +1,15 @@
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from typing import Optional
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.repositories.base_repository import BaseRepository
 from app.models.background_task import BackgroundTask, TaskStatus
+from app.repositories.base_repository import BaseRepository
 
 
 class BackgroundTaskRepository(BaseRepository[BackgroundTask]):
     def __init__(self, db: AsyncSession):
         super().__init__(db, BackgroundTask)
 
-    async def get_by_task_id(self, task_id: str) -> Optional[BackgroundTask]:
+    async def get_by_task_id(self, task_id: str) -> BackgroundTask | None:
         """
         Retrieve a BackgroundTask by its Celery task ID.
         """
@@ -18,7 +17,7 @@ class BackgroundTaskRepository(BaseRepository[BackgroundTask]):
         result = await self.db.execute(query)
         return result.scalar_one_or_none()
 
-    async def get_active_by_dataset(self, dataset_id: int) -> Optional[BackgroundTask]:
+    async def get_active_by_dataset(self, dataset_id: int) -> BackgroundTask | None:
         """
         Retrieve the active (PENDING or PROCESSING) task for a dataset.
         Few tasks are ever active simultaneously, so filter in Python.
@@ -37,15 +36,11 @@ class BackgroundTaskRepository(BaseRepository[BackgroundTask]):
                 return task
         return None
 
-    async def get_latest_by_dataset(self, dataset_id: int) -> Optional[BackgroundTask]:
+    async def get_latest_by_dataset(self, dataset_id: int) -> BackgroundTask | None:
         """
         Retrieve the most recently created task for a dataset, regardless of status.
         """
-        query = (
-            select(BackgroundTask)
-            .order_by(BackgroundTask.created_at.desc())
-            .limit(50)
-        )
+        query = select(BackgroundTask).order_by(BackgroundTask.created_at.desc()).limit(50)
         result = await self.db.execute(query)
         for task in result.scalars():
             meta = task.meta_data or {}

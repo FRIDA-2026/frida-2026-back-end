@@ -4,7 +4,8 @@ A deletion certificate is issued after the dataset row is already gone, which is
 what separates it from the anonymization one: it can hold no foreign key back to
 the dataset, and everything it attests has to be captured before the delete.
 """
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from app.repositories.certificate import CertificateRepository
 from app.services.certificate import CertificateService
 from tests.conftest import async_session_test
 
-DELETED_AT = datetime(2026, 7, 20, 9, 15, tzinfo=timezone.utc)
+DELETED_AT = datetime(2026, 7, 20, 9, 15, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -112,11 +113,13 @@ async def test_pdf_states_what_the_deletion_certificate_attests(db_session, test
     assert cert.certificate_identifier in text
     assert CertificateService.DELETION_STATUS in text
     assert "2026-07-20" in text and "09:15" in text
+    # Canonical timestamp appears alongside the human-friendly one, so a
+    # verifier can reconstruct the hash input.
+    assert "2026-07-20T09:15:00+00:00" in text
+    assert "sha256sum" in text
 
 
-async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(
-    monkeypatch, test_user
-):
+async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(monkeypatch, test_user):
     """The document says "deletion timestamp", so it has to be the moment the
     dataset stopped existing. File cleanup runs between the commit and the
     certificate, and on a large file that is seconds, not microseconds."""
@@ -128,16 +131,15 @@ async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(
     from app.models.dataset import Dataset, DatasetStatus
     from app.repositories.background_task import BackgroundTaskRepository
     from app.repositories.dataset import DatasetRepository
-    from app.services import dataset as dataset_service_module
     from app.services.dataset import DatasetService
     from app.tasks import certificate as certificate_tasks
 
     monkeypatch.setattr(certificate_tasks, "_dispatch_certificate_email", lambda cert: None)
 
-    SLOW_CLEANUP = 0.3
+    slow_cleanup = 0.3
 
     async def _slow_remove(self, path):
-        await asyncio.sleep(SLOW_CLEANUP)
+        await asyncio.sleep(slow_cleanup)
 
     monkeypatch.setattr(DatasetService, "_remove_file", _slow_remove)
 
@@ -152,19 +154,15 @@ async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.PROCESSED,
-            file_path="/tmp/whatever.csv",  # _remove_file is stubbed out
+            canonical_path="/tmp/whatever.csv",  # _remove_file is stubbed out
         )
         session.add(dataset)
         await session.commit()
         await session.refresh(dataset)
 
-        service = DatasetService(
-            DatasetRepository(session), BackgroundTaskRepository(session)
-        )
-        await service.delete_dataset(
-            user=test_user, dataset_id=dataset.id, password="password123"
-        )
-        finished_at = datetime.now(timezone.utc)
+        service = DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
+        await service.delete_dataset(user=test_user, dataset_id=dataset.id, password="password123")
+        finished_at = datetime.now(UTC)
 
     async with async_session_test() as check:
         cert = (await check.execute(select(Certificate))).scalars().first()
@@ -173,11 +171,11 @@ async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(
     # is DateTime(timezone=True). Both are UTC either way.
     issued_at = cert.execution_timestamp
     if issued_at.tzinfo is None:
-        issued_at = issued_at.replace(tzinfo=timezone.utc)
+        issued_at = issued_at.replace(tzinfo=UTC)
 
     # Captured before the cleanup, so it predates the end of the request by at
     # least however long the cleanup took.
-    assert (finished_at - issued_at).total_seconds() >= SLOW_CLEANUP
+    assert (finished_at - issued_at).total_seconds() >= slow_cleanup
 
 
 async def test_a_naive_timestamp_is_rejected_rather_than_guessed(db_session, test_user):
@@ -206,9 +204,7 @@ async def test_deleting_a_dataset_issues_its_certificate(monkeypatch, test_user,
     from app.tasks import certificate as certificate_tasks
 
     queued = []
-    monkeypatch.setattr(
-        certificate_tasks, "_dispatch_certificate_email", lambda cert: queued.append(cert)
-    )
+    monkeypatch.setattr(certificate_tasks, "_dispatch_certificate_email", lambda cert: queued.append(cert))
 
     anonymized = tmp_path / "anonymized.csv"
     anonymized.write_bytes(b"name,age\n***,30\n")
@@ -224,29 +220,23 @@ async def test_deleting_a_dataset_issues_its_certificate(monkeypatch, test_user,
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.PROCESSED,
-            file_path=str(anonymized),
+            canonical_path=str(anonymized),
         )
         session.add(dataset)
         await session.commit()
         await session.refresh(dataset)
         dataset_id = dataset.id
 
-        service = DatasetService(
-            DatasetRepository(session), BackgroundTaskRepository(session)
-        )
-        await service.delete_dataset(
-            user=test_user, dataset_id=dataset_id, password="password123"
-        )
+        service = DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
+        await service.delete_dataset(user=test_user, dataset_id=dataset_id, password="password123")
 
     async with async_session_test() as check:
         assert (await check.get(Dataset, dataset_id)) is None  # really deleted
         cert = (
-            await check.execute(
-                select(Certificate).where(
-                    Certificate.certificate_type == CertificateType.DELETION
-                )
-            )
-        ).scalars().first()
+            (await check.execute(select(Certificate).where(Certificate.certificate_type == CertificateType.DELETION)))
+            .scalars()
+            .first()
+        )
 
     assert cert is not None
     assert cert.dataset_name == "Censo Demografico 2026"
@@ -288,7 +278,7 @@ async def test_a_broken_certificate_does_not_fail_the_deletion_request(monkeypat
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.METADATA_ONLY,
-            file_path=None,
+            canonical_path=None,
             image_url=None,
         )
         session.add(dataset)
@@ -296,12 +286,8 @@ async def test_a_broken_certificate_does_not_fail_the_deletion_request(monkeypat
         await session.refresh(dataset)
         dataset_id = dataset.id
 
-        service = DatasetService(
-            DatasetRepository(session), BackgroundTaskRepository(session)
-        )
-        result = await service.delete_dataset(
-            user=test_user, dataset_id=dataset_id, password="password123"
-        )
+        service = DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
+        result = await service.delete_dataset(user=test_user, dataset_id=dataset_id, password="password123")
 
     assert "permanently deleted" in result.message
 
@@ -324,9 +310,7 @@ async def test_a_dataset_with_only_metadata_still_gets_its_certificate(monkeypat
     from app.services.dataset import DatasetService
     from app.tasks import certificate as certificate_tasks
 
-    monkeypatch.setattr(
-        certificate_tasks, "_dispatch_certificate_email", lambda cert: None
-    )
+    monkeypatch.setattr(certificate_tasks, "_dispatch_certificate_email", lambda cert: None)
 
     async with async_session_test() as session:
         dataset = Dataset(
@@ -339,7 +323,7 @@ async def test_a_dataset_with_only_metadata_still_gets_its_certificate(monkeypat
             uploaded_by_user_id=test_user.id,
             is_deleted=False,
             status=DatasetStatus.METADATA_ONLY,
-            file_path=None,  # never anonymized
+            canonical_path=None,  # never anonymized
             image_url=None,
         )
         session.add(dataset)
@@ -347,21 +331,15 @@ async def test_a_dataset_with_only_metadata_still_gets_its_certificate(monkeypat
         await session.refresh(dataset)
         dataset_id = dataset.id
 
-        service = DatasetService(
-            DatasetRepository(session), BackgroundTaskRepository(session)
-        )
-        await service.delete_dataset(
-            user=test_user, dataset_id=dataset_id, password="password123"
-        )
+        service = DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
+        await service.delete_dataset(user=test_user, dataset_id=dataset_id, password="password123")
 
     async with async_session_test() as check:
         cert = (
-            await check.execute(
-                select(Certificate).where(
-                    Certificate.certificate_type == CertificateType.DELETION
-                )
-            )
-        ).scalars().first()
+            (await check.execute(select(Certificate).where(Certificate.certificate_type == CertificateType.DELETION)))
+            .scalars()
+            .first()
+        )
 
     assert cert is not None
     assert cert.dataset_name == "So Metadados"
@@ -378,9 +356,7 @@ async def test_certificate_survives_a_database_that_enforces_foreign_keys(test_u
     async with async_session_test() as session:
         await session.execute(text("PRAGMA foreign_keys=ON"))
 
-        cert = await CertificateService(
-            CertificateRepository(session)
-        ).generate_deletion_certificate(
+        cert = await CertificateService(CertificateRepository(session)).generate_deletion_certificate(
             dataset_id=999999,  # a dataset that does not exist, as after a delete
             dataset_name="Censo Demografico 2026",
             owner_user_id=test_user.id,
@@ -470,20 +446,30 @@ async def test_deletion_notification_uses_the_deletion_wording(monkeypatch, tmp_
         await conn.run_sync(BaseModel.metadata.create_all)
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
         owner = User(
-            email="dono@test.com", first_name="Ana", last_name="Silva",
-            hashed_password=get_password_hash("pw"), security_question="q",
+            email="dono@test.com",
+            first_name="Ana",
+            last_name="Silva",
+            hashed_password=get_password_hash("pw"),
+            security_question="q",
             hashed_security_answer=get_password_hash("a"),
-            status=UserStatus.ACTIVE, role=UserRole.CLIENT,
+            status=UserStatus.ACTIVE,
+            role=UserRole.CLIENT,
         )
         db.add(owner)
         await db.commit()
         await db.refresh(owner)
-        db.add(Certificate(
-            id=1, certificate_type=CertificateType.DELETION,
-            dataset_id=None, dataset_name="Censo Demografico 2026",
-            hash_sha256="a" * 64, certificate_identifier="cert-del-1",
-            pdf_path=str(pdf), owner_user_id=owner.id,
-        ))
+        db.add(
+            Certificate(
+                id=1,
+                certificate_type=CertificateType.DELETION,
+                dataset_id=None,
+                dataset_name="Censo Demografico 2026",
+                hash_sha256="a" * 64,
+                certificate_identifier="cert-del-1",
+                pdf_path=str(pdf),
+                owner_user_id=owner.id,
+            )
+        )
         await db.commit()
     await engine.dispose()
 
@@ -499,12 +485,8 @@ async def test_deletion_notification_uses_the_deletion_wording(monkeypatch, tmp_
         return True
 
     monkeypatch.setattr(EmailService, "_is_configured", staticmethod(lambda: True))
-    monkeypatch.setattr(
-        EmailService, "send_deletion_certificate_email", staticmethod(_capture_deletion)
-    )
-    monkeypatch.setattr(
-        EmailService, "send_certificate_email", staticmethod(_capture_anonymization)
-    )
+    monkeypatch.setattr(EmailService, "send_deletion_certificate_email", staticmethod(_capture_deletion))
+    monkeypatch.setattr(EmailService, "send_certificate_email", staticmethod(_capture_anonymization))
     monkeypatch.setattr(
         certificate_tasks,
         "create_async_engine",

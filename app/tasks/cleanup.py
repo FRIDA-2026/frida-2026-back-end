@@ -12,29 +12,33 @@ import logging
 import os
 import time
 
+from sqlalchemy import select
+
 from app.core.celery_app import celery_app
 from app.core.config import settings
 from app.core.database import SyncSessionLocal
+from app.models.certificate import Certificate
 from app.models.dataset import Dataset
-from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
 
 def _live_paths() -> set[str]:
-    """Return the set of paths referenced by *any* dataset (including deleted)."""
+    """Return the set of paths referenced by *any* dataset or certificate (including deleted)."""
     with SyncSessionLocal() as db:
-        rows = db.execute(
-            select(Dataset.file_path, Dataset.image_url)
-        ).fetchall()
+        dataset_rows = db.execute(select(Dataset.canonical_path, Dataset.image_url)).fetchall()
+        cert_rows = db.execute(select(Certificate.pdf_path)).fetchall()
     paths: set[str] = set()
-    for file_path, image_url in rows:
-        if file_path and os.path.exists(str(file_path)):
-            paths.add(str(file_path))
+    for canonical_path, image_url in dataset_rows:
+        if canonical_path and os.path.exists(str(canonical_path)):
+            paths.add(str(canonical_path))
         if image_url:
             image_path = str(settings.UPLOAD_DIR / image_url.split("/")[-1])
             if os.path.exists(image_path):
                 paths.add(image_path)
+    for (pdf_path,) in cert_rows:
+        if pdf_path and os.path.exists(str(pdf_path)):
+            paths.add(str(pdf_path))
     return paths
 
 
@@ -61,6 +65,28 @@ def _rm(path: str, dry_run: bool) -> bool:
         return False
 
 
+def _scan_and_clean(
+    scan_dir, keeper: set, min_age_seconds: int, dry_run: bool, is_temp: bool = False
+) -> tuple[int, int]:
+    """Scan *scan_dir* and remove files not in *keeper* (or all files if *is_temp*)."""
+    removed = 0
+    skipped_recent = 0
+    if not scan_dir.exists():
+        return removed, skipped_recent
+    for entry in scan_dir.iterdir():
+        if not entry.is_file():
+            continue
+        if not is_temp and str(entry) in keeper:
+            continue
+        if _is_too_recent(str(entry), min_age_seconds):
+            skipped_recent += 1
+            logger.debug("Skipping recent file: %s", entry)
+            continue
+        if _rm(str(entry), dry_run):
+            removed += 1
+    return removed, skipped_recent
+
+
 @celery_app.task(bind=True, name="app.tasks.cleanup.cleanup_orphaned_files")
 def cleanup_orphaned_files(self, dry_run: bool = False, min_age_seconds: int = 300):
     """
@@ -80,47 +106,16 @@ def cleanup_orphaned_files(self, dry_run: bool = False, min_age_seconds: int = 3
     removed = 0
     skipped_recent = 0
 
-    now = time.time()
-
-    def _should_delete(path: str) -> bool:
-        """True if file is orphaned AND old enough."""
-        return str(path) not in keeper
-
-    def _delete_if_ready(path: str) -> bool:
-        nonlocal skipped_recent
-        if _is_too_recent(path, min_age_seconds):
-            skipped_recent += 1
-            logger.debug("Skipping recent file: %s", path)
-            return False
-        return _rm(path, dry_run)
-
-    # --- UPLOAD_DIR: dataset images ---
-    upload_dir = settings.UPLOAD_DIR
-    if upload_dir.exists():
-        for entry in upload_dir.iterdir():
-            if entry.is_file() and _should_delete(str(entry)):
-                if _delete_if_ready(str(entry)):
-                    removed += 1
-
-    # --- PROCESSED_DIR: anonymized output files ---
-    processed_dir = settings.PROCESSED_DIR
-    if processed_dir.exists():
-        for entry in processed_dir.iterdir():
-            if entry.is_file() and _should_delete(str(entry)):
-                if _delete_if_ready(str(entry)):
-                    removed += 1
-
-    # --- TEMP_DIR: all files are disposable, but skip recent ones ---
-    temp_dir = settings.TEMP_DIR
-    if temp_dir.exists():
-        for entry in temp_dir.iterdir():
-            if entry.is_file():
-                if _is_too_recent(str(entry), min_age_seconds):
-                    skipped_recent += 1
-                    logger.debug("Skipping recent temp file: %s", entry)
-                    continue
-                if _rm(str(entry), dry_run):
-                    removed += 1
+    # ponytail: extracted _scan_and_clean replaces 4 nearly identical dir-scan blocks
+    for scan_dir, is_temp in (
+        (settings.UPLOAD_DIR, False),
+        (settings.PROCESSED_DIR, False),
+        (settings.CERTIFICATES_DIR, False),
+        (settings.TEMP_DIR, True),
+    ):
+        r, s = _scan_and_clean(scan_dir, keeper, min_age_seconds, dry_run, is_temp)
+        removed += r
+        skipped_recent += s
 
     logger.info(
         "Orphan cleanup %s: %d file(s) removed, %d skipped (too recent).",
