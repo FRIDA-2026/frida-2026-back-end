@@ -84,9 +84,7 @@ async def anonymize_structure_aware(
     )
 
 
-@router.post(
-    "/{dataset_id}/k-anonymity", summary="Upload a CSV and anonymize using k-Anonymity"
-)
+@router.post("/{dataset_id}/k-anonymity", summary="Upload a CSV and anonymize using k-Anonymity")
 async def anonymize_k_anonymity(
     dataset_id: int,
     current_user: CurrentUser,

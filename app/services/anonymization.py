@@ -111,9 +111,7 @@ class AnonymizationService:
                 f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}",
                 exc_info=True,
             )
-            raise InternalServerException(
-                "Could not enqueue anonymization. Please try again."
-            ) from e
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
 
         try:
             self._dispatch_chain(
@@ -141,9 +139,7 @@ class AnonymizationService:
             await destroy_key(encryption_token)
             await self._mark_task_failed(task_id, "Could not enqueue anonymization.")
             logger.error(f"Dataset {dataset_id}: Failed to dispatch chain {e}")
-            raise InternalServerException(
-                "Could not enqueue anonymization. Please try again."
-            ) from e
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
 
         return {
             "status": TaskStatus.PROCESSING.value,
@@ -232,9 +228,7 @@ class AnonymizationService:
         queue_name, routing_key = self._get_queue_config(file_size_mb)
 
         anonymization_chain = chain(
-            process_dataset_task.s(
-                dataset_id, temp_path, encryption_token, task_id
-            ).set(
+            process_dataset_task.s(dataset_id, temp_path, encryption_token, task_id).set(
                 queue=queue_name,
                 routing_key=routing_key,
             ),

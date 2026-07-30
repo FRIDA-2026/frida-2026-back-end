@@ -52,9 +52,7 @@ def process_dataset_task(
     logger.info(f"Started processing dataset {dataset_id} from {temp_path}")
 
     try:
-        _update_task_status(
-            task_id, TaskStatus.PROCESSING.value, progress=5, stage="validating"
-        )
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=5, stage="validating")
 
         if not os.path.exists(temp_path):
             raise FileNotFoundException(f"File not found at {temp_path}")
@@ -78,9 +76,7 @@ def process_dataset_task(
         columns = header_df.columns
         logger.info(f"Dataset {dataset_id}: Validated CSV with columns {columns}")
 
-        _update_task_status(
-            task_id, TaskStatus.PROCESSING.value, progress=25, stage="processing"
-        )
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=25, stage="processing")
 
         return {
             "status": "validated",
@@ -128,13 +124,9 @@ def anonymize_and_persist_task(
     Destroys encryption key and removes .enc file in finally.
     """
     temp_path = process_result["temp_path"]
-    logger.info(
-        f"Started anonymization of dataset {dataset_id} using method '{method}' on columns {columns}"
-    )
+    logger.info(f"Started anonymization of dataset {dataset_id} using method '{method}' on columns {columns}")
 
-    _update_task_status(
-        task_id, TaskStatus.PROCESSING.value, progress=40, stage="anonymizing"
-    )
+    _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="anonymizing")
 
     output_path = None
 
@@ -159,9 +151,7 @@ def anonymize_and_persist_task(
         #   - Plain dataset-level strategies (k-anonymity) need the whole dataset
         #     jointly in memory and cannot be streamed.
         is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
-        is_streamable_dataset = issubclass(
-            strategy_cls, StreamableDatasetMaskingStrategy
-        )
+        is_streamable_dataset = issubclass(strategy_cls, StreamableDatasetMaskingStrategy)
         file_size_mb = process_result.get("file_size_mb", 0)
         # Pre-flight memory guard: non-streamable dataset-level strategies
         # (k-anonymity) load the full DataFrame. Skip streamable strategies
@@ -175,9 +165,7 @@ def anonymize_and_persist_task(
 
         # Progress reporter: interpolates 40→90% based on batch count.
         # Estimate batches from file size (~200 bytes/row, STREAM_BATCH_SIZE rows/batch).
-        estimated_total = max(
-            1, int(file_size_mb * 1024 * 1024 / 200 / settings.STREAM_BATCH_SIZE)
-        )
+        estimated_total = max(1, int(file_size_mb * 1024 * 1024 / 200 / settings.STREAM_BATCH_SIZE))
 
         def make_reporter():
             batch = [0]
@@ -195,16 +183,12 @@ def anonymize_and_persist_task(
             return report
 
         if is_large and is_streamable_dataset:
-            logger.info(
-                f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)"
-            )
+            logger.info(f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_dataset_streaming(
                 temp_path, key, columns, config, dataset_id, reporter=make_reporter()
             )
         elif is_large and not is_dataset_level:
-            logger.info(
-                f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)"
-            )
+            logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_masking_streaming(
                 temp_path, key, columns, config, dataset_id, reporter=make_reporter()
             )
@@ -223,13 +207,9 @@ def anonymize_and_persist_task(
 
         logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
 
-        _update_task_status(
-            task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving"
-        )
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving")
 
-        _update_canonical_path(
-            dataset_id, output_path, algorithm=method
-        )
+        _update_canonical_path(dataset_id, output_path, algorithm=method)
 
         logger.info(f"Dataset {dataset_id}: canonical_path updated in database")
 
@@ -279,9 +259,7 @@ def anonymize_and_persist_task(
 # Helpers
 
 
-def _read_csv_strict(
-    reader, dataset_id: int, n_rows: int | None = None
-) -> pl.DataFrame:
+def _read_csv_strict(reader, dataset_id: int, n_rows: int | None = None) -> pl.DataFrame:
     """
     Reads a CSV with Polars, converting its vague parser errors into a clear,
     domain-level MalformedDatasetException.
@@ -342,16 +320,12 @@ def _apply_masking_streaming(
     batches = _iter_decrypted_batches(temp_path, key, columns, normalize_nulls=False)
     return _stream_masked_batches_to_csv(
         batches,
-        lambda batch_df: batch_df.with_columns(
-            [strategy.apply_expr(pl.col(col)).alias(col) for col in columns]
-        ),
+        lambda batch_df: batch_df.with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns]),
         reporter=reporter,
     )
 
 
-def _stream_masked_batches_to_csv(
-    batches, transform, reporter: "callable | None" = None
-) -> str:
+def _stream_masked_batches_to_csv(batches, transform, reporter: "callable | None" = None) -> str:
     """
     Consumes a (header, batch_df) generator, applies ``transform`` to each
     data batch, and streams the result to a fresh anonymized CSV.
@@ -458,20 +432,12 @@ def _iter_decrypted_batches(
             yield header, None  # header only, no data rows
 
 
-def _build_batch_df(
-    batch: list[list[str]], schema: dict, columns: list[str]
-) -> pl.DataFrame:
+def _build_batch_df(batch: list[list[str]], schema: dict, columns: list[str]) -> pl.DataFrame:
     """Builds a batch DataFrame, mapping the target columns' empty strings to null."""
     df = pl.DataFrame(batch, schema=schema, orient="row")
     if columns:
         df = df.with_columns(
-            [
-                pl.when(pl.col(c) == "")
-                .then(pl.lit(None, dtype=pl.Utf8))
-                .otherwise(pl.col(c))
-                .alias(c)
-                for c in columns
-            ]
+            [pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c) for c in columns]
         )
     return df
 
@@ -515,18 +481,14 @@ def _apply_dataset_streaming(
     )
 
 
-def _apply_masking_columnwise(
-    df: pl.DataFrame, columns: list[str], config: MaskingConfig
-) -> str:
+def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: MaskingConfig) -> str:
     """Applies a column-level masking strategy to an in-memory DataFrame."""
     _validate_columns(df.columns, columns)
 
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    lf = df.lazy().with_columns(
-        [strategy.apply_expr(pl.col(col)).alias(col) for col in columns]
-    )
+    lf = df.lazy().with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns])
 
     output_path = _build_output_path("anonymized")
     lf.collect().write_csv(output_path)
@@ -537,9 +499,7 @@ def _apply_masking_columnwise(
     return output_path
 
 
-def _apply_masking_eager(
-    df: pl.DataFrame, columns: list[str], strategy: DatasetMaskingStrategy
-) -> str:
+def _apply_masking_eager(df: pl.DataFrame, columns: list[str], strategy: DatasetMaskingStrategy) -> str:
     """Applies a dataset-level DatasetMaskingStrategy to a full in-memory DataFrame."""
     _validate_columns(df.columns, columns)
 
@@ -563,9 +523,7 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
         raise ColumnsNotFoundException(missing)
 
 
-def _update_canonical_path(
-    dataset_id: int, new_canonical_path: str, algorithm: str | None = None
-) -> None:
+def _update_canonical_path(dataset_id: int, new_canonical_path: str, algorithm: str | None = None) -> None:
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
         if dataset:
@@ -575,13 +533,9 @@ def _update_canonical_path(
                 try:
                     if os.path.exists(old_canonical_path):
                         os.remove(old_canonical_path)
-                        logger.info(
-                            f"Dataset {dataset_id}: Old file removed: {old_canonical_path}"
-                        )
+                        logger.info(f"Dataset {dataset_id}: Old file removed: {old_canonical_path}")
                 except OSError as e:
-                    logger.warning(
-                        f"Dataset {dataset_id}: Could not remove old file {old_canonical_path}: {e}"
-                    )
+                    logger.warning(f"Dataset {dataset_id}: Could not remove old file {old_canonical_path}: {e}")
 
             dataset.canonical_path = new_canonical_path
             dataset.anonymization_algorithm = algorithm
@@ -597,9 +551,7 @@ def _reset_dataset_on_failure(dataset_id: int) -> None:
 
     try:
         with SyncSessionLocal() as db:
-            dataset = db.execute(
-                select(Dataset).where(Dataset.id == dataset_id)
-            ).scalar_one_or_none()
+            dataset = db.execute(select(Dataset).where(Dataset.id == dataset_id)).scalar_one_or_none()
             if dataset:
                 dataset.status = "METADATA_ONLY"
                 db.commit()
@@ -625,13 +577,9 @@ def _update_task_status(
     if not task_id:
         return
     try:
-        logger.info(
-            f"Updating task {task_id} status={status} progress={progress} stage={stage}"
-        )
+        logger.info(f"Updating task {task_id} status={status} progress={progress} stage={stage}")
         with SyncSessionLocal() as db:
-            task = db.execute(
-                select(BackgroundTask).where(BackgroundTask.task_id == task_id)
-            ).scalar_one_or_none()
+            task = db.execute(select(BackgroundTask).where(BackgroundTask.task_id == task_id)).scalar_one_or_none()
             if task is None:
                 logger.warning(f"BackgroundTask {task_id} not found for status update")
                 return
@@ -650,9 +598,7 @@ def _update_task_status(
             task.meta_data = meta
             db.commit()
     except Exception as e:
-        logger.warning(
-            f"Failed to update BackgroundTask {task_id} status to {status}: {e}"
-        )
+        logger.warning(f"Failed to update BackgroundTask {task_id} status to {status}: {e}")
 
 
 def _safe_remove(path: str | None, dataset_id: int) -> None:
