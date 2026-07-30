@@ -68,12 +68,12 @@ def generate_sample_xls() -> None:
 
 
 def generate_sample_json() -> None:
-    (FIXTURES_DIR / "sample.json").write_text(json.dumps(SAMPLE_ROWS, indent=2) + "\n")
+    (FIXTURES_DIR / "sample.json").write_text(json.dumps(SAMPLE_ROWS, indent=2) + "\n", encoding="utf-8")
 
 
 def generate_sample_ndjson() -> None:
     lines = [json.dumps(row) for row in SAMPLE_ROWS]
-    (FIXTURES_DIR / "sample.ndjson").write_text("\n".join(lines) + "\n")
+    (FIXTURES_DIR / "sample.ndjson").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def generate_sample_parquet() -> None:
@@ -105,11 +105,11 @@ def generate_malformed_csv() -> None:
         lines.append(",".join(str(row[c]) for c in COLUMNS))
     bad_row = [str(SAMPLE_ROWS[2][c]) for c in COLUMNS] + ["extra_field"]
     lines.append(",".join(bad_row))
-    (FIXTURES_DIR / "malformed.csv").write_text("\n".join(lines) + "\n")
+    (FIXTURES_DIR / "malformed.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def generate_empty_csv() -> None:
-    (FIXTURES_DIR / "empty.csv").write_text(",".join(COLUMNS) + "\n")
+    (FIXTURES_DIR / "empty.csv").write_text(",".join(COLUMNS) + "\n", encoding="utf-8")
 
 
 def generate_empty_xlsx() -> None:
