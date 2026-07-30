@@ -13,7 +13,7 @@ from httpx import AsyncClient
 from app.core.config import settings
 from app.core.exceptions import DatasetValidationException, EntityNotFoundException
 from app.models.dataset import Dataset, DatasetStatus
-from tests.conftest import async_session_test, make_dataset_service
+from tests.conftest import FIXTURES_DIR, async_session_test, make_dataset_service
 
 
 class TestDatasetDownloadService:
@@ -212,40 +212,30 @@ class TestDatasetDownloadAPI:
     @pytest.mark.asyncio
     async def test_download_dataset_api_success(self, client: AsyncClient, auth_headers, test_user):
         """Test: GET /datasets/{id}/download - successful download"""
-        # Create a temporary CSV file
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-            f.write("col1,col2,col3\n")
-            f.write("val1,val2,val3\n")
-            temp_file_path = f.name
+        async with async_session_test() as session:
+            # Points at the committed fixture directly: download is read-only,
+            # so no temp file/cleanup is needed.
+            dataset = Dataset(
+                title="Download Success Test",
+                abstract="Abstract.",
+                description="Desc",
+                keywords=["a", "b", "c"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.csv"),
+            )
+            session.add(dataset)
+            await session.commit()
+            dataset_id = dataset.id
 
-        try:
-            async with async_session_test() as session:
-                # Create a processed dataset pointing to the real temp file
-                dataset = Dataset(
-                    title="Download Success Test",
-                    abstract="Abstract.",
-                    description="Desc",
-                    keywords=["a", "b", "c"],
-                    keywords_number=3,
-                    owners_number=0,
-                    uploaded_by_user_id=test_user.id,
-                    is_deleted=False,
-                    status=DatasetStatus.PROCESSED.value,
-                    canonical_path=temp_file_path,
-                )
-                session.add(dataset)
-                await session.commit()
-                dataset_id = dataset.id
+        response = await client.get(f"{settings.API_V1_STR}/datasets/{dataset_id}/download", headers=auth_headers)
 
-            response = await client.get(f"{settings.API_V1_STR}/datasets/{dataset_id}/download", headers=auth_headers)
-
-            assert response.status_code == 200
-            assert response.headers["content-type"].startswith("text/csv")
-            assert b"col1,col2,col3" in response.content
-        finally:
-            # Clean up temp file
-            if os.path.exists(temp_file_path):
-                os.remove(temp_file_path)
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/csv")
+        assert b"id,name,email,age,city" in response.content
 
     @pytest.mark.asyncio
     async def test_download_dataset_api_metadata_only(self, client: AsyncClient, auth_headers, test_user):
@@ -426,27 +416,18 @@ class TestDatasetDownloadIntegration:
         response = await client.get(f"{settings.API_V1_STR}/datasets/{dataset_id}/download", headers=auth_headers)
         assert response.status_code == 400
 
-        # 3. Update status to processed with real temp file
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-            f.write("col1,col2,col3\n")
-            f.write("val1,val2,val3\n")
-            temp_file_path = f.name
+        # 3. Update status to processed, pointing at the committed fixture directly
+        async with async_session_test() as session:
+            dataset = await session.get(Dataset, dataset_id)
+            dataset.status = DatasetStatus.PROCESSED.value
+            dataset.canonical_path = str(FIXTURES_DIR / "sample.csv")
+            await session.commit()
 
-        try:
-            async with async_session_test() as session:
-                dataset = await session.get(Dataset, dataset_id)
-                dataset.status = DatasetStatus.PROCESSED.value
-                dataset.canonical_path = temp_file_path
-                await session.commit()
-
-            # 4. Now download should succeed
-            response = await client.get(f"{settings.API_V1_STR}/datasets/{dataset_id}/download", headers=auth_headers)
-            assert response.status_code == 200
-            assert response.headers["content-type"].startswith("text/csv")
-            assert b"col1,col2,col3" in response.content
-        finally:
-            if os.path.exists(temp_file_path):
-                os.remove(temp_file_path)
+        # 4. Now download should succeed
+        response = await client.get(f"{settings.API_V1_STR}/datasets/{dataset_id}/download", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/csv")
+        assert b"id,name,email,age,city" in response.content
 
     @pytest.mark.asyncio
     async def test_download_multiple_processed_datasets(self, client: AsyncClient, auth_headers, test_user):

@@ -19,6 +19,9 @@ from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
 from app.services.dataset import DatasetService
 
+# Shared, deterministic dataset-format fixtures (see scripts/generate_test_fixtures.py).
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+
 # SQLite database in memory for quick tests
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
