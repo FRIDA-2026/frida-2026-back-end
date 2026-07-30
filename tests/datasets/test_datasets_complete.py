@@ -305,6 +305,7 @@ class TestDatasetsAPI:
         assert response.status_code == 200
         data = response.json()
         assert data["id"] == db_dataset.id
+        assert data["original_format"] == "csv"
 
     @pytest.mark.asyncio
     async def test_get_dataset_not_found_api(self, client: AsyncClient, auth_headers):
@@ -427,7 +428,7 @@ class TestDatasetsAPI:
         async with async_session_test() as session:
             dataset = await session.get(Dataset, db_dataset.id)
             dataset.image_url = "/static/uploads/datasets/failing-image.png"
-            dataset.file_path = "C:/tmp/failing-dataset.csv"
+            dataset.canonical_path = "C:/tmp/failing-dataset.csv"
             await session.commit()
 
         payload = {"password": "password123"}

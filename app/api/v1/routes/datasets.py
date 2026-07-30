@@ -126,8 +126,8 @@ async def download_dataset(current_user: CurrentUser, dataset_id: int, dataset_s
     The dataset must have been processed before it can be downloaded.
     Any authenticated user can download any dataset.
     """
-    file_path, filename = await dataset_service.download_dataset(dataset_id, current_user)
-    return FileResponse(path=file_path, media_type="text/csv", filename=filename)
+    canonical_path, filename = await dataset_service.download_dataset(dataset_id, current_user)
+    return FileResponse(path=canonical_path, media_type="text/csv", filename=filename)
 
 
 @router.get("/{dataset_id}/preview", response_model=DatasetPreviewResponse, summary="Preview dataset contents")

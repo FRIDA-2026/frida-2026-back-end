@@ -26,12 +26,12 @@ logger = logging.getLogger(__name__)
 def _live_paths() -> set[str]:
     """Return the set of paths referenced by *any* dataset or certificate (including deleted)."""
     with SyncSessionLocal() as db:
-        dataset_rows = db.execute(select(Dataset.file_path, Dataset.image_url)).fetchall()
+        dataset_rows = db.execute(select(Dataset.canonical_path, Dataset.image_url)).fetchall()
         cert_rows = db.execute(select(Certificate.pdf_path)).fetchall()
     paths: set[str] = set()
-    for file_path, image_url in dataset_rows:
-        if file_path and os.path.exists(str(file_path)):
-            paths.add(str(file_path))
+    for canonical_path, image_url in dataset_rows:
+        if canonical_path and os.path.exists(str(canonical_path)):
+            paths.add(str(canonical_path))
         if image_url:
             image_path = str(settings.UPLOAD_DIR / image_url.split("/")[-1])
             if os.path.exists(image_path):

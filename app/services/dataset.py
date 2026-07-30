@@ -91,7 +91,7 @@ class DatasetService:
             status=DatasetStatus.METADATA_ONLY,  # Initial status: only metadata
             keywords_number=len(dataset_in.keywords),
             image_url=None,  # will be filled in the image upload endpoint
-            file_path=None,  # will be filled during CSV upload
+            canonical_path=None,  # will be filled during CSV upload
         )
 
         # Add owners to the dataset
@@ -302,8 +302,8 @@ class DatasetService:
         if dataset.image_url:
             image_to_delete = str(settings.UPLOAD_DIR / dataset.image_url.split("/")[-1])
         dataset_file_to_delete = None
-        if dataset.file_path:
-            dataset_file_to_delete = str(dataset.file_path)
+        if dataset.canonical_path:
+            dataset_file_to_delete = str(dataset.canonical_path)
 
         certificate_subject = {
             "dataset_id": dataset.id,
@@ -319,7 +319,7 @@ class DatasetService:
             details={
                 "deleted_by_role": user.role.value,
                 "dataset_status_before_delete": dataset.status,
-                "had_file": bool(dataset.file_path),
+                "had_file": bool(dataset.canonical_path),
             },
         )
 
@@ -343,22 +343,22 @@ class DatasetService:
     async def download_dataset(self, dataset_id: int, user: User) -> tuple[str, str]:
         """
         Prepare a dataset file for download.
-        Returns a tuple of (file_path, filename).
+        Returns a tuple of (canonical_path, filename).
 
-        Users can only download datasets that have been processed (file_path is set).
+        Users can only download datasets that have been processed (canonical_path is set).
         Any authenticated user can download any dataset.
         """
         dataset = await self.get_dataset(dataset_id, user)
 
-        if not dataset.file_path:
+        if not dataset.canonical_path:
             raise DatasetValidationException(
                 "This dataset has not been processed yet. Please wait for processing to complete."
             )
 
-        file_path = Path(dataset.file_path)
+        canonical_path = Path(dataset.canonical_path)
 
-        if not file_path.exists():
-            logger.error(f"Dataset file not found at {file_path} for dataset {dataset_id}")
+        if not canonical_path.exists():
+            logger.error(f"Dataset file not found at {canonical_path} for dataset {dataset_id}")
             raise DatasetValidationException(
                 "The dataset file is no longer available. It may have been deleted or corrupted."
             )
@@ -366,7 +366,7 @@ class DatasetService:
         # Sanitize title to create a safe filename
         safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
         filename = f"{safe_title}_{dataset_id}.csv"
-        return str(file_path), filename
+        return str(canonical_path), filename
 
     async def preview_dataset(self, dataset_id: int, user: User) -> dict:
         """
@@ -375,16 +375,16 @@ class DatasetService:
         """
         dataset = await self.get_dataset(dataset_id, user)
 
-        if not dataset.file_path:
+        if not dataset.canonical_path:
             raise DatasetValidationException("This dataset has not been processed yet.")
 
-        file_path = Path(dataset.file_path)
-        if not file_path.exists():
+        canonical_path = Path(dataset.canonical_path)
+        if not canonical_path.exists():
             raise DatasetValidationException("The dataset file is no longer available.")
 
         import polars as pl
 
-        fp = str(file_path)
+        fp = str(canonical_path)
 
         # Fast: read only first 5 rows for the preview table
         preview_df = pl.read_csv(fp, n_rows=5, infer_schema=True)

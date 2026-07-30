@@ -199,8 +199,8 @@ async def test_e2e_anonymize_csv_proportional(e2e_client, celery_eager_mode, enc
         updated = await session.get(Dataset, dataset.id)
         assert updated.status == DatasetStatus.PROCESSED
         assert updated.anonymization_algorithm == "proportional"
-        assert updated.file_path is not None
-        output_path = updated.file_path
+        assert updated.canonical_path is not None
+        output_path = updated.canonical_path
 
     assert Path(output_path).exists()
 

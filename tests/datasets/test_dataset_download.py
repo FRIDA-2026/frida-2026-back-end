@@ -23,7 +23,7 @@ class TestDatasetDownloadService:
     async def test_download_dataset_success(self, test_user):
         """Test: Download a processed dataset successfully"""
         async with async_session_test() as session:
-            # Create a processed dataset with file_path
+            # Create a processed dataset with canonical_path
             dataset = Dataset(
                 title="Download Test Dataset",
                 abstract="Abstract.",
@@ -34,7 +34,7 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test_download.csv",
+                canonical_path="/tmp/test_download.csv",
             )
             session.add(dataset)
             await session.commit()
@@ -45,10 +45,10 @@ class TestDatasetDownloadService:
             with patch("pathlib.Path.exists", return_value=True):
                 service = make_dataset_service(session)
 
-                file_path, filename = await service.download_dataset(dataset.id, test_user)
+                canonical_path, filename = await service.download_dataset(dataset.id, test_user)
                 expected_path = "/tmp/test_download.csv"
 
-                assert Path(file_path) == Path(expected_path)
+                assert Path(canonical_path) == Path(expected_path)
                 assert "Download_Test_Dataset" in filename
                 assert filename.endswith(".csv")
 
@@ -66,7 +66,7 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.METADATA_ONLY.value,
-                file_path=None,
+                canonical_path=None,
             )
             session.add(dataset)
             await session.commit()
@@ -92,7 +92,7 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSING.value,
-                file_path=None,  # Not set until processing completes
+                canonical_path=None,  # Not set until processing completes
             )
             session.add(dataset)
             await session.commit()
@@ -118,7 +118,7 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/nonexistent/path/to/file.csv",
+                canonical_path="/nonexistent/path/to/file.csv",
             )
             session.add(dataset)
             await session.commit()
@@ -157,7 +157,7 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=True,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test.csv",
+                canonical_path="/tmp/test.csv",
             )
             session.add(dataset)
             await session.commit()
@@ -181,7 +181,7 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test.csv",
+                canonical_path="/tmp/test.csv",
             )
             session.add(dataset)
             await session.commit()
@@ -191,7 +191,7 @@ class TestDatasetDownloadService:
             with patch("pathlib.Path.exists", return_value=True):
                 service = make_dataset_service(session)
 
-                _file_path, filename = await service.download_dataset(dataset.id, test_user)
+                _canonical_path, filename = await service.download_dataset(dataset.id, test_user)
 
                 assert " " not in filename
                 assert "_" in filename
@@ -231,7 +231,7 @@ class TestDatasetDownloadAPI:
                     uploaded_by_user_id=test_user.id,
                     is_deleted=False,
                     status=DatasetStatus.PROCESSED.value,
-                    file_path=temp_file_path,
+                    canonical_path=temp_file_path,
                 )
                 session.add(dataset)
                 await session.commit()
@@ -261,7 +261,7 @@ class TestDatasetDownloadAPI:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.METADATA_ONLY.value,
-                file_path=None,
+                canonical_path=None,
             )
             session.add(dataset)
             await session.commit()
@@ -285,7 +285,7 @@ class TestDatasetDownloadAPI:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSING.value,
-                file_path=None,
+                canonical_path=None,
             )
             session.add(dataset)
             await session.commit()
@@ -316,7 +316,7 @@ class TestDatasetDownloadAPI:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/nonexistent/path.csv",
+                canonical_path="/nonexistent/path.csv",
             )
             session.add(dataset)
             await session.commit()
@@ -340,7 +340,7 @@ class TestDatasetDownloadAPI:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=True,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test.csv",
+                canonical_path="/tmp/test.csv",
             )
             session.add(dataset)
             await session.commit()
@@ -364,7 +364,7 @@ class TestDatasetDownloadAPI:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                file_path="/tmp/test.csv",
+                canonical_path="/tmp/test.csv",
             )
             session.add(dataset)
             await session.commit()
@@ -419,7 +419,7 @@ class TestDatasetDownloadIntegration:
         async with async_session_test() as session:
             dataset = await session.get(Dataset, dataset_id)
             dataset.status = DatasetStatus.PROCESSING.value
-            dataset.file_path = "/tmp/temp_file.csv"
+            dataset.canonical_path = "/tmp/temp_file.csv"
             await session.commit()
 
         # 2a. Try to download processing - should fail
@@ -436,7 +436,7 @@ class TestDatasetDownloadIntegration:
             async with async_session_test() as session:
                 dataset = await session.get(Dataset, dataset_id)
                 dataset.status = DatasetStatus.PROCESSED.value
-                dataset.file_path = temp_file_path
+                dataset.canonical_path = temp_file_path
                 await session.commit()
 
             # 4. Now download should succeed
@@ -475,7 +475,7 @@ class TestDatasetDownloadIntegration:
                         uploaded_by_user_id=test_user.id,
                         is_deleted=False,
                         status=DatasetStatus.PROCESSED.value,
-                        file_path=temp_files[i],
+                        canonical_path=temp_files[i],
                     )
                     session.add(ds)
                     await session.commit()

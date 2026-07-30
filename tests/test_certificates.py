@@ -55,7 +55,7 @@ async def dataset_factory(test_user):
             "uploaded_by_user_id": test_user.id,
             "is_deleted": False,
             "status": DatasetStatus.METADATA_ONLY.value,
-            "file_path": None,
+            "canonical_path": None,
         }
         defaults.update(kwargs)
         async with async_session_test() as session:
@@ -76,7 +76,7 @@ class TestCertificateModel:
         """Anonymization certificate stores algorithm, hash, and dataset info."""
         from app.models.certificate import Certificate
 
-        dataset = await dataset_factory(status=DatasetStatus.PROCESSED, file_path="/tmp/test.csv")
+        dataset = await dataset_factory(status=DatasetStatus.PROCESSED, canonical_path="/tmp/test.csv")
         cert = Certificate(
             certificate_type="ANONYMIZATION",
             dataset_id=dataset.id,
@@ -192,7 +192,7 @@ class TestGenerateAnonymizationCertificate:
 
         dataset = await dataset_factory(
             status=DatasetStatus.PROCESSED,
-            file_path="/tmp/fake_anon.csv",
+            canonical_path="/tmp/fake_anon.csv",
         )
         monkeypatch.setattr(
             "builtins.open",
@@ -209,11 +209,11 @@ class TestGenerateAnonymizationCertificate:
         assert cert.hash_sha256 == expected_hash
 
     async def test_skip_if_no_file(self, db_session, dataset_factory):
-        """Anonymization cert generation skips (no error) if dataset has no file_path."""
+        """Anonymization cert generation skips (no error) if dataset has no canonical_path."""
         from app.repositories.certificate import CertificateRepository
         from app.services.certificate import CertificateService
 
-        dataset = await dataset_factory(status=DatasetStatus.METADATA_ONLY, file_path=None)
+        dataset = await dataset_factory(status=DatasetStatus.METADATA_ONLY, canonical_path=None)
         service = CertificateService(CertificateRepository(db_session))
         cert = await service.generate_anonymization_certificate(dataset.id)
         assert cert is None
@@ -427,6 +427,7 @@ class TestCertificatesAPI:
 
         # Create a fake PDF file for our validation to pass os.path.exists()
         fake_pdf_path = "/tmp/dl-test-1.pdf"
+        os.makedirs(os.path.dirname(fake_pdf_path), exist_ok=True)
         with open(fake_pdf_path, "wb") as f:
             f.write(b"%PDF-1.4 Dummy")
 
@@ -761,7 +762,7 @@ class TestCertificatesPostgresIntegration:
                     owners_number=0,
                     uploaded_by_user_id=user.id,
                     status=DatasetStatus.PROCESSED,
-                    file_path="/tmp/test.csv",
+                    canonical_path="/tmp/test.csv",
                 )
                 session.add(dataset)
                 await session.commit()
