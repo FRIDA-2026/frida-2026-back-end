@@ -63,6 +63,10 @@ class FormatReaderCsv(FormatReader):
                 batch = []
         if batch:
             yield pl.DataFrame(batch, schema=schema, orient="row")
+        else:
+            # Header-only file: yield an empty DataFrame carrying the schema
+            # so callers can extract column names.
+            yield pl.DataFrame(schema=schema)
 
 
 @register_writer(Format.CSV)
