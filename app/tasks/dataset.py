@@ -429,10 +429,7 @@ def _iter_decrypted_batches(
             if norm_cols:
                 batch_df = batch_df.with_columns(
                     [
-                        pl.when(pl.col(c) == "")
-                        .then(pl.lit(None, dtype=pl.Utf8))
-                        .otherwise(pl.col(c))
-                        .alias(c)
+                        pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c)
                         for c in norm_cols
                     ]
                 )

@@ -38,13 +38,10 @@ class FormatReaderCsv(FormatReader):
             # Non-seekable stream: parse with csv.reader.
             yield from self._read_batches_stream(source, batch_size)
 
-
     # ── non-seekable fallback ──────────────────────────────────────
 
     @staticmethod
-    def _read_batches_stream(
-        source: Source, batch_size: int
-    ) -> Iterator[pl.DataFrame]:
+    def _read_batches_stream(source: Source, batch_size: int) -> Iterator[pl.DataFrame]:
         """csv.reader path for non-seekable sources (decrypted streams)."""
         text = source if isinstance(source, io.TextIOBase) else io.TextIOWrapper(source, encoding="utf-8", newline="")
         reader = csv.reader(text)
