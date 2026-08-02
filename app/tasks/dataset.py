@@ -116,9 +116,11 @@ def process_dataset_task(
             _safe_remove(temp_path, dataset_id)
 
             _update_task_status(
-                task_id, TaskStatus.SUCCESS.value,
+                task_id,
+                TaskStatus.SUCCESS.value,
                 result={"canonical_path": canonical_path, "columns": columns},
-                progress=100, stage="complete",
+                progress=100,
+                stage="complete",
             )
             return {
                 "status": "uploaded",
@@ -180,9 +182,7 @@ def anonymize_and_persist_task(
       canonical_path, anonymizes in memory, writes a new anonymized Parquet.
     """
     if canonical_path:
-        _run_standalone_anonymization(
-            self, canonical_path, dataset_id, columns, method, params, task_id
-        )
+        _run_standalone_anonymization(self, canonical_path, dataset_id, columns, method, params, task_id)
         return
 
     # ── Chained mode ───────────────────────────────────────────────
@@ -337,10 +337,17 @@ def _run_standalone_anonymization(
 
         logger.info(f"Dataset {dataset_id}: Standalone anonymization complete → {output_path}")
         _update_task_status(
-            task_id, TaskStatus.SUCCESS.value,
-            result={"status": "completed", "dataset_id": dataset_id, "output_path": output_path,
-                     "method": method, "columns": columns},
-            progress=100, stage="complete",
+            task_id,
+            TaskStatus.SUCCESS.value,
+            result={
+                "status": "completed",
+                "dataset_id": dataset_id,
+                "output_path": output_path,
+                "method": method,
+                "columns": columns,
+            },
+            progress=100,
+            stage="complete",
         )
 
         generate_certificate_for_dataset(dataset_id)
