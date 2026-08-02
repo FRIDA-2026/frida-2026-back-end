@@ -1,5 +1,4 @@
 import contextlib
-import csv
 import io
 import itertools
 import logging
@@ -7,6 +6,8 @@ import os
 import uuid
 
 import polars as pl
+import pyarrow as pa
+import pyarrow.parquet as pq
 from sqlalchemy import select
 
 from app.core.celery_app import celery_app
@@ -22,6 +23,7 @@ from app.core.exceptions import (
 from app.models.background_task import BackgroundTask, TaskStatus
 from app.models.dataset import Dataset, DatasetStatus
 from app.schemas.anonymization import MaskingConfig
+from app.services.formats.base import Format, FormatReader, FormatRegistry
 from app.services.strategies import (
     DatasetMaskingStrategy,
     MaskingRegistry,
@@ -32,16 +34,21 @@ from app.tasks.certificate import generate_certificate_for_dataset
 
 logger = logging.getLogger(__name__)
 
+# ponytail: sniff enough decrypted bytes for format detection without
+# materialising the whole file. 4KB is generous past the 128-byte sniff
+# buffer, so the first chunk always covers detection + a header row.
+_SNIFF_DECRYPTED_BYTES = 4096
+
 
 @celery_app.task(bind=True, name="app.tasks.dataset.process_csv")
 def process_dataset_task(self, dataset_id: int, temp_path: str, encryption_token: str, task_id: str | None = None):
     """
-    Validates an encrypted CSV dataset without fully decrypting it.
+    Validates an encrypted dataset using FormatReader.detect + reader.read.
     Decrypts in memory only — plaintext never touches disk.
 
     Only the header is decrypted/parsed here (the key works and the file is a
-    valid CSV). The full decryption happens once, in anonymize_and_persist_task,
-    to avoid paying the decrypt cost twice.
+    valid tabular format). The full decryption happens once, in
+    anonymize_and_persist_task, to avoid paying the decrypt cost twice.
     """
     logger.info(f"Started processing dataset {dataset_id} from {temp_path}")
 
@@ -59,16 +66,35 @@ def process_dataset_task(self, dataset_id: int, temp_path: str, encryption_token
             meta={"stage": "validating", "dataset_id": dataset_id},
         )
 
-        # Read just the header + first row: validates the key and that the file
-        # is parseable as CSV. n_rows=1 stops the reader early, so the generator
-        # only pulls the first chunk(s) instead of the whole file.
         key = get_key_sync(encryption_token)
+
+        # Decrypt just enough bytes for format detection + header read.
+        # FormatReader.detect() needs at most 128 bytes; a single decrypt
+        # chunk (1MB) is more than enough, but we cap at 4KB to stay cheap.
         with open(temp_path, "rb") as f:
-            reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
-            header_df = _read_csv_strict(reader, dataset_id, n_rows=1)
+            sniff_buf = io.BytesIO()
+            for chunk in decrypt_stream(f, key):
+                sniff_buf.write(chunk)
+                if sniff_buf.tell() >= _SNIFF_DECRYPTED_BYTES:
+                    break
+
+        if sniff_buf.tell() == 0:
+            raise MalformedDatasetException("The file is empty.")
+
+        sniff_buf.seek(0)
+
+        # Detect format from the decrypted sniff buffer via content
+        # sniffing. Extension-based detection is not available here
+        # because sniff_buf (io.BytesIO) has no filename, and the
+        # encrypted temp_path ends in .enc, not the original extension.
+        fmt = FormatReader.detect(sniff_buf)
+        sniff_buf.seek(0)
+
+        format_reader = FormatRegistry.get_reader(fmt)
+        header_df = format_reader.read(sniff_buf, n_rows=1)
 
         columns = header_df.columns
-        logger.info(f"Dataset {dataset_id}: Validated CSV with columns {columns}")
+        logger.info(f"Dataset {dataset_id}: Validated {fmt.value} with columns {columns}")
 
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=25, stage="processing")
 
@@ -76,9 +102,10 @@ def process_dataset_task(self, dataset_id: int, temp_path: str, encryption_token
             "status": "validated",
             "dataset_id": dataset_id,
             "temp_path": temp_path,
-            "encryption_token": encryption_token,  # pass the token on to the next task
+            "encryption_token": encryption_token,
             "columns": columns,
             "file_size_mb": file_size_mb,
+            "format": fmt.value,
         }
 
     except FileNotFoundException as e:
@@ -111,7 +138,7 @@ def anonymize_and_persist_task(
 ):
     """
     Second step of the anonymization chain.
-    Decrypts in memory, applies masking, persists anonymized file.
+    Decrypts in memory, applies masking, persists anonymized Parquet file.
     Destroys encryption key and removes .enc file in finally.
     """
     temp_path = process_result["temp_path"]
@@ -135,18 +162,10 @@ def anonymize_and_persist_task(
         config = MaskingConfig(method=method, params=params)
         strategy_cls = MaskingRegistry.get(config.method)
 
-        # Strategy capabilities decide how a large file is processed:
-        #   - Column-level strategies are row-independent -> stream one pass.
-        #   - Streamable dataset-level strategies (differential privacy) need
-        #     global stats but nothing more, so they stream in two passes.
-        #   - Plain dataset-level strategies (k-anonymity) need the whole dataset
-        #     jointly in memory and cannot be streamed.
         is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
         is_streamable_dataset = issubclass(strategy_cls, StreamableDatasetMaskingStrategy)
         file_size_mb = process_result.get("file_size_mb", 0)
-        # Pre-flight memory guard: non-streamable dataset-level strategies
-        # (k-anonymity) load the full DataFrame. Skip streamable strategies
-        # (differential privacy) — they never hold the full file in memory.
+
         if is_dataset_level and not is_streamable_dataset:
             _check_memory_budget(file_size_mb, method, dataset_id)
 
@@ -154,8 +173,6 @@ def anonymize_and_persist_task(
 
         key = get_key_sync(encryption_token)
 
-        # Progress reporter: interpolates 40→90% based on batch count.
-        # Estimate batches from file size (~200 bytes/row, STREAM_BATCH_SIZE rows/batch).
         estimated_total = max(1, int(file_size_mb * 1024 * 1024 / 200 / settings.STREAM_BATCH_SIZE))
 
         def make_reporter():
@@ -179,11 +196,9 @@ def anonymize_and_persist_task(
                 temp_path, key, columns, config, dataset_id, reporter=make_reporter()
             )
         else:
-            # Single full decryption, streamed straight into Polars via the
-            # file-like reader.
             with open(temp_path, "rb") as f:
                 reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
-                df = _read_csv_strict(reader, dataset_id)
+                df = FormatReaderCsvAdapter.read(reader, dataset_id)
 
             if is_dataset_level:
                 strategy = strategy_cls(**config.params)
@@ -195,7 +210,7 @@ def anonymize_and_persist_task(
 
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving")
 
-        _update_canonical_path(dataset_id, output_path, algorithm=method)
+        _update_canonical_path_and_algorithm(dataset_id, output_path, algorithm=method)
 
         logger.info(f"Dataset {dataset_id}: canonical_path updated in database")
 
@@ -223,41 +238,62 @@ def anonymize_and_persist_task(
         raise
 
     finally:
-        destroy_key_sync(encryption_token)  # always destroy the key
-        _safe_remove(temp_path, dataset_id)  # always remove the .enc
+        destroy_key_sync(encryption_token)
+        _safe_remove(temp_path, dataset_id)
 
-    # Only reachable once the anonymization succeeded and its state is committed:
-    # both except branches re-raise.
     generate_certificate_for_dataset(dataset_id)
 
     return result
 
 
-# Helpers
+# ── FormatReader integration ──────────────────────────────────────────
 
 
-def _read_csv_strict(reader, dataset_id: int, n_rows: int | None = None) -> pl.DataFrame:
+class FormatReaderCsvAdapter:
+    """Thin adapter: reads a Polars DataFrame from a decrypted CSV stream using
+    the registered FormatReaderCsv, catching Polars errors as domain exceptions.
+
+    Kept separate from ``FormatReaderCsv`` because it adds the error
+    translation that the task layer needs. Once more formats are wired in,
+    this can be generalised to dispatch on the detected format.
     """
-    Reads a CSV with Polars, converting its vague parser errors into a clear,
-    domain-level MalformedDatasetException.
-    """
-    try:
-        return pl.read_csv(reader, infer_schema=False, n_rows=n_rows)
-    except pl.exceptions.ComputeError as e:
-        logger.error(f"Dataset {dataset_id}: Malformed CSV rejected: {e!s}")
-        raise MalformedDatasetException(
-            "The file is not a valid, consistent CSV: some rows have a different "
-            "number of columns than the header. Please re-export the file with a "
-            "fixed schema (same columns and order on every row)."
-        ) from e
+
+    @staticmethod
+    def read(reader, dataset_id: int, **options) -> pl.DataFrame:
+        try:
+            # ponytail: force all-Utf8 so small files match the streaming
+            # path's schema. Without this Polars infers types and drops
+            # leading zeros (e.g. zip code "00501" → 501).
+            return FormatRegistry.get_reader(Format.CSV).read(reader, infer_schema_length=0, **options)
+        except MalformedDatasetException:
+            raise
+        except Exception as e:
+            logger.error(f"Dataset {dataset_id}: Malformed file rejected: {e!s}")
+            raise MalformedDatasetException(
+                "The file is not a valid, consistent tabular file. "
+                "Please re-export with a fixed schema (same columns and order on every row)."
+            ) from e
+
+    @staticmethod
+    def read_batches(reader, dataset_id: int, **options):
+        """Streaming variant: delegates to FormatReaderCsv.read_batches
+        with the same error translation as :meth:`read`."""
+        try:
+            yield from FormatRegistry.get_reader(Format.CSV).read_batches(reader, **options)
+        except MalformedDatasetException:
+            raise
+        except Exception as e:
+            logger.error(f"Dataset {dataset_id}: Malformed file rejected: {e!s}")
+            raise MalformedDatasetException(
+                "The file is not a valid, consistent tabular file. "
+                "Please re-export with a fixed schema (same columns and order on every row)."
+            ) from e
+
+
+# ── Memory guard ─────────────────────────────────────────────────────
 
 
 def _check_memory_budget(file_size_mb: float, method: str, dataset_id: int) -> None:
-    """
-    Reject non-streamable dataset-level strategies (k-anonymity) when the file
-    is too large to safely load into memory.  CSV expands ~5x in a DataFrame,
-    so we guard before the eager path loads it.
-    """
     estimated_df_mb = file_size_mb * 5
     if estimated_df_mb > settings.POLARS_MAX_MEMORY_MB:
         raise DatasetValidationException(
@@ -269,6 +305,9 @@ def _check_memory_budget(file_size_mb: float, method: str, dataset_id: int) -> N
         )
 
 
+# ── Streaming masking ─────────────────────────────────────────────────
+
+
 def _apply_masking_streaming(
     temp_path: str,
     key: bytes,
@@ -277,43 +316,28 @@ def _apply_masking_streaming(
     dataset_id: int,
     reporter: "callable | None" = None,
 ) -> str:
-    """
-    Masks a column-level strategy in a memory-bounded streaming pass.
-
-    Streams the decrypted CSV in batches (via _iter_decrypted_batches), masks
-    each batch column by column, and appends it to the output. Only one batch is
-    ever held in memory, so a multi-GB upload doesn't require multi-GB of RAM.
-
-    Empty strings are left untouched (normalize_nulls=False) so a column-level
-    strategy's ``apply`` sees the raw field, preserving the pre-streaming
-    behaviour of this path.
-
-    Plaintext is never written to disk: decryption stays in memory and only the
-    already-anonymized output is persisted.
-    """
+    """Column-level strategy, streamed batch-by-batch → Parquet output."""
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    batches = _iter_decrypted_batches(temp_path, key, columns, normalize_nulls=False)
-    return _stream_masked_batches_to_csv(
+    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, normalize_nulls=False)
+    return _stream_masked_batches_to_parquet(
         batches,
         lambda batch_df: batch_df.with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns]),
         reporter=reporter,
     )
 
 
-def _stream_masked_batches_to_csv(batches, transform, reporter: "callable | None" = None) -> str:
+def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | None" = None) -> str:  # noqa: C901
     """
     Consumes a (header, batch_df) generator, applies ``transform`` to each
-    data batch, and streams the result to a fresh anonymized CSV.
+    data batch, and streams the result to a fresh anonymized Parquet file
+    via pyarrow.ParquetWriter.
 
     Shared writer for every streaming path (column-level and the differential
-    privacy two-pass). Handles the header-only file (writes an empty CSV carrying
-    just the schema) and the fully empty file (raises), and never holds more than
-    one batch in memory. The output file is only created once the first batch is
-    in hand (so an empty input raises before any file exists), and a failure
-    after writing has started removes the partial file, so a malformed input
-    never leaves an orphan behind.
+    privacy two-pass). Handles the header-only file (writes an empty Parquet
+    carrying just the schema) and the fully empty file (raises), and never holds
+    more than one batch in memory.
     """
     iterator = iter(batches)
     try:
@@ -324,25 +348,35 @@ def _stream_masked_batches_to_csv(batches, transform, reporter: "callable | None
     header = first[0]
     output_path = _build_output_path("anonymized")
     batch_count = 0
+    writer = None
     try:
-        with open(output_path, "wb") as out:
-            wrote_header = False
-            for _, batch_df in itertools.chain([first], iterator):
-                if batch_df is None:
-                    continue
-                transform(batch_df).write_csv(out, include_header=not wrote_header)
-                wrote_header = True
-                batch_count += 1
-                if reporter:
-                    reporter(batch_count)
+        for _, batch_df in itertools.chain([first], iterator):
+            if batch_df is None:
+                continue
+            transformed = transform(batch_df)
+            table = transformed.to_arrow()
+            if writer is None:
+                writer = pq.ParquetWriter(output_path, table.schema)
+            writer.write_table(table)
+            batch_count += 1
+            if reporter:
+                reporter(batch_count)
 
-            if not wrote_header:
-                schema = dict.fromkeys(header, pl.Utf8)
-                pl.DataFrame(schema=schema).write_csv(out, include_header=True)
+        if writer is None:
+            # Header-only: write empty Parquet with the schema.
+            schema = pa.schema({name: pa.utf8() for name in header})
+            writer = pq.ParquetWriter(output_path, schema)
+            writer.write_table(pa.table({name: [] for name in header}, schema=schema))
     except Exception:
+        if writer is not None:
+            writer.close()
+            writer = None
         with contextlib.suppress(OSError):
             os.remove(output_path)
         raise
+    finally:
+        if writer is not None:
+            writer.close()
 
     if not os.path.exists(output_path):
         raise FileNotFoundException(f"Failed to create output file at {output_path}")
@@ -350,73 +384,63 @@ def _stream_masked_batches_to_csv(batches, transform, reporter: "callable | None
     return output_path
 
 
+# ── Decrypted batch iterator ─────────────────────────────────────────
+# ponytail: FormatReaderCsv.read_batches() now handles non-seekable
+# sources via csv.reader, so _iter_decrypted_batches delegates to it
+# instead of using csv.reader directly. The adapter adds error
+# translation. Column validation and null normalization stay here
+# (task-layer business logic, not format concerns).
+
+
 def _iter_decrypted_batches(
     temp_path: str,
     key: bytes,
     columns: list[str],
+    dataset_id: int,
     *,
     normalize_nulls: bool = True,
 ):
     """
-    Streams the decrypted CSV, yielding (header, batch_df) pairs of at most
-    settings.STREAM_BATCH_SIZE rows.
+    Streams the decrypted CSV through FormatReaderCsv.read_batches(),
+    yielding (header, batch_df) pairs of at most settings.STREAM_BATCH_SIZE
+    rows.
 
     batch_df is an all-Utf8 DataFrame. When normalize_nulls is true (the
-    default, used by the dataset-level two-pass path), the target columns' empty
-    strings are mapped to null so a batch is parsed exactly like the eager
-    pl.read_csv path. Column-level masking passes normalize_nulls=False to
-    keep empty fields as "", matching that path's long-standing behaviour. A
-    header-only file yields a single (header, None) pair so callers still
-    learn the schema.
+    default, used by the dataset-level two-pass path), the target columns'
+    empty strings are mapped to null. Column-level masking passes
+    normalize_nulls=False to keep empty fields as "", matching that path's
+    behaviour.
 
-    Plaintext never touches disk: decryption stays in memory and the caller
-    persists only the already-masked output. The .enc file is re-opened and
-    re-decrypted on every call, so a two-pass strategy decrypts it twice.
+    Plaintext never touches disk: decryption stays in memory.
     """
     norm_cols = columns if normalize_nulls else []
     with open(temp_path, "rb") as f:
         reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
-        text = io.TextIOWrapper(reader, encoding="utf-8", newline="")
-        csv_reader = csv.reader(text)
+        batches = FormatReaderCsvAdapter.read_batches(reader, dataset_id)
 
-        try:
-            header = next(csv_reader)
-        except StopIteration:
-            return  # fully empty file (no header)
-
-        _validate_columns(header, columns)
-        schema = dict.fromkeys(header, pl.Utf8)
-
-        batch: list[list[str]] = []
+        first = True
+        header = None
         yielded = False
-        for line_no, row in enumerate(csv_reader, start=2):
-            if len(row) != len(header):
-                raise MalformedDatasetException(
-                    f"Row {line_no} has {len(row)} columns, expected {len(header)}. "
-                    "The file is not a valid, consistent CSV."
+        for batch_df in batches:
+            if first:
+                header = batch_df.columns
+                _validate_columns(header, columns)
+                first = False
+            if norm_cols:
+                batch_df = batch_df.with_columns(
+                    [
+                        pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c)
+                        for c in norm_cols
+                    ]
                 )
-            batch.append(row)
-            if len(batch) >= settings.STREAM_BATCH_SIZE:
-                yield header, _build_batch_df(batch, schema, norm_cols)
-                yielded = True
-                batch = []
-
-        if batch:
-            yield header, _build_batch_df(batch, schema, norm_cols)
+            yield header, batch_df
             yielded = True
 
         if not yielded:
-            yield header, None  # header only, no data rows
+            yield header, None
 
 
-def _build_batch_df(batch: list[list[str]], schema: dict, columns: list[str]) -> pl.DataFrame:
-    """Builds a batch DataFrame, mapping the target columns' empty strings to null."""
-    df = pl.DataFrame(batch, schema=schema, orient="row")
-    if columns:
-        df = df.with_columns(
-            [pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c) for c in columns]
-        )
-    return df
+# ── Two-pass dataset streaming ───────────────────────────────────────
 
 
 def _apply_dataset_streaming(
@@ -431,16 +455,14 @@ def _apply_dataset_streaming(
     Two-pass streaming for a StreamableDatasetMaskingStrategy (differential
     privacy). Pass 1 streams the file to gather global per-column statistics;
     pass 2 streams it again, perturbing each batch with those stats and appending
-    it to the output. Only one batch is ever held in memory, so a multi-GB upload
-    doesn't require multi-GB of RAM.
+    it to the Parquet output. Only one batch is ever held in memory.
     """
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: StreamableDatasetMaskingStrategy = strategy_cls(**config.params)
 
-    # gather global stats.
     accumulator = strategy.new_stats_accumulator(columns)
     header = None
-    for hdr, batch_df in _iter_decrypted_batches(temp_path, key, columns):
+    for hdr, batch_df in _iter_decrypted_batches(temp_path, key, columns, dataset_id):
         header = hdr
         if batch_df is not None:
             strategy.update_stats(accumulator, batch_df, columns)
@@ -450,16 +472,18 @@ def _apply_dataset_streaming(
 
     stats = strategy.finalize_stats(accumulator)
 
-    # perturb batch by batch and stream to the output file.
-    return _stream_masked_batches_to_csv(
-        _iter_decrypted_batches(temp_path, key, columns),
+    return _stream_masked_batches_to_parquet(
+        _iter_decrypted_batches(temp_path, key, columns, dataset_id),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
         reporter=reporter,
     )
 
 
+# ── Eager (in-memory) masking ────────────────────────────────────────
+
+
 def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: MaskingConfig) -> str:
-    """Applies a column-level masking strategy to an in-memory DataFrame."""
+    """Applies a column-level masking strategy to an in-memory DataFrame, writes Parquet."""
     _validate_columns(df.columns, columns)
 
     strategy_cls = MaskingRegistry.get(config.method)
@@ -468,7 +492,7 @@ def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: Mask
     lf = df.lazy().with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns])
 
     output_path = _build_output_path("anonymized")
-    lf.collect().write_csv(output_path)
+    lf.collect().write_parquet(output_path)
 
     if not os.path.exists(output_path):
         raise FileNotFoundException(f"Failed to create output file at {output_path}")
@@ -477,20 +501,23 @@ def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: Mask
 
 
 def _apply_masking_eager(df: pl.DataFrame, columns: list[str], strategy: DatasetMaskingStrategy) -> str:
-    """Applies a dataset-level DatasetMaskingStrategy to a full in-memory DataFrame."""
+    """Applies a dataset-level DatasetMaskingStrategy to a full in-memory DataFrame, writes Parquet."""
     _validate_columns(df.columns, columns)
 
     df = strategy.apply_dataframe(df, columns)
 
     output_path = _build_output_path("anonymized")
-    df.write_csv(output_path)
+    df.write_parquet(output_path)
     return output_path
+
+
+# ── Helpers ──────────────────────────────────────────────────────────
 
 
 def _build_output_path(label: str) -> str:
     processed_dir = settings.PROCESSED_DIR
     processed_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{label}_anonymized_{uuid.uuid4().hex[:8]}.csv"
+    filename = f"{label}_anonymized_{uuid.uuid4().hex[:8]}.parquet"
     return str(processed_dir / filename)
 
 
@@ -500,7 +527,9 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
         raise ColumnsNotFoundException(missing)
 
 
-def _update_canonical_path(dataset_id: int, new_canonical_path: str, algorithm: str | None = None) -> None:
+def _update_canonical_path_and_algorithm(
+    dataset_id: int, new_canonical_path: str, algorithm: str | None = None
+) -> None:
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
         if dataset:
@@ -523,7 +552,6 @@ def _update_canonical_path(dataset_id: int, new_canonical_path: str, algorithm: 
 
 
 def _reset_dataset_on_failure(dataset_id: int) -> None:
-    """Reset dataset status to METADATA_ONLY so the detail page doesn't show a stuck progress bar."""
     from app.models.dataset import Dataset
 
     try:
@@ -545,12 +573,6 @@ def _update_task_status(
     progress: int | None = None,
     stage: str | None = None,
 ) -> None:
-    """
-    Records the task's outcome on its BackgroundTask row so the status endpoint
-    can report it. This makes the database the source of truth: when the first
-    task in the chain fails, the second never runs and Celery reports its id as
-    PENDING forever, so polling Celery alone would never surface the failure.
-    """
     if not task_id:
         return
     try:
@@ -564,7 +586,6 @@ def _update_task_status(
             task.status = status
             if error_message is not None:
                 task.error_message = error_message
-            # Merge progress info into meta_data
             meta = dict(task.meta_data or {})
             if result is not None:
                 meta["result"] = result

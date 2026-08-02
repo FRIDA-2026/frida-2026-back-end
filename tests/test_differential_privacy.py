@@ -455,7 +455,7 @@ class TestDifferentialPrivacyTaskRouting:
         df = pl.read_csv(csv, infer_schema=False)
         output_path = _apply_masking_eager(df, ["age", "city"], strategy)
 
-        result = pl.read_csv(output_path)
+        result = pl.read_parquet(output_path)
 
         # No rows lost, non-target column preserved.
         assert len(result) == 5
@@ -610,7 +610,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
         output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1)
 
-        result = pl.read_csv(output_path)
+        result = pl.read_parquet(output_path)
 
         assert len(result) == 5
         assert result["name"].to_list() == ["Alice", "Bob", "Carol", "Dave", "Eve"]
@@ -646,7 +646,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         )
         output_path = _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
 
-        result = pl.read_csv(output_path)
+        result = pl.read_parquet(output_path)
         ages = result["age"].to_list()
         assert len(ages) == 6
         # Bounds drive the sensitivity, so a constant column still gets noise...
@@ -668,7 +668,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
         output_path = _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
 
-        result = pl.read_csv(output_path)
+        result = pl.read_parquet(output_path)
         ages = result["age"].to_list()
         assert len(ages) == 5
         # The empty cells stay null; the column is still treated as numeric.
@@ -686,7 +686,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
         output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1)
 
-        result = pl.read_csv(output_path)
+        result = pl.read_parquet(output_path)
         assert result.columns == ["name", "age", "city"]
         assert len(result) == 0
 
@@ -714,7 +714,7 @@ class TestStreamWriterCleanup:
         the writer has to clean up its own partial output.
         """
         from app.core.exceptions import MalformedDatasetException
-        from app.tasks.dataset import _stream_masked_batches_to_csv
+        from app.tasks.dataset import _stream_masked_batches_to_parquet
 
         def batches():
             # First batch writes fine; the stream then fails partway through.
@@ -723,6 +723,6 @@ class TestStreamWriterCleanup:
 
         before = set(glob.glob(str(settings.PROCESSED_DIR / "*")))
         with pytest.raises(MalformedDatasetException):
-            _stream_masked_batches_to_csv(batches(), lambda df: df)
+            _stream_masked_batches_to_parquet(batches(), lambda df: df)
         after = set(glob.glob(str(settings.PROCESSED_DIR / "*")))
         assert after == before  # partial file cleaned up, no orphan left

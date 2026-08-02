@@ -204,7 +204,7 @@ async def test_e2e_anonymize_csv_proportional(e2e_client, celery_eager_mode, enc
 
     assert Path(output_path).exists()
 
-    df = pl.read_csv(output_path)
+    df = pl.read_parquet(output_path)
     assert "email" in df.columns
     assert "name" in df.columns
 

@@ -458,7 +458,7 @@ class TestKAnonymityTaskRouting:
         df = pl.read_csv(csv, infer_schema=False)
         output_path = _apply_masking_eager(df, ["city", "age"], strategy)
 
-        result = pl.read_csv(output_path)
+        result = pl.read_parquet(output_path)
 
         assert len(result) == 3
 
@@ -482,7 +482,7 @@ class TestKAnonymityTaskRouting:
         strategy = KAnonymityMasking(k=2)
         df = pl.read_csv(csv, infer_schema=False)
         output_path = _apply_masking_eager(df, ["city", "age"], strategy)
-        result = pl.read_csv(output_path)
+        result = pl.read_parquet(output_path)
 
         counts = result.group_by(["city", "age"]).len().get_column("len").to_list()
         assert all(c >= 2 for c in counts)
@@ -499,7 +499,7 @@ class TestKAnonymityTaskRouting:
         df = pl.read_csv(csv, infer_schema=False)
         output_path = _apply_masking_columnwise(df, ["email"], config)
 
-        result = pl.read_csv(output_path)
+        result = pl.read_parquet(output_path)
         assert result["email"][0] != "test@example.com"
         assert "*" in result["email"][0]
 
