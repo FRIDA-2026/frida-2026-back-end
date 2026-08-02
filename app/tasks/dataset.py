@@ -24,7 +24,7 @@ from app.core.exceptions import (
 from app.models.background_task import BackgroundTask, TaskStatus
 from app.models.dataset import Dataset, DatasetStatus
 from app.schemas.anonymization import MaskingConfig
-from app.services.formats.base import FormatReader, FormatRegistry, Format
+from app.services.formats.base import Format, FormatReader, FormatRegistry
 from app.services.strategies import (
     DatasetMaskingStrategy,
     MaskingRegistry,
@@ -523,7 +523,9 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
         raise ColumnsNotFoundException(missing)
 
 
-def _update_canonical_path_and_algorithm(dataset_id: int, new_canonical_path: str, algorithm: str | None = None) -> None:
+def _update_canonical_path_and_algorithm(
+    dataset_id: int, new_canonical_path: str, algorithm: str | None = None
+) -> None:
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
         if dataset:
