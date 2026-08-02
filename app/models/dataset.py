@@ -16,9 +16,10 @@ if TYPE_CHECKING:
 class DatasetStatus(StrEnum):
     """Dataset lifecycle statuses."""
 
-    METADATA_ONLY = "METADATA_ONLY"  # Only metadata, no CSV file
-    PROCESSING = "PROCESSING"  # CSV uploaded, currently being processed
-    PROCESSED = "PROCESSED"  # CSV processed and anonymized
+    METADATA_ONLY = "METADATA_ONLY"  # Only metadata, no file
+    PROCESSING = "PROCESSING"  # File uploaded, currently being processed
+    UPLOADED = "UPLOADED"  # Raw canonical Parquet stored, awaiting anonymization
+    PROCESSED = "PROCESSED"  # Anonymized Parquet stored
 
 
 dataset_owners = Table(

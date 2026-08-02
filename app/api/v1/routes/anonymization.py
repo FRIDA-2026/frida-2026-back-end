@@ -13,6 +13,26 @@ from app.schemas.anonymization import (
 router = APIRouter()
 
 
+@router.post("/{dataset_id}/upload", summary="Upload a file for two-phase anonymization")
+async def upload_dataset(
+    dataset_id: int,
+    current_user: CurrentUser,
+    service: AnonymizationServiceDep,
+    file: UploadFile = File(...),
+):
+    """
+    Two-phase pipeline step 1: upload a file and convert it to raw canonical
+    Parquet. The dataset status goes to UPLOADED.
+
+    Call one of the anonymization endpoints afterwards to run anonymization.
+    """
+    return await service.upload_dataset(
+        dataset_id=dataset_id,
+        file=file,
+        user=current_user,
+    )
+
+
 @router.get("/algorithms")
 async def list_algorithms(current_user: CurrentUser, service: AnonymizationServiceDep):
     """
@@ -37,7 +57,7 @@ async def anonymize_proportional(
     dataset_id: int,
     current_user: CurrentUser,
     service: AnonymizationServiceDep,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
     config: ProportionalRequest = Depends(ProportionalRequest.as_form),
 ):
     """
@@ -59,7 +79,7 @@ async def anonymize_structure_aware(
     dataset_id: int,
     current_user: CurrentUser,
     service: AnonymizationServiceDep,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
     config: StructureAwareRequest = Depends(StructureAwareRequest.as_form),
 ):
     """
@@ -81,7 +101,7 @@ async def anonymize_k_anonymity(
     dataset_id: int,
     current_user: CurrentUser,
     service: AnonymizationServiceDep,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
     config: KAnonymityRequest = Depends(KAnonymityRequest.as_form),
 ):
     """
@@ -110,7 +130,7 @@ async def anonymize_differential_privacy(
     dataset_id: int,
     current_user: CurrentUser,
     service: AnonymizationServiceDep,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
     config: DifferentialPrivacyRequest = Depends(DifferentialPrivacyRequest.as_form),
 ):
     """
