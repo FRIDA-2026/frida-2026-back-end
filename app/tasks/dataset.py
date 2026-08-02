@@ -110,6 +110,7 @@ def process_dataset_task(
         if standalone:
             # Two-phase pipeline: decrypt full file, write raw canonical Parquet.
             _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="converting")
+            _check_memory_budget(file_size_mb, "upload", dataset_id)
             canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id)
             _set_dataset_uploaded(dataset_id, canonical_path)
             destroy_key_sync(encryption_token)
