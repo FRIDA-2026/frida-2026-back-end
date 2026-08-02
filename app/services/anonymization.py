@@ -1,6 +1,7 @@
 import logging
 import os
 import uuid
+from pathlib import Path
 
 import anyio
 from celery import chain
@@ -31,11 +32,15 @@ class AnonymizationService:
         return MaskingRegistry.list_all()
 
     @staticmethod
-    def _validate_csv_file(file) -> None:
-        """Type-only gate: only .csv datasets are accepted."""
+    def _validate_file_extension(file) -> None:
+        """Gate: reject filenames whose extension the FormatRegistry doesn't know."""
+        from app.services.formats.base import _EXTENSION_MAP
+
         filename = getattr(file, "filename", None) or ""
-        if not filename.lower().endswith(".csv"):
-            raise DatasetFileTypeException("Only CSV files are allowed.")
+        suffix = Path(filename).suffix.lower() if filename else ""
+        if suffix not in _EXTENSION_MAP:
+            allowed = ", ".join(sorted(_EXTENSION_MAP.keys()))
+            raise DatasetFileTypeException(f"Unsupported file type '{suffix}'. Allowed: {allowed}.")
 
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
         if not columns:
@@ -56,6 +61,83 @@ class AnonymizationService:
                 ],
             ) from e
 
+    async def upload_dataset(
+        self,
+        dataset_id: int,
+        file,
+        user,
+    ) -> dict:
+        """
+        Two-phase pipeline step 1: upload a file, process it standalone.
+
+        The file is encrypted and saved, then process_dataset_task runs
+        standalone to convert it to raw canonical Parquet. The dataset
+        status goes to UPLOADED. The caller can later trigger anonymization
+        on the UPLOADED dataset.
+        """
+        dataset = await self.dataset_service.get_dataset(dataset_id, user)
+
+        if dataset.status == DatasetStatus.PROCESSED:
+            raise ValidationException(
+                message="Cannot upload to a dataset that has already been processed. Create a new dataset instead."
+            )
+
+        self._validate_file_extension(file)
+
+        encryption_token = str(uuid.uuid4())
+        key = await generate_and_store_key(encryption_token)
+        temp_path, file_size_mb = await self._save_temp_file(file, key)
+
+        task_id = str(uuid.uuid4())
+        try:
+            await self.dataset_service.task_repository.create(
+                BackgroundTask(
+                    task_id=task_id,
+                    task_type=TaskType.ANONYMIZATION.value,
+                    status=TaskStatus.PENDING.value,
+                    meta_data={
+                        "dataset_id": dataset_id,
+                        "user_id": user.id,
+                        "file_size_mb": round(file_size_mb, 2),
+                        "progress": 0,
+                        "stage": "queued",
+                    },
+                )
+            )
+            await self.dataset_service.repository.db.commit()
+        except Exception as e:
+            await self._remove_file(temp_path)
+            await destroy_key(encryption_token)
+            logger.error(f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}", exc_info=True)
+            raise InternalServerException("Could not enqueue upload. Please try again.") from e
+
+        try:
+            self._dispatch_standalone_upload(
+                dataset_id=dataset_id,
+                temp_path=temp_path,
+                encryption_token=encryption_token,
+                file_size_mb=file_size_mb,
+                task_id=task_id,
+            )
+
+            self.dataset_service.repository.db.expire(dataset)
+            dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
+            if dataset.status not in (DatasetStatus.UPLOADED, DatasetStatus.PROCESSED):
+                dataset.status = DatasetStatus.PROCESSING
+            await self.dataset_service.repository.db.commit()
+        except Exception as e:
+            await self._remove_file(temp_path)
+            await destroy_key(encryption_token)
+            await self._mark_task_failed(task_id, "Could not enqueue upload.")
+            logger.error(f"Dataset {dataset_id}: Failed to dispatch upload {e}")
+            raise InternalServerException("Could not enqueue upload. Please try again.") from e
+
+        return {
+            "status": TaskStatus.PROCESSING.value,
+            "task_id": task_id,
+            "message": f"File uploaded ({file_size_mb:.2f}MB). Processing queued.",
+        }
+
     async def submit_anonymization(
         self,
         dataset_id: int,
@@ -66,15 +148,27 @@ class AnonymizationService:
         user,
     ) -> dict:
         """
-        1 Validates dataset ownership.
-        2 Validates algorithm config.
-        3 Saves the uploaded file to a temp path.
-        4 Dispatches the process -> anonymize Celery chain.
-        5 Returns a dict with task_id, status and a message.
+        1 Validates dataset ownership and state.
+        2 If UPLOADED: dispatches anonymize_and_persist_task standalone.
+        3 Otherwise: saves the file and dispatches the one-shot chain.
         """
-        await self.dataset_service.get_dataset(dataset_id, user)
-        self._validate_csv_file(file)
+        dataset = await self.dataset_service.get_dataset(dataset_id, user)
         self.validate_config(columns, method, params)
+
+        if dataset.status == DatasetStatus.UPLOADED:
+            if file is not None:
+                await file.close()  # file not needed for UPLOADED datasets
+            return await self._submit_anonymization_on_uploaded(
+                dataset_id, columns, method, params, dataset.canonical_path, user
+            )
+
+        # ── One-shot path: upload + anonymize ──────────────────────
+        if file is None:
+            raise ValidationException(
+                message="No file provided and dataset is not in UPLOADED status. "
+                "Upload a file first or use POST /datasets/{id}/upload."
+            )
+        self._validate_file_extension(file)
 
         encryption_token = str(uuid.uuid4())
         key = await generate_and_store_key(encryption_token)
@@ -122,10 +216,11 @@ class AnonymizationService:
                 task_id=task_id,
             )
 
-            # Only set dataset to PROCESSING after chain is successfully dispatched.
-            # If dispatch fails, the dataset stays at its previous status.
-            # In eager/test mode the chain may already have finished and set PROCESSED,
-            # so guard against overwriting a terminal success state.
+            # Expire identity-map cache so the next load sees the actual DB
+            # state. In eager/test mode the chain already committed PROCESSED
+            # via SyncSessionLocal; in production the worker hasn't started yet.
+            self.dataset_service.repository.db.expire(dataset)
+
             dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
             if dataset.status != DatasetStatus.PROCESSED:
                 dataset.status = DatasetStatus.PROCESSING
@@ -245,4 +340,126 @@ class AnonymizationService:
         logger.info(
             f"Dataset {dataset_id}: chain dispatched "
             f"[method={method}, queue={queue_name}, task_id={task_id}, celery_id={result.id}]"
+        )
+
+    async def _submit_anonymization_on_uploaded(
+        self,
+        dataset_id: int,
+        columns: list[str],
+        method: str,
+        params: dict,
+        canonical_path: str,
+        user,
+    ) -> dict:
+        """Dispatch standalone anonymization for an already-UPLOADED dataset."""
+        file_size_mb = os.path.getsize(canonical_path) / (1024 * 1024) if os.path.exists(canonical_path) else 0
+
+        dataset = await self.dataset_service.get_dataset(dataset_id, user)
+
+        task_id = str(uuid.uuid4())
+        try:
+            await self.dataset_service.task_repository.create(
+                BackgroundTask(
+                    task_id=task_id,
+                    task_type=TaskType.ANONYMIZATION.value,
+                    status=TaskStatus.PENDING.value,
+                    meta_data={
+                        "dataset_id": dataset_id,
+                        "user_id": user.id,
+                        "method": method,
+                        "columns": columns,
+                        "file_size_mb": round(file_size_mb, 2),
+                        "progress": 0,
+                        "stage": "queued",
+                    },
+                )
+            )
+            await self.dataset_service.repository.db.commit()
+        except Exception as e:
+            logger.error(f"Dataset {dataset_id}: Failed to persist BackgroundTask: {e}", exc_info=True)
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
+
+        try:
+            self._dispatch_standalone_anonymization(
+                dataset_id=dataset_id,
+                canonical_path=canonical_path,
+                columns=columns,
+                method=method,
+                params=params,
+                file_size_mb=file_size_mb,
+                task_id=task_id,
+            )
+
+            self.dataset_service.repository.db.expire(dataset)
+            dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
+            if dataset.status != DatasetStatus.PROCESSED:
+                dataset.status = DatasetStatus.PROCESSING
+            await self.dataset_service.repository.db.commit()
+        except Exception as e:
+            await self._mark_task_failed(task_id, "Could not enqueue anonymization.")
+            logger.error(f"Dataset {dataset_id}: Failed to dispatch standalone anonymization {e}")
+            raise InternalServerException("Could not enqueue anonymization. Please try again.") from e
+
+        return {
+            "status": TaskStatus.PROCESSING.value,
+            "task_id": task_id,
+            "message": f"Anonymization queued for UPLOADED dataset ({file_size_mb:.2f}MB).",
+        }
+
+    def _dispatch_standalone_upload(
+        self,
+        dataset_id: int,
+        temp_path: str,
+        encryption_token: str,
+        file_size_mb: float,
+        task_id: str,
+    ) -> None:
+        """Dispatch process_dataset_task standalone (no chain)."""
+        from app.tasks.dataset import process_dataset_task
+
+        queue_name, routing_key = self._get_queue_config(file_size_mb)
+
+        process_dataset_task.apply_async(
+            kwargs={
+                "dataset_id": dataset_id,
+                "temp_path": temp_path,
+                "encryption_token": encryption_token,
+                "task_id": task_id,
+                "standalone": True,
+            },
+            queue=queue_name,
+            routing_key=routing_key,
+        )
+        logger.info(f"Dataset {dataset_id}: standalone upload dispatched [queue={queue_name}, task_id={task_id}]")
+
+    def _dispatch_standalone_anonymization(
+        self,
+        dataset_id: int,
+        canonical_path: str,
+        columns: list[str],
+        method: str,
+        params: dict,
+        file_size_mb: float,
+        task_id: str,
+    ) -> None:
+        """Dispatch anonymize_and_persist_task standalone (reads from Parquet)."""
+        from app.tasks.dataset import anonymize_and_persist_task
+
+        queue_name, routing_key = self._get_queue_config(file_size_mb)
+
+        anonymize_and_persist_task.apply_async(
+            kwargs={
+                "dataset_id": dataset_id,
+                "columns": columns,
+                "method": method,
+                "params": params,
+                "canonical_path": canonical_path,
+                "task_id": task_id,
+            },
+            queue=queue_name,
+            routing_key=routing_key,
+        )
+        logger.info(
+            f"Dataset {dataset_id}: standalone anonymization dispatched "
+            f"[method={method}, queue={queue_name}, task_id={task_id}]"
         )

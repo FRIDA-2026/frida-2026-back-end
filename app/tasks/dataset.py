@@ -41,16 +41,27 @@ _SNIFF_DECRYPTED_BYTES = 4096
 
 
 @celery_app.task(bind=True, name="app.tasks.dataset.process_csv")
-def process_dataset_task(self, dataset_id: int, temp_path: str, encryption_token: str, task_id: str | None = None):
+def process_dataset_task(
+    self,
+    dataset_id: int,
+    temp_path: str,
+    encryption_token: str,
+    task_id: str | None = None,
+    standalone: bool = False,
+):
     """
     Validates an encrypted dataset using FormatReader.detect + reader.read.
     Decrypts in memory only — plaintext never touches disk.
 
-    Only the header is decrypted/parsed here (the key works and the file is a
-    valid tabular format). The full decryption happens once, in
-    anonymize_and_persist_task, to avoid paying the decrypt cost twice.
+    When ``standalone=True`` (two-phase pipeline), the full file is decrypted,
+    converted to a raw canonical Parquet, and the dataset status is set to
+    UPLOADED. The caller does *not* chain an anonymization task afterwards.
+
+    When ``standalone=False`` (one-shot chain), only the header is decrypted
+    and validated here; the full decryption happens later in
+    anonymize_and_persist_task.
     """
-    logger.info(f"Started processing dataset {dataset_id} from {temp_path}")
+    logger.info(f"Started processing dataset {dataset_id} from {temp_path} (standalone={standalone})")
 
     try:
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=5, stage="validating")
@@ -96,6 +107,31 @@ def process_dataset_task(self, dataset_id: int, temp_path: str, encryption_token
         columns = header_df.columns
         logger.info(f"Dataset {dataset_id}: Validated {fmt.value} with columns {columns}")
 
+        if standalone:
+            # Two-phase pipeline: decrypt full file, write raw canonical Parquet.
+            _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="converting")
+            _check_memory_budget(file_size_mb, "upload", dataset_id)
+            canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id)
+            _set_dataset_uploaded(dataset_id, canonical_path)
+            destroy_key_sync(encryption_token)
+            _safe_remove(temp_path, dataset_id)
+
+            _update_task_status(
+                task_id,
+                TaskStatus.SUCCESS.value,
+                result={"canonical_path": canonical_path, "columns": columns},
+                progress=100,
+                stage="complete",
+            )
+            return {
+                "status": "uploaded",
+                "dataset_id": dataset_id,
+                "canonical_path": canonical_path,
+                "columns": columns,
+                "file_size_mb": file_size_mb,
+                "format": fmt.value,
+            }
+
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=25, stage="processing")
 
         return {
@@ -128,19 +164,29 @@ def process_dataset_task(self, dataset_id: int, temp_path: str, encryption_token
 @celery_app.task(bind=True, name="app.tasks.dataset.anonymize_and_persist")
 def anonymize_and_persist_task(
     self,
-    process_result: dict,
-    dataset_id: int,
-    columns: list[str],
-    method: str,
-    params: dict,
-    encryption_token: str,
+    process_result: dict | None = None,
+    dataset_id: int | None = None,
+    columns: list[str] | None = None,
+    method: str | None = None,
+    params: dict | None = None,
+    encryption_token: str | None = None,
+    canonical_path: str | None = None,
     task_id: str | None = None,
 ):
     """
-    Second step of the anonymization chain.
-    Decrypts in memory, applies masking, persists anonymized Parquet file.
-    Destroys encryption key and removes .enc file in finally.
+    Applies masking and persists the anonymized Parquet file.
+
+    Two modes:
+    - **Chained** (process_result set): decrypts from .enc, anonymizes, writes
+      Parquet. The finally block destroys the key and removes the .enc.
+    - **Standalone** (canonical_path set): reads the raw Parquet from
+      canonical_path, anonymizes in memory, writes a new anonymized Parquet.
     """
+    if canonical_path:
+        _run_standalone_anonymization(self, canonical_path, dataset_id, columns, method, params, task_id)
+        return
+
+    # ── Chained mode ───────────────────────────────────────────────
     temp_path = process_result["temp_path"]
     logger.info(f"Started anonymization of dataset {dataset_id} using method '{method}' on columns {columns}")
 
@@ -244,6 +290,110 @@ def anonymize_and_persist_task(
     generate_certificate_for_dataset(dataset_id)
 
     return result
+
+
+# ── Standalone anonymization (two-phase pipeline) ────────────────────
+
+
+def _run_standalone_anonymization(
+    self,
+    canonical_path: str,
+    dataset_id: int,
+    columns: list[str],
+    method: str,
+    params: dict,
+    task_id: str | None,
+) -> None:
+    """Read raw Parquet, apply masking, write anonymized Parquet.
+
+    Called when anonymize_and_persist_task runs standalone (not chained).
+    """
+    logger.info(f"Started standalone anonymization of dataset {dataset_id} using '{method}'")
+    _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=10, stage="anonymizing")
+
+    output_path = None
+
+    try:
+        self.update_state(
+            state="PROGRESS",
+            meta={"stage": "anonymizing", "dataset_id": dataset_id, "method": method, "columns": columns},
+        )
+
+        if not os.path.exists(canonical_path):
+            raise FileNotFoundException(f"Canonical file not found at {canonical_path}")
+
+        config = MaskingConfig(method=method, params=params)
+        strategy_cls = MaskingRegistry.get(config.method)
+        is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
+
+        file_size_mb = os.path.getsize(canonical_path) / (1024 * 1024)
+        if is_dataset_level and not issubclass(strategy_cls, StreamableDatasetMaskingStrategy):
+            _check_memory_budget(file_size_mb, method, dataset_id)
+
+        df = pl.read_parquet(canonical_path)
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="anonymizing")
+
+        if is_dataset_level:
+            strategy = strategy_cls(**config.params)
+            output_path = _apply_masking_eager(df, columns, strategy)
+        else:
+            output_path = _apply_masking_columnwise(df, columns, config)
+
+        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving")
+        _update_canonical_path_and_algorithm(dataset_id, output_path, algorithm=method)
+
+        logger.info(f"Dataset {dataset_id}: Standalone anonymization complete → {output_path}")
+        _update_task_status(
+            task_id,
+            TaskStatus.SUCCESS.value,
+            result={
+                "status": "completed",
+                "dataset_id": dataset_id,
+                "output_path": output_path,
+                "method": method,
+                "columns": columns,
+            },
+            progress=100,
+            stage="complete",
+        )
+
+        generate_certificate_for_dataset(dataset_id)
+
+    except ColumnsNotFoundException as e:
+        logger.error(f"Dataset {dataset_id}: Columns not found {e!s}")
+        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
+        _safe_remove(output_path, dataset_id)
+        raise
+    except Exception as e:
+        logger.error(f"Dataset {dataset_id}: Unexpected error during standalone anonymization: {e!s}", exc_info=True)
+        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
+        _safe_remove(output_path, dataset_id)
+        raise
+
+
+def _decrypt_and_write_raw_parquet(temp_path: str, key: bytes, dataset_id: int) -> str:
+    """Fully decrypt an .enc file, read via FormatReader, write as raw Parquet."""
+    with open(temp_path, "rb") as f:
+        reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
+        df = FormatReaderCsvAdapter.read(reader, dataset_id)
+
+    canonical_path = _build_output_path("canonical")
+    df.write_parquet(canonical_path)
+    logger.info(f"Dataset {dataset_id}: Raw canonical Parquet written to {canonical_path}")
+    return canonical_path
+
+
+def _set_dataset_uploaded(dataset_id: int, canonical_path: str) -> None:
+    with SyncSessionLocal() as db:
+        dataset = db.get(Dataset, dataset_id)
+        if dataset:
+            dataset.canonical_path = canonical_path
+            dataset.status = DatasetStatus.UPLOADED
+            db.commit()
+        else:
+            logger.warning(f"Dataset {dataset_id} not found for UPLOADED status update.")
 
 
 # ── FormatReader integration ──────────────────────────────────────────
