@@ -84,9 +84,10 @@ def process_dataset_task(self, dataset_id: int, temp_path: str, encryption_token
 
         sniff_buf.seek(0)
 
-        # Detect format from decrypted content. The encrypted filename's
-        # original extension is embedded in temp_path, so _source_name
-        # picks it up for extension-based detection first.
+        # Detect format from the decrypted sniff buffer via content
+        # sniffing. Extension-based detection is not available here
+        # because sniff_buf (io.BytesIO) has no filename, and the
+        # encrypted temp_path ends in .enc, not the original extension.
         fmt = FormatReader.detect(sniff_buf)
         sniff_buf.seek(0)
 
@@ -261,7 +262,10 @@ class FormatReaderCsvAdapter:
     @staticmethod
     def read(reader, dataset_id: int, **options) -> pl.DataFrame:
         try:
-            return FormatRegistry.get_reader(Format.CSV).read(reader, **options)
+            # ponytail: force all-Utf8 so small files match the streaming
+            # path's schema. Without this Polars infers types and drops
+            # leading zeros (e.g. zip code "00501" → 501).
+            return FormatRegistry.get_reader(Format.CSV).read(reader, infer_schema_length=0, **options)
         except MalformedDatasetException:
             raise
         except Exception as e:
@@ -310,7 +314,7 @@ def _apply_masking_streaming(
     )
 
 
-def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | None" = None) -> str:
+def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | None" = None) -> str:  # noqa: C901
     """
     Consumes a (header, batch_df) generator, applies ``transform`` to each
     data batch, and streams the result to a fresh anonymized Parquet file
@@ -350,6 +354,9 @@ def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | 
             writer = pq.ParquetWriter(output_path, schema)
             writer.write_table(pa.table({name: [] for name in header}, schema=schema))
     except Exception:
+        if writer is not None:
+            writer.close()
+            writer = None
         with contextlib.suppress(OSError):
             os.remove(output_path)
         raise
