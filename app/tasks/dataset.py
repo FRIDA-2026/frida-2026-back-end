@@ -1,5 +1,4 @@
 import contextlib
-import csv
 import io
 import itertools
 import logging
@@ -95,9 +94,10 @@ def process_dataset_task(
 
         sniff_buf.seek(0)
 
-        # Detect format from decrypted content. The encrypted filename's
-        # original extension is embedded in temp_path, so _source_name
-        # picks it up for extension-based detection first.
+        # Detect format from the decrypted sniff buffer via content
+        # sniffing. Extension-based detection is not available here
+        # because sniff_buf (io.BytesIO) has no filename, and the
+        # encrypted temp_path ends in .enc, not the original extension.
         fmt = FormatReader.detect(sniff_buf)
         sniff_buf.seek(0)
 
@@ -411,7 +411,25 @@ class FormatReaderCsvAdapter:
     @staticmethod
     def read(reader, dataset_id: int, **options) -> pl.DataFrame:
         try:
-            return FormatRegistry.get_reader(Format.CSV).read(reader, **options)
+            # ponytail: force all-Utf8 so small files match the streaming
+            # path's schema. Without this Polars infers types and drops
+            # leading zeros (e.g. zip code "00501" → 501).
+            return FormatRegistry.get_reader(Format.CSV).read(reader, infer_schema_length=0, **options)
+        except MalformedDatasetException:
+            raise
+        except Exception as e:
+            logger.error(f"Dataset {dataset_id}: Malformed file rejected: {e!s}")
+            raise MalformedDatasetException(
+                "The file is not a valid, consistent tabular file. "
+                "Please re-export with a fixed schema (same columns and order on every row)."
+            ) from e
+
+    @staticmethod
+    def read_batches(reader, dataset_id: int, **options):
+        """Streaming variant: delegates to FormatReaderCsv.read_batches
+        with the same error translation as :meth:`read`."""
+        try:
+            yield from FormatRegistry.get_reader(Format.CSV).read_batches(reader, **options)
         except MalformedDatasetException:
             raise
         except Exception as e:
@@ -452,7 +470,7 @@ def _apply_masking_streaming(
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    batches = _iter_decrypted_batches(temp_path, key, columns, normalize_nulls=False)
+    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, normalize_nulls=False)
     return _stream_masked_batches_to_parquet(
         batches,
         lambda batch_df: batch_df.with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns]),
@@ -460,7 +478,7 @@ def _apply_masking_streaming(
     )
 
 
-def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | None" = None) -> str:
+def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | None" = None) -> str:  # noqa: C901
     """
     Consumes a (header, batch_df) generator, applies ``transform`` to each
     data batch, and streams the result to a fresh anonymized Parquet file
@@ -500,6 +518,9 @@ def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | 
             writer = pq.ParquetWriter(output_path, schema)
             writer.write_table(pa.table({name: [] for name in header}, schema=schema))
     except Exception:
+        if writer is not None:
+            writer.close()
+            writer = None
         with contextlib.suppress(OSError):
             os.remove(output_path)
         raise
@@ -514,76 +535,59 @@ def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | 
 
 
 # ── Decrypted batch iterator ─────────────────────────────────────────
-# ponytail: keep csv.reader for streaming decrypted CSV batches.
-# FormatReader.read_batches() (pl.scan_csv) needs a seekable source,
-# but our decrypted stream is a live generator. We decrypt chunk-by-
-# chunk and parse with csv.reader for zero-copy streaming. Revisit
-# when Polars supports truly non-seekable streaming reads or when
-# new formats (Parquet, JSON) are added to the pipeline.
+# ponytail: FormatReaderCsv.read_batches() now handles non-seekable
+# sources via csv.reader, so _iter_decrypted_batches delegates to it
+# instead of using csv.reader directly. The adapter adds error
+# translation. Column validation and null normalization stay here
+# (task-layer business logic, not format concerns).
 
 
 def _iter_decrypted_batches(
     temp_path: str,
     key: bytes,
     columns: list[str],
+    dataset_id: int,
     *,
     normalize_nulls: bool = True,
 ):
     """
-    Streams the decrypted CSV, yielding (header, batch_df) pairs of at most
-    settings.STREAM_BATCH_SIZE rows.
+    Streams the decrypted CSV through FormatReaderCsv.read_batches(),
+    yielding (header, batch_df) pairs of at most settings.STREAM_BATCH_SIZE
+    rows.
 
     batch_df is an all-Utf8 DataFrame. When normalize_nulls is true (the
-    default, used by the dataset-level two-pass path), the target columns' empty
-    strings are mapped to null. Column-level masking passes normalize_nulls=False
-    to keep empty fields as "", matching that path's behaviour.
+    default, used by the dataset-level two-pass path), the target columns'
+    empty strings are mapped to null. Column-level masking passes
+    normalize_nulls=False to keep empty fields as "", matching that path's
+    behaviour.
 
     Plaintext never touches disk: decryption stays in memory.
     """
     norm_cols = columns if normalize_nulls else []
     with open(temp_path, "rb") as f:
         reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
-        text = io.TextIOWrapper(reader, encoding="utf-8", newline="")
-        csv_reader = csv.reader(text)
+        batches = FormatReaderCsvAdapter.read_batches(reader, dataset_id)
 
-        try:
-            header = next(csv_reader)
-        except StopIteration:
-            return
-
-        _validate_columns(header, columns)
-        schema = dict.fromkeys(header, pl.Utf8)
-
-        batch: list[list[str]] = []
+        first = True
+        header = None
         yielded = False
-        for line_no, row in enumerate(csv_reader, start=2):
-            if len(row) != len(header):
-                raise MalformedDatasetException(
-                    f"Row {line_no} has {len(row)} columns, expected {len(header)}. "
-                    "The file is not a valid, consistent CSV."
+        for batch_df in batches:
+            if first:
+                header = batch_df.columns
+                _validate_columns(header, columns)
+                first = False
+            if norm_cols:
+                batch_df = batch_df.with_columns(
+                    [
+                        pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c)
+                        for c in norm_cols
+                    ]
                 )
-            batch.append(row)
-            if len(batch) >= settings.STREAM_BATCH_SIZE:
-                yield header, _build_batch_df(batch, schema, norm_cols)
-                yielded = True
-                batch = []
-
-        if batch:
-            yield header, _build_batch_df(batch, schema, norm_cols)
+            yield header, batch_df
             yielded = True
 
         if not yielded:
             yield header, None
-
-
-def _build_batch_df(batch: list[list[str]], schema: dict, columns: list[str]) -> pl.DataFrame:
-    """Builds a batch DataFrame, mapping the target columns' empty strings to null."""
-    df = pl.DataFrame(batch, schema=schema, orient="row")
-    if columns:
-        df = df.with_columns(
-            [pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c) for c in columns]
-        )
-    return df
 
 
 # ── Two-pass dataset streaming ───────────────────────────────────────
@@ -608,7 +612,7 @@ def _apply_dataset_streaming(
 
     accumulator = strategy.new_stats_accumulator(columns)
     header = None
-    for hdr, batch_df in _iter_decrypted_batches(temp_path, key, columns):
+    for hdr, batch_df in _iter_decrypted_batches(temp_path, key, columns, dataset_id):
         header = hdr
         if batch_df is not None:
             strategy.update_stats(accumulator, batch_df, columns)
@@ -619,7 +623,7 @@ def _apply_dataset_streaming(
     stats = strategy.finalize_stats(accumulator)
 
     return _stream_masked_batches_to_parquet(
-        _iter_decrypted_batches(temp_path, key, columns),
+        _iter_decrypted_batches(temp_path, key, columns, dataset_id),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
         reporter=reporter,
     )
