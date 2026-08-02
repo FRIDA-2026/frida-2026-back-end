@@ -365,7 +365,8 @@ class DatasetService:
 
         # Sanitize title to create a safe filename
         safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
-        filename = f"{safe_title}_{dataset_id}.csv"
+        suffix = canonical_path.suffix  # e.g. .parquet
+        filename = f"{safe_title}_{dataset_id}{suffix}"
         return str(canonical_path), filename
 
     async def preview_dataset(self, dataset_id: int, user: User) -> dict:
@@ -386,15 +387,18 @@ class DatasetService:
 
         fp = str(canonical_path)
 
-        # Fast: read only first 5 rows for the preview table
-        preview_df = pl.read_csv(fp, n_rows=5, infer_schema=True)
+        # Fast: read only first 5 rows for the preview table.
+        suffix = canonical_path.suffix.lower()
+        if suffix == ".parquet":
+            preview_df = pl.read_parquet(fp, n_rows=5)
+            lazy = pl.scan_parquet(fp)
+        else:
+            preview_df = pl.read_csv(fp, n_rows=5, infer_schema=True)
+            lazy = pl.scan_csv(fp, infer_schema=True)
+
         preview_rows = preview_df.to_dicts()
         columns_order = preview_df.columns
         total_columns = len(columns_order)
-
-        # Single lazy scan computes all column stats in one pass.
-        # Per-column .collect() would re-scan the file N times.
-        lazy = pl.scan_csv(fp, infer_schema=True)
 
         all_aggs = [pl.len().alias("__total_rows")]
         for col_name in columns_order:
