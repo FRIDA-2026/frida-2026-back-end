@@ -1,6 +1,7 @@
 import logging
 import os
 import uuid
+from pathlib import Path
 
 import anyio
 from celery import chain
@@ -31,11 +32,15 @@ class AnonymizationService:
         return MaskingRegistry.list_all()
 
     @staticmethod
-    def _validate_csv_file(file) -> None:
-        """Type-only gate: only .csv datasets are accepted."""
+    def _validate_file_extension(file) -> None:
+        """Gate: reject filenames whose extension the FormatRegistry doesn't know."""
+        from app.services.formats.base import _EXTENSION_MAP
+
         filename = getattr(file, "filename", None) or ""
-        if not filename.lower().endswith(".csv"):
-            raise DatasetFileTypeException("Only CSV files are allowed.")
+        suffix = Path(filename).suffix.lower() if filename else ""
+        if suffix not in _EXTENSION_MAP:
+            allowed = ", ".join(sorted(_EXTENSION_MAP.keys()))
+            raise DatasetFileTypeException(f"Unsupported file type '{suffix}'. Allowed: {allowed}.")
 
     def validate_config(self, columns: list[str], algorithm: str, params: dict) -> None:
         if not columns:
@@ -71,7 +76,13 @@ class AnonymizationService:
         on the UPLOADED dataset.
         """
         dataset = await self.dataset_service.get_dataset(dataset_id, user)
-        self._validate_csv_file(file)
+
+        if dataset.status == DatasetStatus.PROCESSED:
+            raise ValidationException(
+                message="Cannot upload to a dataset that has already been processed. Create a new dataset instead."
+            )
+
+        self._validate_file_extension(file)
 
         encryption_token = str(uuid.uuid4())
         key = await generate_and_store_key(encryption_token)
@@ -157,7 +168,7 @@ class AnonymizationService:
                 message="No file provided and dataset is not in UPLOADED status. "
                 "Upload a file first or use POST /datasets/{id}/upload."
             )
-        self._validate_csv_file(file)
+        self._validate_file_extension(file)
 
         encryption_token = str(uuid.uuid4())
         key = await generate_and_store_key(encryption_token)

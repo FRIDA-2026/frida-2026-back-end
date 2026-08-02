@@ -310,18 +310,24 @@ def _run_standalone_anonymization(
     logger.info(f"Started standalone anonymization of dataset {dataset_id} using '{method}'")
     _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=10, stage="anonymizing")
 
-    if not os.path.exists(canonical_path):
-        raise FileNotFoundException(f"Canonical file not found at {canonical_path}")
-
-    config = MaskingConfig(method=method, params=params)
-    strategy_cls = MaskingRegistry.get(config.method)
-    is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
+    output_path = None
 
     try:
         self.update_state(
             state="PROGRESS",
             meta={"stage": "anonymizing", "dataset_id": dataset_id, "method": method, "columns": columns},
         )
+
+        if not os.path.exists(canonical_path):
+            raise FileNotFoundException(f"Canonical file not found at {canonical_path}")
+
+        config = MaskingConfig(method=method, params=params)
+        strategy_cls = MaskingRegistry.get(config.method)
+        is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
+
+        file_size_mb = os.path.getsize(canonical_path) / (1024 * 1024)
+        if is_dataset_level and not issubclass(strategy_cls, StreamableDatasetMaskingStrategy):
+            _check_memory_budget(file_size_mb, method, dataset_id)
 
         df = pl.read_parquet(canonical_path)
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="anonymizing")
@@ -352,11 +358,17 @@ def _run_standalone_anonymization(
 
         generate_certificate_for_dataset(dataset_id)
 
-    except ColumnsNotFoundException:
-        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=f"Columns not found: {columns}")
+    except ColumnsNotFoundException as e:
+        logger.error(f"Dataset {dataset_id}: Columns not found {e!s}")
+        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
+        _safe_remove(output_path, dataset_id)
         raise
-    except Exception:
-        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message="Anonymization failed")
+    except Exception as e:
+        logger.error(f"Dataset {dataset_id}: Unexpected error during standalone anonymization: {e!s}", exc_info=True)
+        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        _reset_dataset_on_failure(dataset_id)
+        _safe_remove(output_path, dataset_id)
         raise
 
 
