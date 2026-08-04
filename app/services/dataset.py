@@ -1,13 +1,16 @@
 import asyncio
+import io
 import logging
 import os
 import re
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
 import anyio
+import polars as pl
 
 from app.core.config import settings
 from app.core.exceptions import (
@@ -26,6 +29,7 @@ from app.repositories.dataset import DatasetRepository
 from app.schemas.common import GenericMessage
 from app.schemas.dataset.response import DatasetGetResponse
 from app.schemas.pagination import PaginatedResponse, QueryOptions
+from app.services.formats.base import ExportFormat, Format, FormatRegistry
 from app.tasks.certificate import issue_deletion_certificate
 
 logger = logging.getLogger(__name__)
@@ -340,10 +344,15 @@ class DatasetService:
 
         return GenericMessage(message="Dataset and all associated files have been permanently deleted.")
 
-    async def download_dataset(self, dataset_id: int, user: User) -> tuple[str, str]:
+    async def download_dataset(
+        self, dataset_id: int, user: User, format: ExportFormat = ExportFormat.CSV
+    ) -> tuple[Iterator[bytes], str, str]:
         """
-        Prepare a dataset file for download.
-        Returns a tuple of (canonical_path, filename).
+        Prepare a streamed, converted dataset for download.
+        Returns a tuple of (chunks, filename, media_type). ``chunks`` reads
+        the canonical Parquet file in bounded batches and converts each
+        batch to the requested format, so the full dataset is never
+        materialized in memory at once.
 
         Users can only download datasets that have been processed (canonical_path is set).
         Any authenticated user can download any dataset.
@@ -363,11 +372,26 @@ class DatasetService:
                 "The dataset file is no longer available. It may have been deleted or corrupted."
             )
 
+        reader = FormatRegistry.get_reader(Format.PARQUET)
+        writer = FormatRegistry.get_writer(Format(format.value))
+        fp = str(canonical_path)
+
+        def generate_chunks() -> Iterator[bytes]:
+            # include_header=first is CSV-specific (via write_csv's own kwarg,
+            # forwarded through FormatWriter.write's **options); a future
+            # non-line-oriented export format (e.g. xlsx) would need its own
+            # incremental-write strategy here, not this one.
+            first = True
+            for batch in reader.read_batches(fp):
+                buffer = io.BytesIO()
+                writer.write(batch, buffer, include_header=first)
+                first = False
+                yield buffer.getvalue()
+
         # Sanitize title to create a safe filename
         safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
-        suffix = canonical_path.suffix  # e.g. .parquet
-        filename = f"{safe_title}_{dataset_id}{suffix}"
-        return str(canonical_path), filename
+        filename = f"{safe_title}_{dataset_id}.{format.value.lower()}"
+        return generate_chunks(), filename, writer.media_type
 
     async def preview_dataset(self, dataset_id: int, user: User) -> dict:
         """
@@ -383,18 +407,13 @@ class DatasetService:
         if not canonical_path.exists():
             raise DatasetValidationException("The dataset file is no longer available.")
 
-        import polars as pl
-
         fp = str(canonical_path)
 
         # Fast: read only first 5 rows for the preview table.
-        suffix = canonical_path.suffix.lower()
-        if suffix == ".parquet":
-            preview_df = pl.read_parquet(fp, n_rows=5)
-            lazy = pl.scan_parquet(fp)
-        else:
-            preview_df = pl.read_csv(fp, n_rows=5, infer_schema=True)
-            lazy = pl.scan_csv(fp, infer_schema=True)
+        preview_df = FormatRegistry.get_reader(Format.PARQUET).read(fp, n_rows=5)
+        # FormatReader has no lazy-scan method (only read/read_batches), so the
+        # full-file aggregation below stays a direct Polars call.
+        lazy = pl.scan_parquet(fp)
 
         preview_rows = preview_df.to_dicts()
         columns_order = preview_df.columns
