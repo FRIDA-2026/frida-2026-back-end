@@ -332,9 +332,7 @@ class TestDatasetDownloadAPI:
         assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_download_dataset_api_invalid_format_returns_422(
-        self, client: AsyncClient, auth_headers, test_user
-    ):
+    async def test_download_dataset_api_invalid_format_returns_422(self, client: AsyncClient, auth_headers, test_user):
         """Test: GET /datasets/{id}/download?format=xyz - not a valid Format value at all"""
         async with async_session_test() as session:
             dataset = Dataset(
