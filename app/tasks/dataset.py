@@ -111,7 +111,7 @@ def process_dataset_task(
             # Two-phase pipeline: decrypt full file, write raw canonical Parquet.
             _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="converting")
             _check_memory_budget(file_size_mb, "upload", dataset_id)
-            canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id)
+            canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id, fmt)
             _set_dataset_uploaded(dataset_id, canonical_path)
             destroy_key_sync(encryption_token)
             _safe_remove(temp_path, dataset_id)
@@ -211,6 +211,7 @@ def anonymize_and_persist_task(
         is_dataset_level = issubclass(strategy_cls, DatasetMaskingStrategy)
         is_streamable_dataset = issubclass(strategy_cls, StreamableDatasetMaskingStrategy)
         file_size_mb = process_result.get("file_size_mb", 0)
+        fmt = Format(process_result["format"])
 
         if is_dataset_level and not is_streamable_dataset:
             _check_memory_budget(file_size_mb, method, dataset_id)
@@ -234,17 +235,17 @@ def anonymize_and_persist_task(
         if is_large and is_streamable_dataset:
             logger.info(f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_dataset_streaming(
-                temp_path, key, columns, config, dataset_id, reporter=make_reporter()
+                temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter()
             )
         elif is_large and not is_dataset_level:
             logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_masking_streaming(
-                temp_path, key, columns, config, dataset_id, reporter=make_reporter()
+                temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter()
             )
         else:
             with open(temp_path, "rb") as f:
                 reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
-                df = FormatReaderCsvAdapter.read(reader, dataset_id)
+                df = FormatReaderAdapter.read(reader, fmt, dataset_id)
 
             if is_dataset_level:
                 strategy = strategy_cls(**config.params)
@@ -373,11 +374,11 @@ def _run_standalone_anonymization(
         raise
 
 
-def _decrypt_and_write_raw_parquet(temp_path: str, key: bytes, dataset_id: int) -> str:
+def _decrypt_and_write_raw_parquet(temp_path: str, key: bytes, dataset_id: int, fmt: Format) -> str:
     """Fully decrypt an .enc file, read via FormatReader, write as raw Parquet."""
     with open(temp_path, "rb") as f:
         reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
-        df = FormatReaderCsvAdapter.read(reader, dataset_id)
+        df = FormatReaderAdapter.read(reader, fmt, dataset_id)
 
     canonical_path = _build_output_path("canonical")
     df.write_parquet(canonical_path)
@@ -398,23 +399,33 @@ def _set_dataset_uploaded(dataset_id: int, canonical_path: str) -> None:
 
 # ── FormatReader integration ──────────────────────────────────────────
 
+# Per-format options for the full (non-sniff) read, applied on top of
+# whatever the caller passes explicitly. CSV needs all-Utf8 forced so small
+# (eager) files match the streaming path's schema -- without this Polars
+# infers types and drops leading zeros (e.g. zip code "00501" -> 501).
+# Parquet already carries its own typed schema, so no override applies there.
+_FULL_READ_OPTIONS: dict[Format, dict] = {
+    Format.CSV: {"infer_schema_length": 0},
+}
 
-class FormatReaderCsvAdapter:
-    """Thin adapter: reads a Polars DataFrame from a decrypted CSV stream using
-    the registered FormatReaderCsv, catching Polars errors as domain exceptions.
 
-    Kept separate from ``FormatReaderCsv`` because it adds the error
-    translation that the task layer needs. Once more formats are wired in,
-    this can be generalised to dispatch on the detected format.
+class FormatReaderAdapter:
+    """Thin adapter: reads a Polars DataFrame from a decrypted stream using
+    the registered FormatReader for ``fmt``, catching reader errors as
+    domain exceptions.
+
+    Kept separate from the FormatReader implementations because it adds the
+    error translation and per-format read options the task layer needs.
+    ``fmt`` must be the format already detected for this upload (see
+    ``FormatReader.detect()`` in ``process_dataset_task``) -- never hardcode
+    a format here. A file read as the wrong format doesn't reliably raise:
+    it can silently parse as empty/garbage instead of failing loudly.
     """
 
     @staticmethod
-    def read(reader, dataset_id: int, **options) -> pl.DataFrame:
+    def read(reader, fmt: Format, dataset_id: int, **options) -> pl.DataFrame:
         try:
-            # ponytail: force all-Utf8 so small files match the streaming
-            # path's schema. Without this Polars infers types and drops
-            # leading zeros (e.g. zip code "00501" → 501).
-            return FormatRegistry.get_reader(Format.CSV).read(reader, infer_schema_length=0, **options)
+            return FormatRegistry.get_reader(fmt).read(reader, **_FULL_READ_OPTIONS.get(fmt, {}), **options)
         except MalformedDatasetException:
             raise
         except Exception as e:
@@ -425,11 +436,11 @@ class FormatReaderCsvAdapter:
             ) from e
 
     @staticmethod
-    def read_batches(reader, dataset_id: int, **options):
-        """Streaming variant: delegates to FormatReaderCsv.read_batches
-        with the same error translation as :meth:`read`."""
+    def read_batches(reader, fmt: Format, dataset_id: int, **options):
+        """Streaming variant: delegates to the registered reader's
+        read_batches with the same error translation as :meth:`read`."""
         try:
-            yield from FormatRegistry.get_reader(Format.CSV).read_batches(reader, **options)
+            yield from FormatRegistry.get_reader(fmt).read_batches(reader, **_FULL_READ_OPTIONS.get(fmt, {}), **options)
         except MalformedDatasetException:
             raise
         except Exception as e:
@@ -464,13 +475,14 @@ def _apply_masking_streaming(
     columns: list[str],
     config: MaskingConfig,
     dataset_id: int,
+    fmt: Format,
     reporter: "callable | None" = None,
 ) -> str:
     """Column-level strategy, streamed batch-by-batch → Parquet output."""
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, normalize_nulls=False)
+    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt, normalize_nulls=False)
     return _stream_masked_batches_to_parquet(
         batches,
         lambda batch_df: batch_df.with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns]),
@@ -535,11 +547,12 @@ def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | 
 
 
 # ── Decrypted batch iterator ─────────────────────────────────────────
-# ponytail: FormatReaderCsv.read_batches() now handles non-seekable
-# sources via csv.reader, so _iter_decrypted_batches delegates to it
-# instead of using csv.reader directly. The adapter adds error
-# translation. Column validation and null normalization stay here
-# (task-layer business logic, not format concerns).
+# ponytail: the registered FormatReader's read_batches() handles non-seekable
+# sources via csv.reader (for CSV) or the format's own streaming path, so
+# _iter_decrypted_batches delegates to FormatReaderAdapter instead of using
+# csv.reader directly. The adapter adds error translation. Column validation
+# and null normalization stay here (task-layer business logic, not format
+# concerns).
 
 
 def _iter_decrypted_batches(
@@ -547,13 +560,14 @@ def _iter_decrypted_batches(
     key: bytes,
     columns: list[str],
     dataset_id: int,
+    fmt: Format,
     *,
     normalize_nulls: bool = True,
 ):
     """
-    Streams the decrypted CSV through FormatReaderCsv.read_batches(),
-    yielding (header, batch_df) pairs of at most settings.STREAM_BATCH_SIZE
-    rows.
+    Streams the decrypted upload through the registered FormatReader for
+    ``fmt``, yielding (header, batch_df) pairs of at most
+    settings.STREAM_BATCH_SIZE rows.
 
     batch_df is an all-Utf8 DataFrame. When normalize_nulls is true (the
     default, used by the dataset-level two-pass path), the target columns'
@@ -566,7 +580,7 @@ def _iter_decrypted_batches(
     norm_cols = columns if normalize_nulls else []
     with open(temp_path, "rb") as f:
         reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
-        batches = FormatReaderCsvAdapter.read_batches(reader, dataset_id)
+        batches = FormatReaderAdapter.read_batches(reader, fmt, dataset_id)
 
         first = True
         header = None
@@ -599,6 +613,7 @@ def _apply_dataset_streaming(
     columns: list[str],
     config: MaskingConfig,
     dataset_id: int,
+    fmt: Format,
     reporter: "callable | None" = None,
 ) -> str:
     """
@@ -612,7 +627,7 @@ def _apply_dataset_streaming(
 
     accumulator = strategy.new_stats_accumulator(columns)
     header = None
-    for hdr, batch_df in _iter_decrypted_batches(temp_path, key, columns, dataset_id):
+    for hdr, batch_df in _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt):
         header = hdr
         if batch_df is not None:
             strategy.update_stats(accumulator, batch_df, columns)
@@ -623,7 +638,7 @@ def _apply_dataset_streaming(
     stats = strategy.finalize_stats(accumulator)
 
     return _stream_masked_batches_to_parquet(
-        _iter_decrypted_batches(temp_path, key, columns, dataset_id),
+        _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
         reporter=reporter,
     )
