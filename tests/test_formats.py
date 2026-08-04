@@ -1,7 +1,7 @@
 """
 Unit tests for the format detection/reader/writer interfaces in
 app.services.formats. Covers detect() priority order and its edge cases,
-plus the CSV adapters that prove the interface out end to end.
+plus the CSV and Parquet adapters that prove the interface out end to end.
 """
 
 import io
@@ -13,6 +13,7 @@ import pytest
 from app.core.exceptions import DatasetFileTypeException, MalformedDatasetException
 from app.services.formats.base import Format, FormatReader, FormatRegistry
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
+from app.services.formats.parquet import FormatReaderParquet
 
 # ── detect(): override ──────────────────────────────────────────────
 
@@ -207,3 +208,49 @@ def test_format_writer_csv_round_trips_through_format_reader_csv(tmp_path):
     result = FormatReaderCsv().read(str(path))
 
     assert result.to_dicts() == df.to_dicts()
+
+
+# ── FormatReaderParquet ───────────────────────────────────────────────
+
+
+def test_registry_returns_parquet_reader():
+    assert isinstance(FormatRegistry.get_reader(Format.PARQUET), FormatReaderParquet)
+
+
+def test_format_reader_parquet_reads_existing_parquet_file(tmp_path):
+    df = pl.DataFrame({"name": ["Alice", "Bob"], "age": [30, 40]})
+    path = tmp_path / "dataset.parquet"
+    df.write_parquet(path)
+
+    result = FormatReaderParquet().read(str(path))
+
+    assert result.to_dicts() == df.to_dicts()
+
+
+def test_format_reader_parquet_read_batches_streams_all_rows_in_bounded_chunks(tmp_path):
+    df = pl.DataFrame({"n": list(range(10))})
+    path = tmp_path / "dataset.parquet"
+    df.write_parquet(path)
+
+    batches = list(FormatReaderParquet().read_batches(str(path), batch_size=3))
+
+    assert len(batches) > 1
+    assert all(b.height <= 3 for b in batches)
+    total = pl.concat(batches)
+    assert total["n"].to_list() == list(range(10))
+
+
+def test_format_reader_parquet_read_batches_on_empty_file_still_yields_schema(tmp_path):
+    """Regression test for a real gap found during implementation: Polars'
+    collect_batches() yields zero batches for a 0-row file, which would
+    silently drop the header when streaming an empty dataset to CSV. The
+    reader must still yield one empty-but-schema-carrying frame."""
+    df = pl.DataFrame({"a": [], "b": []}, schema={"a": pl.Int64, "b": pl.Utf8})
+    path = tmp_path / "empty.parquet"
+    df.write_parquet(path)
+
+    batches = list(FormatReaderParquet().read_batches(str(path)))
+
+    assert len(batches) == 1
+    assert batches[0].height == 0
+    assert batches[0].columns == ["a", "b"]

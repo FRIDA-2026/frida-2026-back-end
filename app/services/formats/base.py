@@ -3,7 +3,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, ClassVar
 
 import polars as pl
 
@@ -22,6 +22,18 @@ class Format(StrEnum):
     JSON = "json"
     PARQUET = "parquet"
     SQLITE = "sqlite"
+
+
+class ExportFormat(StrEnum):
+    """Formats the API will convert a canonical dataset into on download.
+
+    Deliberately narrower than ``Format``: every member here must have a
+    registered writer. ``Format`` also covers ingestion-only formats (e.g.
+    xlsx, sqlite) that aren't valid export targets, so it isn't fit to be
+    the public contract for the download endpoint's ``?format=`` param.
+    """
+
+    CSV = "csv"
 
 
 _EXTENSION_MAP: dict[str, Format] = {
@@ -147,6 +159,8 @@ class FormatReader(ABC):
 
 class FormatWriter(ABC):
     """Persists a Polars DataFrame to a destination, regardless of format."""
+
+    media_type: ClassVar[str]  # e.g. "text/csv"
 
     @abstractmethod
     def write(self, df: pl.DataFrame, destination: Source, **options: Any) -> None:
