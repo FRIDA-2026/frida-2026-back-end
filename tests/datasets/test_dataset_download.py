@@ -5,14 +5,16 @@ Following the existing test structure from test_datasets_complete.py
 
 import os
 import tempfile
-from pathlib import Path
+from unittest.mock import patch
 
+import polars as pl
 import pytest
 from httpx import AsyncClient
 
 from app.core.config import settings
 from app.core.exceptions import DatasetValidationException, EntityNotFoundException
 from app.models.dataset import Dataset, DatasetStatus
+from app.services.formats.parquet import FormatReaderParquet
 from tests.conftest import FIXTURES_DIR, async_session_test, make_dataset_service
 
 
@@ -23,7 +25,8 @@ class TestDatasetDownloadService:
     async def test_download_dataset_success(self, test_user):
         """Test: Download a processed dataset successfully"""
         async with async_session_test() as session:
-            # Create a processed dataset with canonical_path
+            # Points at the committed Parquet fixture directly: download is
+            # read-only, so no temp file/cleanup is needed.
             dataset = Dataset(
                 title="Download Test Dataset",
                 abstract="Abstract.",
@@ -34,23 +37,58 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                canonical_path="/tmp/test_download.csv",
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
             )
             session.add(dataset)
             await session.commit()
             await session.refresh(dataset)
 
-            from unittest.mock import patch
+            service = make_dataset_service(session)
 
-            with patch("pathlib.Path.exists", return_value=True):
-                service = make_dataset_service(session)
+            chunks, filename, media_type = await service.download_dataset(dataset.id, test_user)
+            content = b"".join(chunks)
 
-                canonical_path, filename = await service.download_dataset(dataset.id, test_user)
-                expected_path = "/tmp/test_download.csv"
+            assert media_type == "text/csv"
+            assert "Download_Test_Dataset" in filename
+            assert filename.endswith(".csv")
+            assert b"id,name,email,age,city" in content
 
-                assert Path(canonical_path) == Path(expected_path)
-                assert "Download_Test_Dataset" in filename
-                assert filename.endswith(".csv")
+    @pytest.mark.asyncio
+    async def test_download_dataset_does_not_fully_materialize_dataset(self, test_user):
+        """
+        Regression test: download must stream the canonical Parquet through
+        FormatReaderParquet.read_batches() in bounded chunks, never through
+        .read() (which would load the entire dataset into memory before a
+        single byte of the response goes out). If a future change reverts
+        to eager loading, this test fails immediately.
+        """
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="Streaming Regression Test",
+                abstract="Abstract.",
+                description="Desc",
+                keywords=["a", "b", "c"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+
+            service = make_dataset_service(session)
+
+            with patch.object(
+                FormatReaderParquet,
+                "read",
+                side_effect=AssertionError("download_dataset must not fully materialize via .read()"),
+            ):
+                chunks, _filename, _media_type = await service.download_dataset(dataset.id, test_user)
+                content = b"".join(chunks)
+
+            assert b"id,name,email,age,city" in content
 
     @pytest.mark.asyncio
     async def test_download_dataset_not_processed(self, test_user):
@@ -181,21 +219,18 @@ class TestDatasetDownloadService:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                canonical_path="/tmp/test.csv",
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
             )
             session.add(dataset)
             await session.commit()
 
-            from unittest.mock import patch
+            service = make_dataset_service(session)
 
-            with patch("pathlib.Path.exists", return_value=True):
-                service = make_dataset_service(session)
+            _content, filename, _media_type = await service.download_dataset(dataset.id, test_user)
 
-                _canonical_path, filename = await service.download_dataset(dataset.id, test_user)
-
-                assert " " not in filename
-                assert "_" in filename
-                assert filename == f"Dataset_With_Multiple_Spaces_{dataset.id}.csv"
+            assert " " not in filename
+            assert "_" in filename
+            assert filename == f"Dataset_With_Multiple_Spaces_{dataset.id}.csv"
 
 
 class TestDatasetDownloadAPI:
@@ -213,8 +248,8 @@ class TestDatasetDownloadAPI:
     async def test_download_dataset_api_success(self, client: AsyncClient, auth_headers, test_user):
         """Test: GET /datasets/{id}/download - successful download"""
         async with async_session_test() as session:
-            # Points at the committed fixture directly: download is read-only,
-            # so no temp file/cleanup is needed.
+            # Points at the committed Parquet fixture directly: download is
+            # read-only, so no temp file/cleanup is needed.
             dataset = Dataset(
                 title="Download Success Test",
                 abstract="Abstract.",
@@ -225,7 +260,7 @@ class TestDatasetDownloadAPI:
                 uploaded_by_user_id=test_user.id,
                 is_deleted=False,
                 status=DatasetStatus.PROCESSED.value,
-                canonical_path=str(FIXTURES_DIR / "sample.csv"),
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
             )
             session.add(dataset)
             await session.commit()
@@ -235,7 +270,92 @@ class TestDatasetDownloadAPI:
 
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/csv")
+        expected_disposition = f'attachment; filename="Download_Success_Test_{dataset_id}.csv"'
+        assert response.headers["content-disposition"] == expected_disposition
         assert b"id,name,email,age,city" in response.content
+
+    @pytest.mark.asyncio
+    async def test_download_dataset_api_explicit_csv_format(self, client: AsyncClient, auth_headers, test_user):
+        """Test: GET /datasets/{id}/download?format=csv - explicit format matches the default"""
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="Explicit Format Test",
+                abstract="Abstract.",
+                description="Desc",
+                keywords=["a", "b", "c"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+            dataset_id = dataset.id
+
+        response = await client.get(
+            f"{settings.API_V1_STR}/datasets/{dataset_id}/download?format=csv", headers=auth_headers
+        )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/csv")
+        assert b"id,name,email,age,city" in response.content
+
+    @pytest.mark.asyncio
+    async def test_download_dataset_api_ingestion_only_format_returns_422(
+        self, client: AsyncClient, auth_headers, test_user
+    ):
+        """Test: GET /datasets/{id}/download?format=parquet - a real ingestion-side Format,
+        but not a member of the export-only ExportFormat contract this endpoint accepts."""
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="Unsupported Format Test",
+                abstract="Abstract.",
+                description="Desc",
+                keywords=["a", "b", "c"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+            dataset_id = dataset.id
+
+        response = await client.get(
+            f"{settings.API_V1_STR}/datasets/{dataset_id}/download?format=parquet", headers=auth_headers
+        )
+
+        assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_download_dataset_api_invalid_format_returns_422(self, client: AsyncClient, auth_headers, test_user):
+        """Test: GET /datasets/{id}/download?format=xyz - not a valid Format value at all"""
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="Invalid Format Test",
+                abstract="Abstract.",
+                description="Desc",
+                keywords=["a", "b", "c"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+            dataset_id = dataset.id
+
+        response = await client.get(
+            f"{settings.API_V1_STR}/datasets/{dataset_id}/download?format=xyz", headers=auth_headers
+        )
+
+        assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_download_dataset_api_metadata_only(self, client: AsyncClient, auth_headers, test_user):
@@ -416,11 +536,11 @@ class TestDatasetDownloadIntegration:
         response = await client.get(f"{settings.API_V1_STR}/datasets/{dataset_id}/download", headers=auth_headers)
         assert response.status_code == 400
 
-        # 3. Update status to processed, pointing at the committed fixture directly
+        # 3. Update status to processed, pointing at the committed Parquet fixture directly
         async with async_session_test() as session:
             dataset = await session.get(Dataset, dataset_id)
             dataset.status = DatasetStatus.PROCESSED.value
-            dataset.canonical_path = str(FIXTURES_DIR / "sample.csv")
+            dataset.canonical_path = str(FIXTURES_DIR / "sample.parquet")
             await session.commit()
 
         # 4. Now download should succeed
@@ -437,11 +557,11 @@ class TestDatasetDownloadIntegration:
         temp_files = []
 
         for i in range(3):
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-                f.write(f"dataset{i}_col1,dataset{i}_col2\n")
-                f.write(f"dataset{i}_val1,dataset{i}_val2\n")
+            df = pl.DataFrame({f"dataset{i}_col1": [f"dataset{i}_val1"], f"dataset{i}_col2": [f"dataset{i}_val2"]})
+            with tempfile.NamedTemporaryFile(suffix=".parquet", delete=False) as f:
                 temp_file_path = f.name
-                temp_files.append(temp_file_path)
+            df.write_parquet(temp_file_path)
+            temp_files.append(temp_file_path)
 
         try:
             async with async_session_test() as session:

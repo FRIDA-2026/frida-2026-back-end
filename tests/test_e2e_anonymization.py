@@ -1,5 +1,6 @@
 import contextlib
 import glob
+import io
 import os
 import shutil
 from pathlib import Path
@@ -218,3 +219,41 @@ async def test_e2e_anonymize_csv_proportional(e2e_client, celery_eager_mode, enc
 
     # The file lives under the processed datasets directory.
     assert str(output_path).startswith(str(settings.PROCESSED_DIR))
+
+
+@pytest.mark.asyncio
+async def test_e2e_upload_parquet_produces_correct_canonical_content(e2e_client, celery_eager_mode, encryption_keys):
+    """
+    Regression test: uploading a real .parquet file through the two-phase
+    pipeline's /upload endpoint must produce a canonical file containing the
+    actual uploaded data, not corrupted or empty content.
+
+    Before the FormatReaderAdapter fix, the full read inside
+    _decrypt_and_write_raw_parquet was hardcoded to Format.CSV regardless of
+    the format FormatReader.detect() actually found. A real Parquet upload
+    was silently misread as garbled CSV text: the task still reported
+    SUCCESS with a plausible-looking column list (taken from an earlier,
+    separate sniff-buffer read that *did* use the correct reader), while the
+    canonical Parquet file itself ended up with 0 rows and nonsense columns.
+    """
+    client, async_session_factory = e2e_client
+    user, dataset = await _create_user_and_dataset(async_session_factory)
+    token = create_access_token(subject=str(user.id), role=user.role.value)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    original_df = pl.DataFrame({"email": ["a@example.com", "b@example.com"], "name": ["Alice", "Bob"]})
+    buf = io.BytesIO()
+    original_df.write_parquet(buf)
+    files = {"file": ("upload.parquet", buf.getvalue(), "application/octet-stream")}
+
+    response = await client.post(f"/api/v1/anonymization/{dataset.id}/upload", headers=headers, files=files)
+    assert response.status_code == 200
+
+    async with async_session_factory() as session:
+        updated = await session.get(Dataset, dataset.id)
+        assert updated.status == DatasetStatus.UPLOADED
+        canonical_path = updated.canonical_path
+
+    assert Path(canonical_path).exists()
+    result = pl.read_parquet(canonical_path)
+    assert result.to_dicts() == original_df.to_dicts()

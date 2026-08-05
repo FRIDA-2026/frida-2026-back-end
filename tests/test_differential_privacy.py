@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from app.core.config import settings
 from app.core.encryption import encrypt_chunk
 from app.schemas.anonymization import MaskingConfig
+from app.services.formats.base import Format
 from app.services.strategies.base import MaskingRegistry
 from app.services.strategies.differential_privacy import (
     DifferentialPrivacyMasking,
@@ -608,7 +609,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         )
 
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
-        output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1)
+        output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1, Format.CSV)
 
         result = pl.read_parquet(output_path)
 
@@ -644,7 +645,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
             method="differential_privacy",
             params={"epsilon": 0.5, "bounds": {"age": [0, 100]}},
         )
-        output_path = _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
+        output_path = _apply_dataset_streaming(enc_path, key, ["age"], config, 1, Format.CSV)
 
         result = pl.read_parquet(output_path)
         ages = result["age"].to_list()
@@ -666,7 +667,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         )
 
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
-        output_path = _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
+        output_path = _apply_dataset_streaming(enc_path, key, ["age"], config, 1, Format.CSV)
 
         result = pl.read_parquet(output_path)
         ages = result["age"].to_list()
@@ -684,7 +685,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         _encrypt_csv_to_file(enc_path, "name,age,city\n", key)
 
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
-        output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1)
+        output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1, Format.CSV)
 
         result = pl.read_parquet(output_path)
         assert result.columns == ["name", "age", "city"]
@@ -701,7 +702,7 @@ class TestDifferentialPrivacyStreamingEndToEnd:
 
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
         with pytest.raises(MalformedDatasetException):
-            _apply_dataset_streaming(enc_path, key, ["age"], config, 1)
+            _apply_dataset_streaming(enc_path, key, ["age"], config, 1, Format.CSV)
 
 
 class TestStreamWriterCleanup:

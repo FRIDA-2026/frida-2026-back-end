@@ -1,5 +1,5 @@
-from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Query
+from fastapi.responses import StreamingResponse
 
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.form_data import UpdateImageDep, ValidatedImage
@@ -14,6 +14,7 @@ from app.schemas.dataset.response import (
     DatasetUploadImageResponse,
 )
 from app.schemas.pagination import PaginatedResponse
+from app.services.formats.base import ExportFormat
 
 router = APIRouter()
 
@@ -120,14 +121,24 @@ async def delete_dataset(
 
 
 @router.get("/{dataset_id}/download", summary="Download a processed dataset")
-async def download_dataset(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
+async def download_dataset(
+    current_user: CurrentUser,
+    dataset_id: int,
+    dataset_service: DatasetServiceDep,
+    format: ExportFormat = Query(ExportFormat.CSV, description="Export format for the download"),
+):
     """
-    Downloads a processed dataset as a CSV file.
+    Downloads a processed dataset in the specified format, streamed and
+    converted on-the-fly from the canonical Parquet file.
     The dataset must have been processed before it can be downloaded.
     Any authenticated user can download any dataset.
     """
-    canonical_path, filename = await dataset_service.download_dataset(dataset_id, current_user)
-    return FileResponse(path=canonical_path, media_type="text/csv", filename=filename)
+    chunks, filename, media_type = await dataset_service.download_dataset(dataset_id, current_user, format)
+    return StreamingResponse(
+        chunks,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/{dataset_id}/preview", response_model=DatasetPreviewResponse, summary="Preview dataset contents")

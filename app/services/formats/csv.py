@@ -71,5 +71,10 @@ class FormatReaderCsv(FormatReader):
 
 @register_writer(Format.CSV)
 class FormatWriterCsv(FormatWriter):
+    media_type = "text/csv"
+
     def write(self, df: pl.DataFrame, destination: Source, **options: Any) -> None:
         df.write_csv(destination, **options)
+
+    def write_batch(self, df: pl.DataFrame, destination: Source, *, is_first_batch: bool) -> None:
+        df.write_csv(destination, include_header=is_first_batch)
