@@ -589,3 +589,123 @@ async def test_pipeline_resets_status_on_failure(task_sync_db):
     with task_sync_db() as db:
         updated = db.get(Dataset, dataset_id)
         assert updated.status == DatasetStatus.METADATA_ONLY
+
+
+@pytest.mark.asyncio
+async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
+    """
+    Contract requirement:
+    Two-phase pipeline moves status from METADATA_ONLY -> UPLOADED (standalone upload)
+    and UPLOADED -> PROCESSED (standalone anonymize).
+    """
+    from app.models.dataset import Dataset, DatasetStatus
+    from app.tasks.dataset import _set_dataset_uploaded, _update_canonical_path_and_algorithm
+
+    with task_sync_db() as db:
+        ds = Dataset(
+            title="Two Phase Contract Test",
+            abstract="Testing status transition contract",
+            description="Detailed description for status test",
+            keywords=["test", "status", "contract"],
+            keywords_number=3,
+            owners_number=0,
+            status=DatasetStatus.METADATA_ONLY,
+        )
+        db.add(ds)
+        db.commit()
+        ds_id = ds.id
+
+    raw_parquet_path = str(tmp_path / "raw_canonical.parquet")
+    Path(raw_parquet_path).write_bytes(b"PAR1_RAW")
+    _set_dataset_uploaded(ds_id, raw_parquet_path)
+
+    with task_sync_db() as db:
+        updated = db.get(Dataset, ds_id)
+        assert updated.status == DatasetStatus.UPLOADED
+        assert updated.canonical_path == raw_parquet_path
+
+    anonymized_parquet_path = str(tmp_path / "anonymized.parquet")
+    Path(anonymized_parquet_path).write_bytes(b"PAR1_ANON")
+    _update_canonical_path_and_algorithm(ds_id, anonymized_parquet_path, algorithm="proportional")
+
+    with task_sync_db() as db:
+        updated = db.get(Dataset, ds_id)
+        assert updated.status == DatasetStatus.PROCESSED
+        assert updated.canonical_path == anonymized_parquet_path
+
+
+@pytest.mark.xfail(
+    reason="Card 2.1 WIP: Header-only parquet download streaming pending Card 2.1 implementation",
+    strict=False,
+)
+@pytest.mark.asyncio
+async def test_header_only_parquet_downloads_as_csv_header(tmp_path, test_user, db_dataset):
+    """
+    Contract requirement:
+    Downloading a 0-row canonical Parquet file (header-only) streams a valid CSV 
+    containing the column header line.
+    """
+    empty_df = pl.DataFrame(schema={"col_a": pl.Utf8, "col_b": pl.Int64})
+    parquet_path = tmp_path / "empty_schema.parquet"
+    empty_df.write_parquet(parquet_path)
+
+    from tests.conftest import async_session_test
+    async with async_session_test() as session:
+        session.add(db_dataset)
+        db_dataset.canonical_path = str(parquet_path)
+        db_dataset.status = DatasetStatus.PROCESSED
+        await session.commit()
+
+        service = DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
+        chunks, _filename, media_type = await service.download_dataset(db_dataset.id, test_user)
+        content = b"".join(chunks)
+
+    assert media_type == "text/csv"
+    assert b"col_a,col_b" in content
+
+
+@pytest.mark.asyncio
+async def test_csv_read_forces_string_schema_contract(tmp_path):
+    """
+    Contract requirement:
+    FormatReaderCsv / FormatReaderAdapter forces string inference (_FULL_READ_OPTIONS)
+    so leading zeros in codes (e.g. zip code '00501') are preserved.
+    """
+    csv_file = tmp_path / "codes.csv"
+    csv_file.write_text("zip_code,id\n00501,100\n00123,200\n")
+
+    reader = FormatRegistry.get_reader(Format.CSV)
+    df = reader.read(str(csv_file), infer_schema_length=0)
+
+    assert df["zip_code"].to_list() == ["00501", "00123"]
+
+
+@pytest.mark.xfail(
+    reason="Card 2.1 WIP: ExportFormat validation on download endpoint pending Card 2.1 implementation",
+    strict=False,
+)
+@pytest.mark.asyncio
+async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_dataset, normal_user_token_headers):
+    """
+    Contract requirement:
+    GET /api/v1/datasets/{id}/download?format=parquet returns 422 
+    because ExportFormat accepts only valid export formats (e.g. csv).
+    """
+    dummy_parquet = tmp_path / "fake.parquet"
+    dummy_parquet.write_bytes(b"PAR1_TEST")
+
+    from tests.conftest import async_session_test
+    async with async_session_test() as session:
+        session.add(db_dataset)
+        db_dataset.canonical_path = str(dummy_parquet)
+        db_dataset.status = DatasetStatus.PROCESSED
+        await session.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(
+            f"/api/v1/datasets/{db_dataset.id}/download?format=parquet",
+            headers=normal_user_token_headers,
+        )
+
+    assert response.status_code == 422
+
