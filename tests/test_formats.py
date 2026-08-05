@@ -207,3 +207,101 @@ def test_format_writer_csv_round_trips_through_format_reader_csv(tmp_path):
     result = FormatReaderCsv().read(str(path))
 
     assert result.to_dicts() == df.to_dicts()
+
+
+# ── FormatReaderExcel / FormatWriterExcel ────────────────────────────
+
+from app.core.exceptions import DatasetValidationException
+from app.services.formats.excel import (
+    FormatReaderExcel,
+    FormatWriterExcel,
+    _MERGED_CELLS_ERROR,
+    _PASSWORD_ERROR,
+    _SHEET_NOT_FOUND_ERROR,
+)
+from tests.conftest import FIXTURES_DIR
+import openpyxl
+from polars.testing import assert_frame_equal
+
+
+def test_format_reader_excel_read_empty_sheet():
+    """EDGE CASE: An empty worksheet should return an empty DataFrame."""
+    reader = FormatReaderExcel()
+    df = reader.read(str(FIXTURES_DIR / "empty.xlsx"))
+    assert df.is_empty()
+
+
+def test_format_reader_excel_rejects_merged_cells(tmp_path: Path):
+    """EDGE CASE: Merged cells should raise DatasetValidationException."""
+    file_path = tmp_path / "merged.xlsx"
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.merge_cells("A1:B2")
+    wb.save(file_path)
+
+    reader = FormatReaderExcel()
+    with pytest.raises(DatasetValidationException, match=_MERGED_CELLS_ERROR):
+        reader.read(str(file_path))
+
+
+def test_format_reader_excel_rejects_password_protected(tmp_path: Path):
+    """EDGE CASE: A non-ZIP file (simulating password/XLS legacy file) should raise a friendly error."""
+    file_path = tmp_path / "fake_protected.xlsx"
+    file_path.write_bytes(b"not a real excel zip file")
+
+    reader = FormatReaderExcel()
+    with pytest.raises(DatasetValidationException, match="Cannot read this Excel file"):
+        reader.read(str(file_path))
+
+
+def test_format_reader_excel_raises_sheet_not_found(tmp_path: Path):
+    """Ensures a clear error is raised when the user requests a sheet that does not exist."""
+    file_path = tmp_path / "normal.xlsx"
+    wb = openpyxl.Workbook()
+    wb.active.title = "Clients"
+    wb.save(file_path)
+
+    reader = FormatReaderExcel()
+    with pytest.raises(DatasetValidationException, match="was not found in the workbook"):
+        reader.read(str(file_path), sheet_name="Suppliers")
+
+
+def test_format_reader_excel_enforces_strict_types():
+    """Validates that the business rule Integer -> Float64 and String -> Utf8 works."""
+    reader = FormatReaderExcel()
+
+    # FIX: All lists now have exactly 3 items
+    lazy_df = pl.DataFrame(
+        {
+            "ages": pl.Series([20, 30, 40], dtype=pl.Int64),
+            "salaries": pl.Series([10.5, 20.2, 30.0], dtype=pl.Float32),
+            "names": pl.Series(["Ana", "Bob", "Charlie"], dtype=pl.String),
+        }
+    )
+
+    strict_df = reader._enforce_strict_types(lazy_df)
+
+    assert strict_df.schema["ages"] == pl.Float64
+    assert strict_df.schema["salaries"] == pl.Float64
+    assert strict_df.schema["names"] == pl.Utf8
+
+
+def test_format_writer_excel_round_trips_through_format_reader_excel(tmp_path: Path):
+    """ACCEPTANCE CRITERION: Writing and reading back preserves the data and sheet name."""
+    file_path = tmp_path / "roundtrip.xlsx"
+
+    original_df = pl.DataFrame(
+        {"id": pl.Series([1.0, 2.0], dtype=pl.Float64), "name": pl.Series(["Alice", "Bob"], dtype=pl.Utf8)}
+    )
+
+    writer = FormatWriterExcel()
+    writer.write(original_df, str(file_path), sheet_name="SecretData")
+
+    wb = openpyxl.load_workbook(file_path, read_only=False)
+    assert "SecretData" in wb.sheetnames
+    wb.close()
+
+    reader = FormatReaderExcel()
+    roundtrip_df = reader.read(str(file_path), sheet_name="SecretData")
+    assert_frame_equal(original_df, roundtrip_df)
