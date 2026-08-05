@@ -10,9 +10,10 @@ from app.models.dataset import Dataset, DatasetStatus
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
 from app.services.dataset import DatasetService
-from app.services.formats.base import Format, FormatReader, FormatRegistry
+from app.services.formats.base import Format, FormatRegistry
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
 from app.services.strategies.proportional import ProportionalMasking
+
 
 @pytest.fixture
 def sample_dataframe() -> pl.DataFrame:
@@ -25,6 +26,7 @@ def sample_dataframe() -> pl.DataFrame:
             "email": ["alice@example.com", "bob@example.com", "charlie@example.com"],
         }
     )
+
 
 @pytest.mark.asyncio
 async def test_canonical_is_parquet(tmp_path, sample_dataframe):
@@ -44,6 +46,7 @@ async def test_canonical_is_parquet(tmp_path, sample_dataframe):
     assert read_df.columns == sample_dataframe.columns
     assert read_df.height == sample_dataframe.height
 
+
 @pytest.mark.asyncio
 async def test_original_format_preserved(db_dataset, test_user):
     """
@@ -60,6 +63,7 @@ async def test_original_format_preserved(db_dataset, test_user):
 
     db_dataset.original_format = "xlsx"
     assert db_dataset.original_format == "xlsx"
+
 
 @pytest.mark.asyncio
 async def test_preview_reads_parquet(tmp_path, test_user, db_dataset, setup_db):
@@ -105,6 +109,7 @@ async def test_preview_reads_parquet(tmp_path, test_user, db_dataset, setup_db):
     assert stats_by_name["score"]["null_count"] == 1
     assert stats_by_name["score"]["count"] == 3
 
+
 @pytest.mark.asyncio
 async def test_download_format_param(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
@@ -144,6 +149,7 @@ async def test_download_format_param(tmp_path, test_user, db_dataset, normal_use
     assert response.status_code == 200
     assert len(response.content) > 0
 
+
 @pytest.mark.asyncio
 async def test_status_flow(test_user, db_dataset):
     """
@@ -160,6 +166,7 @@ async def test_status_flow(test_user, db_dataset):
     # Phase 2: Anonymization applied and persisted
     db_dataset.status = DatasetStatus.PROCESSED
     assert db_dataset.status == DatasetStatus.PROCESSED
+
 
 @pytest.mark.asyncio
 async def test_backward_compat(tmp_path, sample_dataframe):
@@ -201,6 +208,7 @@ async def test_backward_compat(tmp_path, sample_dataframe):
     # Masked column must be altered
     assert final_df["email"].to_list() != sample_dataframe["email"].to_list()
 
+
 @pytest.mark.asyncio
 async def test_empty_file_rejected_contract(tmp_path):
     """
@@ -215,6 +223,7 @@ async def test_empty_file_rejected_contract(tmp_path):
     reader = FormatRegistry.get_reader(Format.CSV)
     with pytest.raises(MalformedDatasetException):
         reader.read(str(empty_file))
+
 
 @pytest.mark.asyncio
 async def test_header_only_dataset_produces_valid_parquet(tmp_path):
@@ -240,6 +249,7 @@ async def test_header_only_dataset_produces_valid_parquet(tmp_path):
     assert df_read.columns == ["col_a", "col_b", "col_c"]
     assert df_read.height == 0
 
+
 @pytest.mark.asyncio
 async def test_unsupported_file_extension_rejected():
     """
@@ -254,6 +264,7 @@ async def test_unsupported_file_extension_rejected():
 
     with pytest.raises(DatasetFileTypeException):
         AnonymizationService._validate_file_extension(FakeFile())
+
 
 @pytest.mark.asyncio
 async def test_upload_to_already_processed_dataset_fails(test_user, db_dataset):
@@ -283,6 +294,7 @@ async def test_upload_to_already_processed_dataset_fails(test_user, db_dataset):
 
         assert "already been processed" in str(exc_info.value)
 
+
 @pytest.mark.asyncio
 async def test_anonymization_validation_invalid_params():
     """
@@ -303,6 +315,7 @@ async def test_anonymization_validation_invalid_params():
     with pytest.raises(ValidationException):
         anon_service.validate_config(["col1"], "proportional", {"alpha": -1.0})
 
+
 @pytest.mark.asyncio
 async def test_download_unsupported_format_param_raises():
     """
@@ -313,6 +326,7 @@ async def test_download_unsupported_format_param_raises():
 
     with pytest.raises(DatasetFileTypeException):
         FormatRegistry.get_writer(Format("sqlite"))  # writer not registered for sqlite yet
+
 
 @pytest.mark.asyncio
 async def test_format_registry_lookup_contract():
@@ -327,6 +341,7 @@ async def test_format_registry_lookup_contract():
     assert writer is not None
     assert isinstance(reader, FormatReaderCsv)
     assert isinstance(writer, FormatWriterCsv)
+
 
 @pytest.mark.xfail(
     reason="Card 2.1 WIP: Endpoint on-the-fly Parquet-to-CSV download conversion pending TL pipeline completion",
@@ -365,6 +380,7 @@ async def test_download_converts_parquet_to_csv_on_the_fly(tmp_path, test_user, 
     assert csv_df.columns == ["sku", "price"]
     assert csv_df.to_dicts() == [{"sku": "A100", "price": 15.5}, {"sku": "B200", "price": 29.99}]
 
+
 @pytest.mark.xfail(
     reason="Card 2.1 WIP: Endpoint ?format= query parameter and default CSV handling pending",
     strict=False,
@@ -398,6 +414,7 @@ async def test_download_format_param_defaults_to_csv(tmp_path, test_user, db_dat
     csv_df = pl.read_csv(io.BytesIO(response.content))
     assert csv_df.columns == ["category", "count"]
 
+
 @pytest.mark.xfail(
     reason="Card 2.1 WIP: Rejection of unsupported ?format= query parameter on download endpoint",
     strict=False,
@@ -427,6 +444,7 @@ async def test_download_unsupported_format_rejected(tmp_path, test_user, db_data
         )
 
     assert response.status_code in [400, 422]
+
 
 @pytest.mark.asyncio
 async def test_preview_strictly_reads_parquet_canonical(tmp_path, test_user, db_dataset):
@@ -464,6 +482,7 @@ async def test_preview_strictly_reads_parquet_canonical(tmp_path, test_user, db_
     assert num_stats["max_value"] == 5.0
     assert num_stats["mean"] == 3.0
 
+
 @pytest.mark.asyncio
 async def test_pipeline_rejects_missing_target_columns():
     """
@@ -481,6 +500,7 @@ async def test_pipeline_rejects_missing_target_columns():
         _validate_columns(available_columns, requested_columns)
 
     assert "email" in str(exc_info.value) or "ssn" in str(exc_info.value)
+
 
 @pytest.mark.asyncio
 async def test_pipeline_rejects_oversized_eager_method():
@@ -500,6 +520,7 @@ async def test_pipeline_rejects_oversized_eager_method():
 
     assert "too large" in str(exc_info.value)
 
+
 @pytest.fixture
 def task_sync_db(tmp_path, monkeypatch):
     """
@@ -508,6 +529,7 @@ def task_sync_db(tmp_path, monkeypatch):
     """
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
+
     from app.models.base import BaseModel
 
     db_file = tmp_path / "task_sync_contract_test.db"
@@ -518,6 +540,7 @@ def task_sync_db(tmp_path, monkeypatch):
     monkeypatch.setattr("app.tasks.dataset.SyncSessionLocal", sync_factory)
     return sync_factory
 
+
 @pytest.mark.asyncio
 async def test_old_canonical_file_cleaned_up_on_re_anonymize(tmp_path, task_sync_db):
     """
@@ -525,7 +548,7 @@ async def test_old_canonical_file_cleaned_up_on_re_anonymize(tmp_path, task_sync
     _update_canonical_path_and_algorithm deletes the old canonical file from disk
     and updates dataset.canonical_path to the new file path.
     """
-    from app.models.dataset import Dataset, DatasetStatus
+    from app.models.dataset import DatasetStatus
     from app.tasks.dataset import _update_canonical_path_and_algorithm
 
     old_file = tmp_path / "old_canonical.parquet"
@@ -561,13 +584,14 @@ async def test_old_canonical_file_cleaned_up_on_re_anonymize(tmp_path, task_sync
         assert updated.anonymization_algorithm == "proportional"
         assert updated.status == DatasetStatus.PROCESSED
 
+
 @pytest.mark.asyncio
 async def test_pipeline_resets_status_on_failure(task_sync_db):
     """
     Contract requirement:
     _reset_dataset_on_failure resets dataset status back to METADATA_ONLY on task failure.
     """
-    from app.models.dataset import Dataset, DatasetStatus
+    from app.models.dataset import DatasetStatus
     from app.tasks.dataset import _reset_dataset_on_failure
 
     with task_sync_db() as db:
@@ -598,7 +622,7 @@ async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
     Two-phase pipeline moves status from METADATA_ONLY -> UPLOADED (standalone upload)
     and UPLOADED -> PROCESSED (standalone anonymize).
     """
-    from app.models.dataset import Dataset, DatasetStatus
+    from app.models.dataset import DatasetStatus
     from app.tasks.dataset import _set_dataset_uploaded, _update_canonical_path_and_algorithm
 
     with task_sync_db() as db:
@@ -642,7 +666,7 @@ async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
 async def test_header_only_parquet_downloads_as_csv_header(tmp_path, test_user, db_dataset):
     """
     Contract requirement:
-    Downloading a 0-row canonical Parquet file (header-only) streams a valid CSV 
+    Downloading a 0-row canonical Parquet file (header-only) streams a valid CSV
     containing the column header line.
     """
     empty_df = pl.DataFrame(schema={"col_a": pl.Utf8, "col_b": pl.Int64})
@@ -650,6 +674,7 @@ async def test_header_only_parquet_downloads_as_csv_header(tmp_path, test_user, 
     empty_df.write_parquet(parquet_path)
 
     from tests.conftest import async_session_test
+
     async with async_session_test() as session:
         session.add(db_dataset)
         db_dataset.canonical_path = str(parquet_path)
@@ -688,13 +713,14 @@ async def test_csv_read_forces_string_schema_contract(tmp_path):
 async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
-    GET /api/v1/datasets/{id}/download?format=parquet returns 422 
+    GET /api/v1/datasets/{id}/download?format=parquet returns 422
     because ExportFormat accepts only valid export formats (e.g. csv).
     """
     dummy_parquet = tmp_path / "fake.parquet"
     dummy_parquet.write_bytes(b"PAR1_TEST")
 
     from tests.conftest import async_session_test
+
     async with async_session_test() as session:
         session.add(db_dataset)
         db_dataset.canonical_path = str(dummy_parquet)
@@ -708,4 +734,3 @@ async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_data
         )
 
     assert response.status_code == 422
-
