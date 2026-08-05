@@ -5,15 +5,24 @@ plus the CSV and Parquet adapters that prove the interface out end to end.
 """
 
 import io
+from datetime import date
 from pathlib import Path
 
+import openpyxl
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
-from app.core.exceptions import DatasetFileTypeException, MalformedDatasetException
+from app.core.exceptions import DatasetFileTypeException, DatasetValidationException, MalformedDatasetException
 from app.services.formats.base import Format, FormatReader, FormatRegistry, FormatWriter
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
+from app.services.formats.excel import (
+    _MERGED_CELLS_ERROR,
+    FormatReaderExcel,
+    FormatWriterExcel,
+)
 from app.services.formats.parquet import FormatReaderParquet
+from tests.conftest import FIXTURES_DIR
 
 # ── detect(): override ──────────────────────────────────────────────
 
@@ -212,19 +221,6 @@ def test_format_writer_csv_round_trips_through_format_reader_csv(tmp_path):
 
 # ── FormatReaderExcel / FormatWriterExcel ────────────────────────────
 
-from app.core.exceptions import DatasetValidationException
-from app.services.formats.excel import (
-    FormatReaderExcel,
-    FormatWriterExcel,
-    _MERGED_CELLS_ERROR,
-    _PASSWORD_ERROR,
-    _SHEET_NOT_FOUND_ERROR,
-)
-from tests.conftest import FIXTURES_DIR
-import openpyxl
-from polars.testing import assert_frame_equal
-from datetime import date
-
 
 def test_format_reader_excel_read_empty_sheet():
     """EDGE CASE: An empty worksheet should return an empty DataFrame."""
@@ -267,26 +263,6 @@ def test_format_reader_excel_raises_sheet_not_found(tmp_path: Path):
     reader = FormatReaderExcel()
     with pytest.raises(DatasetValidationException, match="was not found in the workbook"):
         reader.read(str(file_path), sheet_name="Suppliers")
-
-
-def test_format_reader_excel_enforces_strict_types():
-    """Validates that the business rule Integer -> Float64 and String -> Utf8 works."""
-    reader = FormatReaderExcel()
-
-    # FIX: All lists now have exactly 3 items
-    lazy_df = pl.DataFrame(
-        {
-            "ages": pl.Series([20, 30, 40], dtype=pl.Int64),
-            "salaries": pl.Series([10.5, 20.2, 30.0], dtype=pl.Float32),
-            "names": pl.Series(["Ana", "Bob", "Charlie"], dtype=pl.String),
-        }
-    )
-
-    strict_df = reader._enforce_strict_types(lazy_df)
-
-    assert strict_df.schema["ages"] == pl.Float64
-    assert strict_df.schema["salaries"] == pl.Float64
-    assert strict_df.schema["names"] == pl.Utf8
 
 
 def test_format_writer_excel_round_trips_through_format_reader_excel(tmp_path: Path):

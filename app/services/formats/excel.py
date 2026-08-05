@@ -1,6 +1,5 @@
 import zipfile
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import openpyxl
@@ -29,7 +28,6 @@ _SHEET_NOT_FOUND_ERROR = "The specified sheet name '{sheet_name}' was not found 
 @register_reader(Format.XLSX)
 @register_reader(Format.XLS)
 class FormatReaderExcel(FormatReader):
-    
     def _get_workbook_and_sheet(
         self, source: Source, sheet_name: str | None = None, read_only: bool = False
     ) -> tuple[openpyxl.Workbook, openpyxl.worksheet.worksheet.Worksheet]:
