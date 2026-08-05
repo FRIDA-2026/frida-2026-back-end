@@ -222,6 +222,7 @@ from app.services.formats.excel import (
 from tests.conftest import FIXTURES_DIR
 import openpyxl
 from polars.testing import assert_frame_equal
+from datetime import date
 
 
 def test_format_reader_excel_read_empty_sheet():
@@ -305,3 +306,24 @@ def test_format_writer_excel_round_trips_through_format_reader_excel(tmp_path: P
     reader = FormatReaderExcel()
     roundtrip_df = reader.read(str(file_path), sheet_name="SecretData")
     assert_frame_equal(original_df, roundtrip_df)
+
+
+def test_format_reader_excel_enforces_strict_types():
+    """Validates that the business rule Integer -> Float64, String -> Utf8, and Date -> Datetime works."""
+    reader = FormatReaderExcel()
+
+    lazy_df = pl.DataFrame(
+        {
+            "ages": pl.Series([20, 30, 40], dtype=pl.Int64),
+            "salaries": pl.Series([10.5, 20.2, 30.0], dtype=pl.Float32),
+            "names": pl.Series(["Ana", "Bob", "Charlie"], dtype=pl.String),
+            "birthdays": pl.Series([date(2000, 1, 1), date(2001, 1, 1), date(2002, 1, 1)], dtype=pl.Date),
+        }
+    )
+
+    strict_df = reader._enforce_strict_types(lazy_df)
+
+    assert strict_df.schema["ages"] == pl.Float64
+    assert strict_df.schema["salaries"] == pl.Float64
+    assert strict_df.schema["names"] == pl.Utf8
+    assert strict_df.schema["birthdays"] == pl.Datetime
