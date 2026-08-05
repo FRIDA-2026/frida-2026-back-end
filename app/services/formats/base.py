@@ -3,7 +3,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, ClassVar
 
 import polars as pl
 
@@ -22,6 +22,18 @@ class Format(StrEnum):
     JSON = "json"
     PARQUET = "parquet"
     SQLITE = "sqlite"
+
+
+class ExportFormat(StrEnum):
+    """Formats the API will convert a canonical dataset into on download.
+
+    Deliberately narrower than ``Format``: every member here must have a
+    registered writer. ``Format`` also covers ingestion-only formats (e.g.
+    xlsx, sqlite) that aren't valid export targets, so it isn't fit to be
+    the public contract for the download endpoint's ``?format=`` param.
+    """
+
+    CSV = "csv"
 
 
 _EXTENSION_MAP: dict[str, Format] = {
@@ -103,6 +115,14 @@ def register_writer(fmt: Format):
 class FormatReader(ABC):
     """Reads a tabular source into Polars, regardless of on-disk format."""
 
+    requires_seekable_source: ClassVar[bool] = False
+    """True if this format's on-disk layout (e.g. a footer at EOF, or
+    per-chunk offsets) makes it unreadable from a single forward-only pass.
+    Callers feeding a non-seekable stream (e.g. a live decryption pipe) must
+    fully materialize such formats into a seekable buffer first -- reading
+    them directly would either fail outright or, worse, silently force the
+    underlying library to buffer the whole source anyway with no guardrail."""
+
     @abstractmethod
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
         """Fully materializes ``source`` into a DataFrame."""
@@ -148,9 +168,28 @@ class FormatReader(ABC):
 class FormatWriter(ABC):
     """Persists a Polars DataFrame to a destination, regardless of format."""
 
+    media_type: ClassVar[str]  # e.g. "text/csv"
+
     @abstractmethod
     def write(self, df: pl.DataFrame, destination: Source, **options: Any) -> None:
         """Writes ``df`` to ``destination``."""
+
+    def write_batch(self, df: pl.DataFrame, destination: Source, *, is_first_batch: bool) -> None:
+        """
+        Writes one batch of an incrementally-streamed export, where
+        ``destination`` accumulates writes across repeated calls (e.g. an
+        open buffer written to once per batch, whose bytes are then
+        concatenated across calls).
+
+        Not every format can be built this way: a binary container format
+        whose layout depends on the whole result upfront (e.g. Parquet's
+        footer/row-group metadata -- see FormatReader.requires_seekable_source
+        for why) can't just have batches appended one after another. The
+        default here raises rather than guessing at kwargs another format's
+        write() doesn't recognize -- a format capable of true incremental,
+        line-oriented output (CSV) overrides this explicitly instead.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support incremental/streamed export.")
 
 
 def _source_name(source: Source) -> str | None:

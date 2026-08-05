@@ -1,7 +1,7 @@
 """
 Unit tests for the format detection/reader/writer interfaces in
 app.services.formats. Covers detect() priority order and its edge cases,
-plus the CSV adapters that prove the interface out end to end.
+plus the CSV and Parquet adapters that prove the interface out end to end.
 """
 
 import io
@@ -11,8 +11,9 @@ import polars as pl
 import pytest
 
 from app.core.exceptions import DatasetFileTypeException, MalformedDatasetException
-from app.services.formats.base import Format, FormatReader, FormatRegistry
+from app.services.formats.base import Format, FormatReader, FormatRegistry, FormatWriter
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
+from app.services.formats.parquet import FormatReaderParquet
 
 # ── detect(): override ──────────────────────────────────────────────
 
@@ -327,3 +328,78 @@ def test_format_reader_excel_enforces_strict_types():
     assert strict_df.schema["salaries"] == pl.Float64
     assert strict_df.schema["names"] == pl.Utf8
     assert strict_df.schema["birthdays"] == pl.Datetime
+
+
+def test_format_writer_csv_write_batch_suppresses_header_after_first_batch():
+    batch1 = pl.DataFrame({"a": [1, 2]})
+    batch2 = pl.DataFrame({"a": [3, 4]})
+    writer = FormatWriterCsv()
+
+    buf1 = io.BytesIO()
+    writer.write_batch(batch1, buf1, is_first_batch=True)
+    buf2 = io.BytesIO()
+    writer.write_batch(batch2, buf2, is_first_batch=False)
+
+    assert buf1.getvalue() == b"a\n1\n2\n"
+    assert buf2.getvalue() == b"3\n4\n"
+
+
+def test_format_writer_write_batch_default_raises_not_implemented():
+    """A writer that doesn't override write_batch() must fail with a clear,
+    deliberate error -- not a confusing TypeError from mismatched kwargs
+    forwarded into a format-specific write() it was never designed for."""
+
+    class _BareWriter(FormatWriter):
+        media_type = "application/octet-stream"
+
+        def write(self, df, destination, **options):
+            pass
+
+    with pytest.raises(NotImplementedError, match="does not support incremental"):
+        _BareWriter().write_batch(pl.DataFrame({"a": [1]}), io.BytesIO(), is_first_batch=True)
+
+
+# ── FormatReaderParquet ───────────────────────────────────────────────
+
+
+def test_registry_returns_parquet_reader():
+    assert isinstance(FormatRegistry.get_reader(Format.PARQUET), FormatReaderParquet)
+
+
+def test_format_reader_parquet_reads_existing_parquet_file(tmp_path):
+    df = pl.DataFrame({"name": ["Alice", "Bob"], "age": [30, 40]})
+    path = tmp_path / "dataset.parquet"
+    df.write_parquet(path)
+
+    result = FormatReaderParquet().read(str(path))
+
+    assert result.to_dicts() == df.to_dicts()
+
+
+def test_format_reader_parquet_read_batches_streams_all_rows_in_bounded_chunks(tmp_path):
+    df = pl.DataFrame({"n": list(range(10))})
+    path = tmp_path / "dataset.parquet"
+    df.write_parquet(path)
+
+    batches = list(FormatReaderParquet().read_batches(str(path), batch_size=3))
+
+    assert len(batches) > 1
+    assert all(b.height <= 3 for b in batches)
+    total = pl.concat(batches)
+    assert total["n"].to_list() == list(range(10))
+
+
+def test_format_reader_parquet_read_batches_on_empty_file_still_yields_schema(tmp_path):
+    """Regression test for a real gap found during implementation: Polars'
+    collect_batches() yields zero batches for a 0-row file, which would
+    silently drop the header when streaming an empty dataset to CSV. The
+    reader must still yield one empty-but-schema-carrying frame."""
+    df = pl.DataFrame({"a": [], "b": []}, schema={"a": pl.Int64, "b": pl.Utf8})
+    path = tmp_path / "empty.parquet"
+    df.write_parquet(path)
+
+    batches = list(FormatReaderParquet().read_batches(str(path)))
+
+    assert len(batches) == 1
+    assert batches[0].height == 0
+    assert batches[0].columns == ["a", "b"]
