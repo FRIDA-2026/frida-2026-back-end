@@ -243,8 +243,7 @@ def anonymize_and_persist_task(
                 temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter()
             )
         else:
-            with open(temp_path, "rb") as f:
-                reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
+            with _open_decrypted_source(temp_path, key, fmt, dataset_id) as reader:
                 df = FormatReaderAdapter.read(reader, fmt, dataset_id)
 
             if is_dataset_level:
@@ -376,8 +375,7 @@ def _run_standalone_anonymization(
 
 def _decrypt_and_write_raw_parquet(temp_path: str, key: bytes, dataset_id: int, fmt: Format) -> str:
     """Fully decrypt an .enc file, read via FormatReader, write as raw Parquet."""
-    with open(temp_path, "rb") as f:
-        reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
+    with _open_decrypted_source(temp_path, key, fmt, dataset_id) as reader:
         df = FormatReaderAdapter.read(reader, fmt, dataset_id)
 
     canonical_path = _build_output_path("canonical")
@@ -466,6 +464,47 @@ def _check_memory_budget(file_size_mb: float, method: str, dataset_id: int) -> N
         )
 
 
+@contextlib.contextmanager
+def _open_decrypted_source(temp_path: str, key: bytes, fmt: Format, dataset_id: int):
+    """
+    Yields a file-like object over the decrypted plaintext, ready for
+    FormatReaderAdapter to consume.
+
+    Formats whose reader doesn't need random access (FormatReader
+    .requires_seekable_source is False -- e.g. CSV, parseable in a single
+    forward pass) get a lightweight, non-seekable decrypting stream:
+    plaintext is never fully materialized, matching DecryptedReader's whole
+    reason to exist.
+
+    Formats that DO need random access (e.g. Parquet: footer at EOF,
+    per-row-group offsets) can't be read from that stream at all --
+    DecryptedReader is forward-only. Worse, handing it one anyway doesn't
+    fail: Polars silently buffers the entire source into memory before
+    parsing (verified directly against a non-seekable stream; not
+    documented, promised behavior worth depending on). Spooling the
+    plaintext to a temp file to get real seekability isn't an option either
+    -- plaintext must never touch disk (see DecryptedReader's docstring).
+    So for these formats, the plaintext is decrypted straight into an
+    in-memory BytesIO instead: explicit and memory-guarded via
+    _check_memory_budget, rather than an accidental, unguarded buffer
+    hidden inside Polars.
+    """
+    if not FormatRegistry.get_reader(fmt).requires_seekable_source:
+        with open(temp_path, "rb") as f:
+            yield io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
+        return
+
+    file_size_mb = os.path.getsize(temp_path) / (1024 * 1024)
+    _check_memory_budget(file_size_mb, "upload", dataset_id)
+
+    buffer = io.BytesIO()
+    with open(temp_path, "rb") as f:
+        for chunk in decrypt_stream(f, key):
+            buffer.write(chunk)
+    buffer.seek(0)
+    yield buffer
+
+
 # ── Streaming masking ─────────────────────────────────────────────────
 
 
@@ -478,7 +517,20 @@ def _apply_masking_streaming(
     fmt: Format,
     reporter: "callable | None" = None,
 ) -> str:
-    """Column-level strategy, streamed batch-by-batch → Parquet output."""
+    """Column-level strategy, streamed batch-by-batch → Parquet output.
+
+    Decoding, masking and writing are all genuinely bounded to one batch at
+    a time regardless of format (verified directly: RSS stays flat across
+    batches even for a dataset that would need hundreds of MB if fully
+    decoded at once). The one exception is the *encrypted source* itself for
+    formats with FormatReader.requires_seekable_source=True (currently just
+    Parquet): _open_decrypted_source holds the whole compressed upload in
+    memory for the duration, since DecryptedReader can't offer the random
+    access such formats need. That's bounded and guarded by
+    _check_memory_budget, not unlimited, but it does mean "only one batch in
+    memory" isn't literally true end-to-end for those formats -- only for
+    the actual decode/mask/write work.
+    """
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
@@ -575,11 +627,12 @@ def _iter_decrypted_batches(
     normalize_nulls=False to keep empty fields as "", matching that path's
     behaviour.
 
-    Plaintext never touches disk: decryption stays in memory.
+    Plaintext never touches disk: decryption stays in memory. See
+    _open_decrypted_source for what "in memory" costs for formats that need
+    a seekable source -- it's the whole compressed upload, not one batch.
     """
     norm_cols = columns if normalize_nulls else []
-    with open(temp_path, "rb") as f:
-        reader = io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
+    with _open_decrypted_source(temp_path, key, fmt, dataset_id) as reader:
         batches = FormatReaderAdapter.read_batches(reader, fmt, dataset_id)
 
         first = True
@@ -620,7 +673,16 @@ def _apply_dataset_streaming(
     Two-pass streaming for a StreamableDatasetMaskingStrategy (differential
     privacy). Pass 1 streams the file to gather global per-column statistics;
     pass 2 streams it again, perturbing each batch with those stats and appending
-    it to the Parquet output. Only one batch is ever held in memory.
+    it to the Parquet output.
+
+    Decoding, stats accumulation and masking are bounded to one batch at a
+    time regardless of format (see _apply_masking_streaming for how this was
+    verified). The same caveat applies here too, doubled: for formats with
+    FormatReader.requires_seekable_source=True (currently just Parquet),
+    _iter_decrypted_batches re-decrypts and re-buffers the whole compressed
+    upload into memory once per pass -- twice total -- since
+    _open_decrypted_source can't reuse a stream across two separate
+    generator calls. Bounded and memory-guarded each time, but not free.
     """
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: StreamableDatasetMaskingStrategy = strategy_cls(**config.params)

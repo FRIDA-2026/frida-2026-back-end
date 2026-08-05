@@ -115,6 +115,14 @@ def register_writer(fmt: Format):
 class FormatReader(ABC):
     """Reads a tabular source into Polars, regardless of on-disk format."""
 
+    requires_seekable_source: ClassVar[bool] = False
+    """True if this format's on-disk layout (e.g. a footer at EOF, or
+    per-chunk offsets) makes it unreadable from a single forward-only pass.
+    Callers feeding a non-seekable stream (e.g. a live decryption pipe) must
+    fully materialize such formats into a seekable buffer first -- reading
+    them directly would either fail outright or, worse, silently force the
+    underlying library to buffer the whole source anyway with no guardrail."""
+
     @abstractmethod
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
         """Fully materializes ``source`` into a DataFrame."""

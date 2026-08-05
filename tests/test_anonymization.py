@@ -1,4 +1,5 @@
 import glob
+import io
 import os
 import uuid
 from unittest.mock import patch
@@ -8,10 +9,12 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import settings
+from app.core.exceptions import DatasetValidationException
 from app.schemas.anonymization import MaskingConfig
+from app.services.formats.base import Format
 from app.services.strategies.base import MaskingRegistry
 from app.services.strategies.k_anonymity import KAnonymityMasking, KAnonymityParams
-from app.tasks.dataset import _apply_masking_columnwise, _apply_masking_eager
+from app.tasks.dataset import _apply_masking_columnwise, _apply_masking_eager, _open_decrypted_source
 
 
 @pytest.fixture(autouse=True)
@@ -598,3 +601,61 @@ class TestKAnonymityTaskRouting:
         result = KAnonymityMasking(k=2).apply_dataframe(df, ["idade", "cidade"])
 
         assert len(result) == len(df)
+
+
+class TestOpenDecryptedSource:
+    """
+    Tests for _open_decrypted_source: dispatches on FormatReader
+    .requires_seekable_source to decide whether to stream the decrypted
+    upload directly (CSV) or fully materialize it into a memory-guarded
+    BytesIO first (Parquet, which needs random access DecryptedReader can't
+    provide).
+    """
+
+    @staticmethod
+    def _fake_decrypt_stream(f, key):
+        yield f.read()
+
+    def test_parquet_source_triggers_memory_guard_when_over_budget(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(settings, "POLARS_MAX_MEMORY_MB", 0)
+        monkeypatch.setattr("app.tasks.dataset.decrypt_stream", self._fake_decrypt_stream)
+
+        df = pl.DataFrame({"a": list(range(1000))})
+        path = tmp_path / "fake.enc"
+        buf = io.BytesIO()
+        df.write_parquet(buf)
+        path.write_bytes(buf.getvalue())
+
+        with (
+            pytest.raises(DatasetValidationException, match="too large"),
+            _open_decrypted_source(str(path), b"fake-key", Format.PARQUET, dataset_id=1),
+        ):
+            pass
+
+    def test_csv_source_is_not_subject_to_the_parquet_memory_guard(self, tmp_path, monkeypatch):
+        """CSV doesn't need random access, so it must keep streaming directly
+        from the decryption pipe -- the memory guard is specific to formats
+        with requires_seekable_source=True and must not block CSV uploads
+        regardless of size."""
+        monkeypatch.setattr(settings, "POLARS_MAX_MEMORY_MB", 0)
+        monkeypatch.setattr("app.tasks.dataset.decrypt_stream", self._fake_decrypt_stream)
+
+        path = tmp_path / "fake.enc"
+        path.write_bytes(b"a,b\n1,2\n")
+
+        with _open_decrypted_source(str(path), b"fake-key", Format.CSV, dataset_id=1) as reader:
+            assert reader.read() == b"a,b\n1,2\n"
+
+    def test_parquet_source_yields_correct_data_when_within_budget(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("app.tasks.dataset.decrypt_stream", self._fake_decrypt_stream)
+
+        df = pl.DataFrame({"email": ["a@example.com", "b@example.com"], "name": ["Alice", "Bob"]})
+        path = tmp_path / "fake.enc"
+        buf = io.BytesIO()
+        df.write_parquet(buf)
+        path.write_bytes(buf.getvalue())
+
+        with _open_decrypted_source(str(path), b"fake-key", Format.PARQUET, dataset_id=1) as reader:
+            result = pl.read_parquet(reader)
+
+        assert result.to_dicts() == df.to_dicts()

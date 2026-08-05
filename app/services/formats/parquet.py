@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, ClassVar
 
 import polars as pl
 
@@ -9,6 +9,11 @@ from app.services.formats.base import Format, FormatReader, Source, register_rea
 
 @register_reader(Format.PARQUET)
 class FormatReaderParquet(FormatReader):
+    # Parquet's footer -- schema, row-group offsets -- lives at the end of
+    # the file, so parsing it requires random access, not just a forward
+    # pass.
+    requires_seekable_source: ClassVar[bool] = True
+
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
         return pl.read_parquet(source, **options)
 
