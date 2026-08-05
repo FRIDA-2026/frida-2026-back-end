@@ -377,14 +377,10 @@ class DatasetService:
         fp = str(canonical_path)
 
         def generate_chunks() -> Iterator[bytes]:
-            # include_header=first is CSV-specific (via write_csv's own kwarg,
-            # forwarded through FormatWriter.write's **options); a future
-            # non-line-oriented export format (e.g. xlsx) would need its own
-            # incremental-write strategy here, not this one.
             first = True
             for batch in reader.read_batches(fp):
                 buffer = io.BytesIO()
-                writer.write(batch, buffer, include_header=first)
+                writer.write_batch(batch, buffer, is_first_batch=first)
                 first = False
                 yield buffer.getvalue()
 

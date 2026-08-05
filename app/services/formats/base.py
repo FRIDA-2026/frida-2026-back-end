@@ -174,6 +174,23 @@ class FormatWriter(ABC):
     def write(self, df: pl.DataFrame, destination: Source, **options: Any) -> None:
         """Writes ``df`` to ``destination``."""
 
+    def write_batch(self, df: pl.DataFrame, destination: Source, *, is_first_batch: bool) -> None:
+        """
+        Writes one batch of an incrementally-streamed export, where
+        ``destination`` accumulates writes across repeated calls (e.g. an
+        open buffer written to once per batch, whose bytes are then
+        concatenated across calls).
+
+        Not every format can be built this way: a binary container format
+        whose layout depends on the whole result upfront (e.g. Parquet's
+        footer/row-group metadata -- see FormatReader.requires_seekable_source
+        for why) can't just have batches appended one after another. The
+        default here raises rather than guessing at kwargs another format's
+        write() doesn't recognize -- a format capable of true incremental,
+        line-oriented output (CSV) overrides this explicitly instead.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support incremental/streamed export.")
+
 
 def _source_name(source: Source) -> str | None:
     if isinstance(source, Path):

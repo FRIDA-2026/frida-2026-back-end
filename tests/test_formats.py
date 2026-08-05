@@ -11,7 +11,7 @@ import polars as pl
 import pytest
 
 from app.core.exceptions import DatasetFileTypeException, MalformedDatasetException
-from app.services.formats.base import Format, FormatReader, FormatRegistry
+from app.services.formats.base import Format, FormatReader, FormatRegistry, FormatWriter
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
 from app.services.formats.parquet import FormatReaderParquet
 
@@ -208,6 +208,35 @@ def test_format_writer_csv_round_trips_through_format_reader_csv(tmp_path):
     result = FormatReaderCsv().read(str(path))
 
     assert result.to_dicts() == df.to_dicts()
+
+
+def test_format_writer_csv_write_batch_suppresses_header_after_first_batch():
+    batch1 = pl.DataFrame({"a": [1, 2]})
+    batch2 = pl.DataFrame({"a": [3, 4]})
+    writer = FormatWriterCsv()
+
+    buf1 = io.BytesIO()
+    writer.write_batch(batch1, buf1, is_first_batch=True)
+    buf2 = io.BytesIO()
+    writer.write_batch(batch2, buf2, is_first_batch=False)
+
+    assert buf1.getvalue() == b"a\n1\n2\n"
+    assert buf2.getvalue() == b"3\n4\n"
+
+
+def test_format_writer_write_batch_default_raises_not_implemented():
+    """A writer that doesn't override write_batch() must fail with a clear,
+    deliberate error -- not a confusing TypeError from mismatched kwargs
+    forwarded into a format-specific write() it was never designed for."""
+
+    class _BareWriter(FormatWriter):
+        media_type = "application/octet-stream"
+
+        def write(self, df, destination, **options):
+            pass
+
+    with pytest.raises(NotImplementedError, match="does not support incremental"):
+        _BareWriter().write_batch(pl.DataFrame({"a": [1]}), io.BytesIO(), is_first_batch=True)
 
 
 # ── FormatReaderParquet ───────────────────────────────────────────────
