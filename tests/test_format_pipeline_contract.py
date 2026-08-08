@@ -641,12 +641,13 @@ async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
 
     raw_parquet_path = str(tmp_path / "raw_canonical.parquet")
     Path(raw_parquet_path).write_bytes(b"PAR1_RAW")
-    _set_dataset_uploaded(ds_id, raw_parquet_path)
+    _set_dataset_uploaded(ds_id, raw_parquet_path, "csv")
 
     with task_sync_db() as db:
         updated = db.get(Dataset, ds_id)
         assert updated.status == DatasetStatus.UPLOADED
         assert updated.canonical_path == raw_parquet_path
+        assert updated.original_format == "csv"
 
     anonymized_parquet_path = str(tmp_path / "anonymized.parquet")
     Path(anonymized_parquet_path).write_bytes(b"PAR1_ANON")

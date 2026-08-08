@@ -112,14 +112,14 @@ def process_dataset_task(
             _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="converting")
             _check_memory_budget(file_size_mb, "upload", dataset_id)
             canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id, fmt)
-            _set_dataset_uploaded(dataset_id, canonical_path)
+            _set_dataset_uploaded(dataset_id, canonical_path, fmt.value)
             destroy_key_sync(encryption_token)
             _safe_remove(temp_path, dataset_id)
 
             _update_task_status(
                 task_id,
                 TaskStatus.SUCCESS.value,
-                result={"canonical_path": canonical_path, "columns": columns},
+                result={"canonical_path": canonical_path, "columns": columns, "original_format": fmt.value},
                 progress=100,
                 stage="complete",
             )
@@ -256,7 +256,7 @@ def anonymize_and_persist_task(
 
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving")
 
-        _update_canonical_path_and_algorithm(dataset_id, output_path, algorithm=method)
+        _update_canonical_path_and_algorithm(dataset_id, output_path, algorithm=method, original_format=fmt.value)
 
         logger.info(f"Dataset {dataset_id}: canonical_path updated in database")
 
@@ -266,6 +266,7 @@ def anonymize_and_persist_task(
             "output_path": output_path,
             "method": method,
             "columns": columns,
+            "original_format": fmt.value,
         }
         _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result, progress=100, stage="complete")
 
@@ -384,11 +385,12 @@ def _decrypt_and_write_raw_parquet(temp_path: str, key: bytes, dataset_id: int, 
     return canonical_path
 
 
-def _set_dataset_uploaded(dataset_id: int, canonical_path: str) -> None:
+def _set_dataset_uploaded(dataset_id: int, canonical_path: str, original_format: str) -> None:
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
         if dataset:
             dataset.canonical_path = canonical_path
+            dataset.original_format = original_format
             dataset.status = DatasetStatus.UPLOADED
             db.commit()
         else:
@@ -755,8 +757,20 @@ def _validate_columns(available: list[str], requested: list[str]) -> None:
 
 
 def _update_canonical_path_and_algorithm(
-    dataset_id: int, new_canonical_path: str, algorithm: str | None = None
+    dataset_id: int,
+    new_canonical_path: str,
+    algorithm: str | None = None,
+    original_format: str | None = None,
 ) -> None:
+    """
+    ``original_format`` is only passed by the chained (one-shot) flow, which
+    never had an earlier UPLOADED checkpoint to record it at -- see
+    process_dataset_task/_set_dataset_uploaded for that. Standalone
+    anonymization of an already-UPLOADED dataset must leave it alone (its
+    original_format was already recorded at upload time), which is why the
+    default here is None: only overwrite the column when the caller
+    explicitly has a freshly-detected format to record.
+    """
     with SyncSessionLocal() as db:
         dataset = db.get(Dataset, dataset_id)
         if dataset:
@@ -772,6 +786,8 @@ def _update_canonical_path_and_algorithm(
 
             dataset.canonical_path = new_canonical_path
             dataset.anonymization_algorithm = algorithm
+            if original_format is not None:
+                dataset.original_format = original_format
             dataset.status = DatasetStatus.PROCESSED
             db.commit()
         else:
