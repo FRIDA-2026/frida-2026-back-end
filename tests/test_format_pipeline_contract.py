@@ -705,16 +705,12 @@ async def test_csv_read_forces_string_schema_contract(tmp_path):
     assert df["zip_code"].to_list() == ["00501", "00123"]
 
 
-@pytest.mark.xfail(
-    reason="Card 2.1 WIP: ExportFormat validation on download endpoint pending Card 2.1 implementation",
-    strict=False,
-)
 @pytest.mark.asyncio
 async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
-    GET /api/v1/datasets/{id}/download?format=parquet returns 422
-    because ExportFormat accepts only valid export formats (e.g. csv).
+    GET /api/v1/datasets/{id}/download?format=json returns 422 because
+    ExportFormat only accepts valid export formats (e.g. csv, parquet).
     """
     dummy_parquet = tmp_path / "fake.parquet"
     dummy_parquet.write_bytes(b"PAR1_TEST")
@@ -729,7 +725,7 @@ async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_data
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
-            f"/api/v1/datasets/{db_dataset.id}/download?format=parquet",
+            f"/api/v1/datasets/{db_dataset.id}/download?format=json",
             headers=normal_user_token_headers,
         )
 
