@@ -516,5 +516,3 @@ def test_format_reader_json_handles_nested_object_field_collision(tmp_path):
     assert "name" in df.columns
     assert "info_name" in df.columns
     assert df.to_dicts() == [{"name": "RootName", "info_name": "NestedName", "age": 30}]
-
-

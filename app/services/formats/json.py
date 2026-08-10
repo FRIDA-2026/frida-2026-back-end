@@ -23,8 +23,7 @@ _MALFORMED_JSON_MESSAGE = (
     "JSON array of objects or line-delimited JSON (NDJSON) with consistent schema."
 )
 _NESTED_OBJECT_TOO_DEEP_MESSAGE = (
-    "Nested objects beyond the first level are not supported. "
-    "Please flatten your JSON structure before uploading."
+    "Nested objects beyond the first level are not supported. Please flatten your JSON structure before uploading."
 )
 
 
@@ -100,9 +99,7 @@ class FormatReaderJson(FormatReader):
         try:
             # Check for empty stream/file content
             peek_data = (
-                _peek(source, 64).lstrip(b"\xef\xbb\xbf").strip()
-                if not isinstance(source, (str, Path))
-                else None
+                _peek(source, 64).lstrip(b"\xef\xbb\xbf").strip() if not isinstance(source, (str, Path)) else None
             )
             if peek_data in (b"", b"[]"):
                 return pl.DataFrame()
@@ -148,9 +145,7 @@ class FormatReaderJson(FormatReader):
             else:
                 yield from df.iter_slices(batch_size)
 
-    def _read_ndjson_batches_stream(
-        self, source: Source, batch_size: int, **options: Any
-    ) -> Iterator[pl.DataFrame]:
+    def _read_ndjson_batches_stream(self, source: Source, batch_size: int, **options: Any) -> Iterator[pl.DataFrame]:
         lines_batch: list[bytes] = []
         file_obj = source
 
