@@ -34,6 +34,7 @@ class ExportFormat(StrEnum):
     """
 
     CSV = "csv"
+    JSON = "json"
 
 
 _EXTENSION_MAP: dict[str, Format] = {
@@ -41,6 +42,8 @@ _EXTENSION_MAP: dict[str, Format] = {
     ".xlsx": Format.XLSX,
     ".xls": Format.XLS,
     ".json": Format.JSON,
+    ".ndjson": Format.JSON,
+    ".jsonl": Format.JSON,
     ".parquet": Format.PARQUET,
     ".sqlite": Format.SQLITE,
     ".sqlite3": Format.SQLITE,
