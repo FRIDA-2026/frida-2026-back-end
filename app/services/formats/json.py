@@ -43,9 +43,23 @@ def _is_ndjson_source(source: Source) -> bool:
         return False
 
     # First non-whitespace token: '{' indicates NDJSON object per line, '[' indicates array
-    if header.startswith(b"{"):
-        return True
-    return False
+    return header.startswith(b"{")
+
+
+def _validate_no_deep_nesting(df: pl.DataFrame) -> list[str]:
+    """Finds 1-level struct columns and validates no deeper nesting exists."""
+    struct_cols: list[str] = []
+    for col, dtype in df.schema.items():
+        if isinstance(dtype, pl.List) and isinstance(dtype.inner, pl.Struct):
+            raise MalformedDatasetException(_NESTED_OBJECT_TOO_DEEP_MESSAGE)
+
+        if isinstance(dtype, pl.Struct):
+            struct_cols.append(col)
+            for field in dtype.fields:
+                if isinstance(field.dtype, (pl.Struct, pl.List, pl.Object)):
+                    raise MalformedDatasetException(_NESTED_OBJECT_TOO_DEEP_MESSAGE)
+
+    return struct_cols
 
 
 def _process_nested_objects(df: pl.DataFrame) -> pl.DataFrame:
@@ -57,18 +71,7 @@ def _process_nested_objects(df: pl.DataFrame) -> pl.DataFrame:
     if df.is_empty() or not df.columns:
         return df
 
-    struct_cols: list[str] = []
-    for col, dtype in df.schema.items():
-        if isinstance(dtype, pl.List):
-            if isinstance(dtype.inner, pl.Struct):
-                raise MalformedDatasetException(_NESTED_OBJECT_TOO_DEEP_MESSAGE)
-
-        elif isinstance(dtype, pl.Struct):
-            struct_cols.append(col)
-            for field in dtype.fields:
-                if isinstance(field.dtype, (pl.Struct, pl.List, pl.Object)):
-                    raise MalformedDatasetException(_NESTED_OBJECT_TOO_DEEP_MESSAGE)
-
+    struct_cols = _validate_no_deep_nesting(df)
     if not struct_cols:
         return df
 
@@ -96,8 +99,12 @@ class FormatReaderJson(FormatReader):
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
         try:
             # Check for empty stream/file content
-            peek_data = _peek(source, 64).lstrip(b"\xef\xbb\xbf").strip() if not isinstance(source, (str, Path)) else None
-            if peek_data == b"" or peek_data == b"[]":
+            peek_data = (
+                _peek(source, 64).lstrip(b"\xef\xbb\xbf").strip()
+                if not isinstance(source, (str, Path))
+                else None
+            )
+            if peek_data in (b"", b"[]"):
                 return pl.DataFrame()
             if isinstance(source, (str, Path)) and Path(source).exists() and Path(source).stat().st_size == 0:
                 return pl.DataFrame()
@@ -107,10 +114,7 @@ class FormatReaderJson(FormatReader):
         is_ndjson = _is_ndjson_source(source)
 
         try:
-            if is_ndjson:
-                df = pl.read_ndjson(source, **options)
-            else:
-                df = pl.read_json(source, **options)
+            df = pl.read_ndjson(source, **options) if is_ndjson else pl.read_json(source, **options)
         except (pl.exceptions.PolarsError, ValueError) as e:
             raise MalformedDatasetException(_MALFORMED_JSON_MESSAGE) from e
 
@@ -148,19 +152,10 @@ class FormatReaderJson(FormatReader):
         self, source: Source, batch_size: int, **options: Any
     ) -> Iterator[pl.DataFrame]:
         lines_batch: list[bytes] = []
-
-        if isinstance(source, io.TextIOBase):
-            file_obj = source
-        elif isinstance(source, (io.RawIOBase, io.BufferedIOBase)):
-            file_obj = source
-        else:
-            file_obj = source
+        file_obj = source
 
         for line in file_obj:
-            if isinstance(line, str):
-                line_bytes = line.encode("utf-8")
-            else:
-                line_bytes = line
+            line_bytes = line.encode("utf-8") if isinstance(line, str) else line
 
             if not line_bytes.strip():
                 continue

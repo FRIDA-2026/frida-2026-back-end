@@ -12,7 +12,7 @@ from app.repositories.dataset import DatasetRepository
 from app.services.dataset import DatasetService
 from app.services.formats.base import Format, FormatRegistry
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
-from app.services.formats.json import FormatReaderJson, FormatWriterJson
+from app.services.formats.json import FormatReaderJson
 from app.services.strategies.proportional import ProportionalMasking
 
 
