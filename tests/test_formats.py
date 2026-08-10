@@ -5,15 +5,18 @@ plus the CSV and Parquet adapters that prove the interface out end to end.
 """
 
 import io
+import sqlite3
 from pathlib import Path
 
 import polars as pl
 import pytest
+from polars.testing import assert_frame_equal
 
-from app.core.exceptions import DatasetFileTypeException, MalformedDatasetException
+from app.core.exceptions import DatasetFileTypeException, DatasetValidationException, MalformedDatasetException
 from app.services.formats.base import Format, FormatReader, FormatRegistry, FormatWriter
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
 from app.services.formats.parquet import FormatReaderParquet
+from app.services.formats.sqlite import FormatReaderSqlite, FormatWriterSqlite
 
 # ── detect(): override ──────────────────────────────────────────────
 
@@ -76,7 +79,9 @@ def test_detect_uses_upload_file_style_filename_attribute():
         filename = "dataset.parquet"
 
         def read(self, *_args, **_kwargs):
-            raise AssertionError("should not need to read content when filename is present")
+            raise AssertionError(
+                "should not need to read content when filename is present"
+            )
 
     assert FormatReader.detect(FakeUploadFile()) is Format.PARQUET
 
@@ -146,8 +151,6 @@ def test_registry_returns_csv_reader_and_writer():
 def test_registry_raises_for_unregistered_format():
     with pytest.raises(DatasetFileTypeException):
         FormatRegistry.get_reader(Format.JSON)
-    with pytest.raises(DatasetFileTypeException):
-        FormatRegistry.get_writer(Format.SQLITE)
 
 
 # ── FormatReaderCsv / FormatWriterCsv ────────────────────────────────
@@ -236,7 +239,9 @@ def test_format_writer_write_batch_default_raises_not_implemented():
             pass
 
     with pytest.raises(NotImplementedError, match="does not support incremental"):
-        _BareWriter().write_batch(pl.DataFrame({"a": [1]}), io.BytesIO(), is_first_batch=True)
+        _BareWriter().write_batch(
+            pl.DataFrame({"a": [1]}), io.BytesIO(), is_first_batch=True
+        )
 
 
 # ── FormatReaderParquet ───────────────────────────────────────────────
@@ -256,7 +261,9 @@ def test_format_reader_parquet_reads_existing_parquet_file(tmp_path):
     assert result.to_dicts() == df.to_dicts()
 
 
-def test_format_reader_parquet_read_batches_streams_all_rows_in_bounded_chunks(tmp_path):
+def test_format_reader_parquet_read_batches_streams_all_rows_in_bounded_chunks(
+    tmp_path,
+):
     df = pl.DataFrame({"n": list(range(10))})
     path = tmp_path / "dataset.parquet"
     df.write_parquet(path)
@@ -283,3 +290,81 @@ def test_format_reader_parquet_read_batches_on_empty_file_still_yields_schema(tm
     assert len(batches) == 1
     assert batches[0].height == 0
     assert batches[0].columns == ["a", "b"]
+
+
+# ── FormatReaderSqlite / FormatWriterSqlite ────────────────────────────
+
+
+def test_format_reader_sqlite_rejects_postgres_sql(tmp_path: Path):
+    """EDGE CASE: .sql files (PostgreSQL dumps) should be rejected early."""
+    file_path = tmp_path / "dump.sql"
+    file_path.write_text("CREATE TABLE test (id INT);")
+
+    with pytest.raises(
+        DatasetValidationException,
+        match=r"PostgreSQL dumps \(.sql\) are not yet supported",
+    ):
+        FormatReader.detect(str(file_path))
+
+
+def test_format_reader_sqlite_rejects_multi_table(tmp_path: Path):
+    """EDGE CASE: SQLite DBs with > 1 table are blocked with an actionable message."""
+    file_path = tmp_path / "multi.sqlite"
+
+
+    with sqlite3.connect(file_path) as conn:
+        conn.execute("CREATE TABLE users (id INT)")
+        conn.execute("CREATE TABLE posts (id INT)")
+
+    reader = FormatReaderSqlite()
+    with pytest.raises(
+        DatasetValidationException, match="Multiple tables found in SQLite database"
+    ):
+        reader.read(str(file_path))
+
+
+def test_format_reader_sqlite_handles_types(tmp_path: Path):
+    """Validates business rules: BLOB -> string, NULL -> None."""
+    file_path = tmp_path / "types.sqlite"
+
+    with sqlite3.connect(file_path) as conn:
+        conn.execute(
+            "CREATE TABLE data (blob_col BLOB, null_col INTEGER, text_col TEXT)"
+        )
+
+        conn.execute(
+            "INSERT INTO data VALUES (?, ?, ?)",
+            (b"hello raw bytes", None, "normal text"),
+        )
+
+    reader = FormatReaderSqlite()
+    df = reader.read(str(file_path))
+
+
+    assert df["blob_col"][0] == "hello raw bytes"  # BLOB to string
+    assert df["null_col"][0] is None  # NULL to None
+    assert df["text_col"][0] == "normal text"
+
+
+def test_format_writer_sqlite_round_trips(tmp_path: Path):
+    """ACCEPTANCE CRITERION: Upload -> Parquet -> Download round-trips correctly."""
+    file_path = tmp_path / "roundtrip.sqlite"
+
+    original_df = pl.DataFrame(
+        {
+            "id": pl.Series([1, 2], dtype=pl.Int64),
+            "name": pl.Series(["Alice", "Bob"], dtype=pl.Utf8),
+            "score": pl.Series([10.5, 20.2], dtype=pl.Float64),
+        }
+    )
+
+    writer = FormatWriterSqlite()
+    writer.write(original_df, str(file_path))
+
+
+    assert file_path.exists()
+
+    reader = FormatReaderSqlite()
+    roundtrip_df = reader.read(str(file_path))
+
+    assert_frame_equal(original_df, roundtrip_df)

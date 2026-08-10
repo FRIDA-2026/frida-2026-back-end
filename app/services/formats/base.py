@@ -8,7 +8,7 @@ from typing import IO, Any, ClassVar
 import polars as pl
 
 from app.core.config import settings
-from app.core.exceptions import DatasetFileTypeException
+from app.core.exceptions import DatasetFileTypeException, DatasetValidationException
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,10 @@ class FormatReader(ABC):
 
         name = _source_name(source)
         if name:
-            fmt = _EXTENSION_MAP.get(Path(name).suffix.lower())
+            ext = Path(name).suffix.lower()
+            if ext == ".sql":
+                raise DatasetValidationException("PostgreSQL dumps (.sql) are not yet supported.")
+            fmt = _EXTENSION_MAP.get(ext)
             if fmt is not None:
                 return fmt
 

@@ -325,7 +325,7 @@ async def test_download_unsupported_format_param_raises():
     from app.core.exceptions import DatasetFileTypeException
 
     with pytest.raises(DatasetFileTypeException):
-        FormatRegistry.get_writer(Format("sqlite"))  # writer not registered for sqlite yet
+        FormatRegistry.get_writer(Format("json"))  # writer not registered for json yet
 
 
 @pytest.mark.asyncio
