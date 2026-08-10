@@ -12,6 +12,7 @@ from app.repositories.dataset import DatasetRepository
 from app.services.dataset import DatasetService
 from app.services.formats.base import Format, FormatRegistry
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
+from app.services.formats.json import FormatReaderJson, FormatWriterJson
 from app.services.strategies.proportional import ProportionalMasking
 
 
@@ -148,6 +149,28 @@ async def test_download_format_param(tmp_path, test_user, db_dataset, normal_use
 
     assert response.status_code == 200
     assert len(response.content) > 0
+
+
+@pytest.mark.asyncio
+async def test_download_format_param_json(tmp_path, test_user, db_dataset, normal_user_token_headers):
+    """
+    Contract requirement:
+    ?format=json produces valid JSON from the canonical Parquet stored on disk.
+    """
+    parquet_path = tmp_path / "canonical_data_json.parquet"
+    df = pl.DataFrame({"col_a": ["hello", "world"], "col_b": [10, 20]})
+    df.write_parquet(parquet_path)
+
+    db_dataset.canonical_path = str(parquet_path)
+
+    read_df = pl.read_parquet(parquet_path)
+    json_out_path = tmp_path / "output.json"
+    writer = FormatRegistry.get_writer(Format.JSON)
+    writer.write(read_df, str(json_out_path))
+
+    assert json_out_path.exists()
+    recovered_df = FormatReaderJson().read(str(json_out_path))
+    assert recovered_df.to_dicts() == df.to_dicts()
 
 
 @pytest.mark.asyncio

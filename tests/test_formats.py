@@ -21,6 +21,7 @@ from app.services.formats.excel import (
     FormatReaderExcel,
     FormatWriterExcel,
 )
+from app.services.formats.json import FormatReaderJson, FormatWriterJson
 from app.services.formats.parquet import FormatReaderParquet
 from tests.conftest import FIXTURES_DIR
 
@@ -154,7 +155,7 @@ def test_registry_returns_csv_reader_and_writer():
 
 def test_registry_raises_for_unregistered_format():
     with pytest.raises(DatasetFileTypeException):
-        FormatRegistry.get_reader(Format.JSON)
+        FormatRegistry.get_reader(Format.SQLITE)
     with pytest.raises(DatasetFileTypeException):
         FormatRegistry.get_writer(Format.SQLITE)
 
@@ -379,3 +380,141 @@ def test_format_reader_parquet_read_batches_on_empty_file_still_yields_schema(tm
     assert len(batches) == 1
     assert batches[0].height == 0
     assert batches[0].columns == ["a", "b"]
+
+
+# ── FormatReaderJson / FormatWriterJson ──────────────────────────────
+
+
+def test_registry_returns_json_reader_and_writer():
+    assert isinstance(FormatRegistry.get_reader(Format.JSON), FormatReaderJson)
+    assert isinstance(FormatRegistry.get_writer(Format.JSON), FormatWriterJson)
+
+
+def test_detect_ndjson_extension():
+    assert FormatReader.detect("dataset.ndjson") is Format.JSON
+
+
+def test_format_reader_json_reads_array_of_objects(tmp_path):
+    path = tmp_path / "dataset.json"
+    path.write_text('[{"name": "Alice", "age": 30}, {"name": "Bob", "age": 40}]')
+
+    df = FormatReaderJson().read(str(path))
+
+    assert df.columns == ["name", "age"]
+    assert df.to_dicts() == [{"name": "Alice", "age": 30}, {"name": "Bob", "age": 40}]
+
+
+def test_format_reader_json_reads_ndjson_line_delimited(tmp_path):
+    path = tmp_path / "dataset.ndjson"
+    path.write_text('{"name": "Alice", "age": 30}\n{"name": "Bob", "age": 40}\n')
+
+    df = FormatReaderJson().read(str(path))
+
+    assert df.columns == ["name", "age"]
+    assert df.to_dicts() == [{"name": "Alice", "age": 30}, {"name": "Bob", "age": 40}]
+
+
+def test_format_reader_json_read_batches_ndjson(tmp_path):
+    path = tmp_path / "dataset.ndjson"
+    lines = "\n".join(f'{{"id": {i}, "val": "v{i}"}}' for i in range(10))
+    path.write_text(f"{lines}\n")
+
+    batches = list(FormatReaderJson().read_batches(str(path), batch_size=3))
+
+    assert len(batches) > 1
+    total = pl.concat(batches)
+    assert total.height == 10
+    assert total["id"].to_list() == list(range(10))
+
+
+def test_format_reader_json_read_batches_json_array(tmp_path):
+    path = tmp_path / "dataset.json"
+    items = ", ".join(f'{{"id": {i}}}' for i in range(10))
+    path.write_text(f"[{items}]")
+
+    batches = list(FormatReaderJson().read_batches(str(path), batch_size=3))
+
+    assert len(batches) > 1
+    total = pl.concat(batches)
+    assert total.height == 10
+    assert total["id"].to_list() == list(range(10))
+
+
+def test_format_reader_json_empty_array_returns_empty_dataframe(tmp_path):
+    path = tmp_path / "empty.json"
+    path.write_text("[]")
+
+    df = FormatReaderJson().read(str(path))
+    assert df.is_empty()
+
+
+def test_format_reader_json_empty_file_returns_empty_dataframe(tmp_path):
+    path = tmp_path / "empty.json"
+    path.write_bytes(b"")
+
+    df = FormatReaderJson().read(str(path))
+    assert df.is_empty()
+
+
+def test_format_reader_json_flattens_first_level_nested_objects(tmp_path):
+    path = tmp_path / "nested1.json"
+    path.write_text('[{"id": 1, "address": {"city": "Natal", "state": "RN"}}]')
+
+    df = FormatReaderJson().read(str(path))
+
+    assert "city" in df.columns
+    assert "state" in df.columns
+    assert df.to_dicts() == [{"id": 1, "city": "Natal", "state": "RN"}]
+
+
+def test_format_reader_json_raises_malformed_on_deeper_nesting(tmp_path):
+    path = tmp_path / "nested2.json"
+    path.write_text('[{"id": 1, "address": {"city": "Natal", "geo": {"lat": -5.7, "lon": -35.2}}}]')
+
+    with pytest.raises(MalformedDatasetException, match="Nested objects beyond the first level are not supported"):
+        FormatReaderJson().read(str(path))
+
+
+def test_format_writer_json_round_trips_array(tmp_path):
+    df = pl.DataFrame({"name": ["Alice", "Bob"], "age": [30, 40]})
+    path = tmp_path / "out.json"
+
+    FormatWriterJson().write(df, str(path))
+    result = FormatReaderJson().read(str(path))
+
+    assert result.to_dicts() == df.to_dicts()
+
+
+def test_format_writer_json_round_trips_ndjson(tmp_path):
+    df = pl.DataFrame({"name": ["Alice", "Bob"], "age": [30, 40]})
+    path = tmp_path / "out.ndjson"
+
+    FormatWriterJson().write(df, str(path))
+    result = FormatReaderJson().read(str(path))
+
+    assert result.to_dicts() == df.to_dicts()
+
+
+def test_detect_jsonl_extension():
+    assert FormatReader.detect("dataset.jsonl") is Format.JSON
+
+
+def test_format_reader_json_handles_utf8_bom(tmp_path):
+    path = tmp_path / "bom.json"
+    content = b"\xef\xbb\xbf" + b'[{"id": 1, "name": "Alice"}]'
+    path.write_bytes(content)
+
+    df = FormatReaderJson().read(str(path))
+    assert df.to_dicts() == [{"id": 1, "name": "Alice"}]
+
+
+def test_format_reader_json_handles_nested_object_field_collision(tmp_path):
+    path = tmp_path / "collision.json"
+    path.write_text('[{"name": "RootName", "info": {"name": "NestedName", "age": 30}}]')
+
+    df = FormatReaderJson().read(str(path))
+    assert "name" in df.columns
+    assert "info_name" in df.columns
+    assert df.to_dicts() == [{"name": "RootName", "info_name": "NestedName", "age": 30}]
+
+
