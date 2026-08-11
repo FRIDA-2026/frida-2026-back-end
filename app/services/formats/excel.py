@@ -28,16 +28,45 @@ _PASSWORD_ERROR = (
 _MERGED_CELLS_ERROR = "Merged cells are not supported. Please unmerge all cells in the sheet and upload again."
 _SHEET_NOT_FOUND_ERROR = "The specified sheet name '{sheet_name}' was not found in the workbook."
 
+# Magic bytes for legacy .xls (Compound File Binary Format / OLE2)
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
 
 @register_reader(Format.XLSX)
 @register_reader(Format.XLS)
 class FormatReaderExcel(FormatReader):
+    # Davi's fix: Forces the pipeline to materialize the decrypted stream into a seekable buffer
+    requires_seekable_source = True
+
+    def _check_legacy_or_protected(self, source: Source) -> None:
+        """TL/Davi Fix: Block legacy .xls and OLE2 streams with a domain exception."""
+        is_legacy_or_protected = False
+
+        if isinstance(source, (str, Path)):
+            if str(source).lower().endswith(".xls"):
+                is_legacy_or_protected = True
+            else:
+                try:
+                    with open(source, "rb") as f:
+                        if f.read(8) == _OLE2_MAGIC:
+                            is_legacy_or_protected = True
+                except Exception:
+                    pass
+        elif hasattr(source, "read") and source.seekable():
+            pos = source.tell()
+            magic = source.read(8)
+            source.seek(pos)
+            if magic == _OLE2_MAGIC:
+                is_legacy_or_protected = True
+
+        if is_legacy_or_protected:
+            raise DatasetValidationException(_PASSWORD_ERROR)
+
     def _get_workbook_and_sheet(
         self, source: Source, sheet_name: str | None = None, read_only: bool = False
     ) -> tuple[openpyxl.Workbook, openpyxl.worksheet.worksheet.Worksheet]:
-        # TL Decision: Throw NotImplementedError for legacy .xls
-        if isinstance(source, (str, Path)) and str(source).lower().endswith(".xls"):
-            raise NotImplementedError("Legacy Excel format (.xls) is not supported. Please use .xlsx.")
+
+        self._check_legacy_or_protected(source)
 
         try:
             # We default to read_only=False because openpyxl's ReadOnlyWorksheet
