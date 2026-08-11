@@ -641,12 +641,13 @@ async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
 
     raw_parquet_path = str(tmp_path / "raw_canonical.parquet")
     Path(raw_parquet_path).write_bytes(b"PAR1_RAW")
-    _set_dataset_uploaded(ds_id, raw_parquet_path)
+    _set_dataset_uploaded(ds_id, raw_parquet_path, "csv")
 
     with task_sync_db() as db:
         updated = db.get(Dataset, ds_id)
         assert updated.status == DatasetStatus.UPLOADED
         assert updated.canonical_path == raw_parquet_path
+        assert updated.original_format == "csv"
 
     anonymized_parquet_path = str(tmp_path / "anonymized.parquet")
     Path(anonymized_parquet_path).write_bytes(b"PAR1_ANON")
@@ -705,16 +706,12 @@ async def test_csv_read_forces_string_schema_contract(tmp_path):
     assert df["zip_code"].to_list() == ["00501", "00123"]
 
 
-@pytest.mark.xfail(
-    reason="Card 2.1 WIP: ExportFormat validation on download endpoint pending Card 2.1 implementation",
-    strict=False,
-)
 @pytest.mark.asyncio
 async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
-    GET /api/v1/datasets/{id}/download?format=parquet returns 422
-    because ExportFormat accepts only valid export formats (e.g. csv).
+    GET /api/v1/datasets/{id}/download?format=json returns 422 because
+    ExportFormat only accepts valid export formats (e.g. csv, parquet).
     """
     dummy_parquet = tmp_path / "fake.parquet"
     dummy_parquet.write_bytes(b"PAR1_TEST")
@@ -729,7 +726,7 @@ async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_data
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
-            f"/api/v1/datasets/{db_dataset.id}/download?format=parquet",
+            f"/api/v1/datasets/{db_dataset.id}/download?format=json",
             headers=normal_user_token_headers,
         )
 

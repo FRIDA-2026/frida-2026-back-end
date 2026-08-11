@@ -252,8 +252,63 @@ async def test_e2e_upload_parquet_produces_correct_canonical_content(e2e_client,
     async with async_session_factory() as session:
         updated = await session.get(Dataset, dataset.id)
         assert updated.status == DatasetStatus.UPLOADED
+        assert updated.original_format == "parquet"
         canonical_path = updated.canonical_path
 
     assert Path(canonical_path).exists()
     result = pl.read_parquet(canonical_path)
     assert result.to_dicts() == original_df.to_dicts()
+
+
+@pytest.mark.asyncio
+async def test_e2e_upload_csv_records_original_format(e2e_client, celery_eager_mode, encryption_keys):
+    """Backward-compat check: a plain .csv upload through the two-phase
+    pipeline must still record original_format == 'csv', same as before
+    original_format wiring existed (it's the column's DB default, but this
+    proves the pipeline sets it explicitly rather than relying on that)."""
+    client, async_session_factory = e2e_client
+    user, dataset = await _create_user_and_dataset(async_session_factory)
+    token = create_access_token(subject=str(user.id), role=user.role.value)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    csv_content = b"email,name\ntest@example.com,Alice\ntest2@example.com,Bob"
+    files = {"file": ("upload.csv", csv_content, "text/csv")}
+
+    response = await client.post(f"/api/v1/anonymization/{dataset.id}/upload", headers=headers, files=files)
+    assert response.status_code == 200
+
+    async with async_session_factory() as session:
+        updated = await session.get(Dataset, dataset.id)
+        assert updated.status == DatasetStatus.UPLOADED
+        assert updated.original_format == "csv"
+
+
+@pytest.mark.asyncio
+async def test_e2e_chained_anonymize_records_original_format(
+    e2e_client, celery_eager_mode, encryption_keys, monkeypatch
+):
+    """The one-shot (chained) flow -- upload + anonymize in a single request,
+    via a strategy-specific endpoint -- has no separate UPLOADED checkpoint,
+    but must still record original_format once the dataset reaches PROCESSED."""
+    client, async_session_factory = e2e_client
+    monkeypatch.setattr("app.tasks.dataset.generate_certificate_for_dataset", lambda dataset_id: None)
+
+    user, dataset = await _create_user_and_dataset(async_session_factory)
+    token = create_access_token(subject=str(user.id), role=user.role.value)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    original_df = pl.DataFrame({"email": ["test@example.com", "test2@example.com"], "name": ["Alice", "Bob"]})
+    buf = io.BytesIO()
+    original_df.write_parquet(buf)
+    files = {"file": ("e2e.parquet", buf.getvalue(), "application/octet-stream")}
+    data = {"columns": "email", "alpha": "0.5"}
+
+    response = await client.post(
+        f"/api/v1/anonymization/{dataset.id}/proportional", headers=headers, files=files, data=data
+    )
+    assert response.status_code == 200
+
+    async with async_session_factory() as session:
+        updated = await session.get(Dataset, dataset.id)
+        assert updated.status == DatasetStatus.PROCESSED
+        assert updated.original_format == "parquet"

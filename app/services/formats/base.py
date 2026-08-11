@@ -27,13 +27,18 @@ class Format(StrEnum):
 class ExportFormat(StrEnum):
     """Formats the API will convert a canonical dataset into on download.
 
-    Deliberately narrower than ``Format``: every member here must have a
-    registered writer. ``Format`` also covers ingestion-only formats (e.g.
-    xlsx, sqlite) that aren't valid export targets, so it isn't fit to be
-    the public contract for the download endpoint's ``?format=`` param.
+    Deliberately narrower than ``Format``: every member here must either have
+    a registered writer, or (PARQUET specifically) be handled as a zero-copy
+    passthrough of the canonical file in ``DatasetService.download_dataset``,
+    which never reaches ``FormatRegistry.get_writer`` at all -- the canonical
+    file already *is* the requested format, so there's nothing to convert.
+    ``Format`` also covers ingestion-only formats (e.g. xlsx, sqlite) that
+    aren't valid export targets, so it isn't fit to be the public contract
+    for the download endpoint's ``?format=`` param.
     """
 
     CSV = "csv"
+    PARQUET = "parquet"
 
 
 _EXTENSION_MAP: dict[str, Format] = {
