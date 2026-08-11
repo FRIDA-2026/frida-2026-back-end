@@ -13,8 +13,8 @@ import pytest
 from app.core.exceptions import DatasetFileTypeException, MalformedDatasetException
 from app.services.formats.base import Format, FormatReader, FormatRegistry, FormatWriter
 from app.services.formats.csv import FormatReaderCsv, FormatWriterCsv
-from app.services.formats.parquet import FormatReaderParquet
 from app.services.formats.json import FormatReaderJson, FormatWriterJson
+from app.services.formats.parquet import FormatReaderParquet
 
 # ── detect(): override ──────────────────────────────────────────────
 
