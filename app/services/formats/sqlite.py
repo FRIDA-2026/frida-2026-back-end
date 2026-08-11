@@ -29,6 +29,39 @@ class FormatReaderSqlite(FormatReader):
             return batches[0]
         return pl.concat(batches)
 
+    def _get_target_table(self, cursor: sqlite3.Cursor) -> str | None:
+        """Extracts and validates the single table requirement."""
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        tables = cursor.fetchall()
+
+        if len(tables) == 0:
+            return None
+
+        # Requirement: Multi-table -> error with clear message
+        if len(tables) > 1:
+            table_names = ", ".join(t[0] for t in tables)
+            raise DatasetValidationException(
+                f"Multiple tables found in SQLite database ({table_names}). "
+                "Please provide a database with exactly one table."
+            )
+
+        return tables[0][0]
+
+    def _process_rows(self, rows: list[tuple[Any, ...]]) -> list[list[Any]]:
+        """Requirement: Handle BLOB -> string, NULL -> None, dates -> ISO string"""
+        processed_rows = []
+        for row in rows:
+            new_row = []
+            for val in row:
+                if isinstance(val, bytes):
+                    new_row.append(val.decode("utf-8", errors="replace"))
+                elif hasattr(val, "isoformat"):
+                    new_row.append(val.isoformat())
+                else:
+                    new_row.append(val)
+            processed_rows.append(new_row)
+        return processed_rows
+
     def read_batches(
         self,
         source: Source,
@@ -39,12 +72,11 @@ class FormatReaderSqlite(FormatReader):
         temp_file_path = None
         try:
             # SQLite requires a physical file path to connect. If source is an IO stream,
-            # we dump it to a temporary file first.
+            # we dump it to a temporary file first using a context manager.
             if hasattr(source, "read"):
-                temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite")
-                temp_file_path = temp_file.name
-                shutil.copyfileobj(source, temp_file)
-                temp_file.close()
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite") as temp_file:
+                    temp_file_path = temp_file.name
+                    shutil.copyfileobj(source, temp_file)
                 db_path = temp_file_path
             else:
                 db_path = str(source)
@@ -52,51 +84,23 @@ class FormatReaderSqlite(FormatReader):
             with sqlite3.connect(db_path) as conn:
                 cursor = conn.cursor()
 
-                # Extract the list of tables
-                cursor.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-                )
-                tables = cursor.fetchall()
-
-                if len(tables) == 0:
+                table_name = self._get_target_table(cursor)
+                if not table_name:
                     yield pl.DataFrame()
                     return
 
-                # Requirement: Multi-table -> error with clear message
-                if len(tables) > 1:
-                    table_names = ", ".join(t[0] for t in tables)
-                    raise DatasetValidationException(
-                        f"Multiple tables found in SQLite database ({table_names}). "
-                        "Please provide a database with exactly one table."
-                    )
-
-                table_name = tables[0][0]
-                safe_table_name = f'"{table_name.replace('"', '""')}"'
+                escaped_name = table_name.replace('"', '""')
+                safe_table_name = f'"{escaped_name}"'
 
                 cursor.execute(f"SELECT * FROM {safe_table_name}")
                 col_names = [desc[0] for desc in cursor.description]
 
                 while True:
-                    rows = (
-                        cursor.fetchmany(batch_size)
-                        if batch_size
-                        else cursor.fetchall()
-                    )
+                    rows = cursor.fetchmany(batch_size) if batch_size else cursor.fetchall()
                     if not rows:
                         break
 
-                    # Requirement: Handle BLOB -> string, NULL -> None, dates -> ISO string
-                    processed_rows = []
-                    for row in rows:
-                        new_row = []
-                        for val in row:
-                            if isinstance(val, bytes):
-                                new_row.append(val.decode("utf-8", errors="replace"))
-                            elif hasattr(val, "isoformat"):
-                                new_row.append(val.isoformat())
-                            else:
-                                new_row.append(val)
-                        processed_rows.append(new_row)
+                    processed_rows = self._process_rows(rows)
 
                     df = pl.DataFrame(processed_rows, schema=col_names, orient="row")
                     yield df
@@ -121,9 +125,8 @@ class FormatWriterSqlite(FormatWriter):
         try:
             is_io = hasattr(destination, "write")
             if is_io:
-                temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite")
-                temp_file_path = temp_file.name
-                temp_file.close()
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite") as temp_file:
+                    temp_file_path = temp_file.name
                 db_path = temp_file_path
             else:
                 db_path = str(destination)
@@ -136,13 +139,12 @@ class FormatWriterSqlite(FormatWriter):
                 columns = []
                 for col_name, dtype in df.schema.items():
                     if dtype.is_numeric():
-                        sql_type = (
-                            "REAL" if dtype in (pl.Float32, pl.Float64) else "INTEGER"
-                        )
+                        sql_type = "REAL" if dtype in (pl.Float32, pl.Float64) else "INTEGER"
                     else:
                         sql_type = "TEXT"
 
-                    safe_col_name = f'"{col_name.replace('"', '""')}"'
+                    escaped_col = col_name.replace('"', '""')
+                    safe_col_name = f'"{escaped_col}"'
                     columns.append(f"{safe_col_name} {sql_type}")
 
                 # 2. CREATE TABLE

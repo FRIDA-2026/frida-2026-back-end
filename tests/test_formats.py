@@ -79,9 +79,7 @@ def test_detect_uses_upload_file_style_filename_attribute():
         filename = "dataset.parquet"
 
         def read(self, *_args, **_kwargs):
-            raise AssertionError(
-                "should not need to read content when filename is present"
-            )
+            raise AssertionError("should not need to read content when filename is present")
 
     assert FormatReader.detect(FakeUploadFile()) is Format.PARQUET
 
@@ -239,9 +237,7 @@ def test_format_writer_write_batch_default_raises_not_implemented():
             pass
 
     with pytest.raises(NotImplementedError, match="does not support incremental"):
-        _BareWriter().write_batch(
-            pl.DataFrame({"a": [1]}), io.BytesIO(), is_first_batch=True
-        )
+        _BareWriter().write_batch(pl.DataFrame({"a": [1]}), io.BytesIO(), is_first_batch=True)
 
 
 # ── FormatReaderParquet ───────────────────────────────────────────────
@@ -311,15 +307,12 @@ def test_format_reader_sqlite_rejects_multi_table(tmp_path: Path):
     """EDGE CASE: SQLite DBs with > 1 table are blocked with an actionable message."""
     file_path = tmp_path / "multi.sqlite"
 
-
     with sqlite3.connect(file_path) as conn:
         conn.execute("CREATE TABLE users (id INT)")
         conn.execute("CREATE TABLE posts (id INT)")
 
     reader = FormatReaderSqlite()
-    with pytest.raises(
-        DatasetValidationException, match="Multiple tables found in SQLite database"
-    ):
+    with pytest.raises(DatasetValidationException, match="Multiple tables found in SQLite database"):
         reader.read(str(file_path))
 
 
@@ -328,9 +321,7 @@ def test_format_reader_sqlite_handles_types(tmp_path: Path):
     file_path = tmp_path / "types.sqlite"
 
     with sqlite3.connect(file_path) as conn:
-        conn.execute(
-            "CREATE TABLE data (blob_col BLOB, null_col INTEGER, text_col TEXT)"
-        )
+        conn.execute("CREATE TABLE data (blob_col BLOB, null_col INTEGER, text_col TEXT)")
 
         conn.execute(
             "INSERT INTO data VALUES (?, ?, ?)",
@@ -339,7 +330,6 @@ def test_format_reader_sqlite_handles_types(tmp_path: Path):
 
     reader = FormatReaderSqlite()
     df = reader.read(str(file_path))
-
 
     assert df["blob_col"][0] == "hello raw bytes"  # BLOB to string
     assert df["null_col"][0] is None  # NULL to None
@@ -360,7 +350,6 @@ def test_format_writer_sqlite_round_trips(tmp_path: Path):
 
     writer = FormatWriterSqlite()
     writer.write(original_df, str(file_path))
-
 
     assert file_path.exists()
 
