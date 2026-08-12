@@ -401,6 +401,12 @@ class DatasetService:
                 first = False
                 yield buffer.getvalue()
 
+            buffer = io.BytesIO()
+            writer.finish_stream(buffer)
+            closing_bytes = buffer.getvalue()
+            if closing_bytes:
+                yield closing_bytes
+
         return generate_chunks(), filename, writer.media_type
 
     @staticmethod

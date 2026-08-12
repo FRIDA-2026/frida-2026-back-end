@@ -199,6 +199,9 @@ class FormatWriter(ABC):
         """
         raise NotImplementedError(f"{type(self).__name__} does not support incremental/streamed export.")
 
+    def finish_stream(self, destination: Source) -> None:  # noqa: B027
+        """Finalizes incremental output if needed (e.g. closing JSON array)."""
+
 
 def _source_name(source: Source) -> str | None:
     if isinstance(source, Path):

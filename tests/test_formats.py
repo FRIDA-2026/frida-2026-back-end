@@ -420,3 +420,67 @@ def test_format_reader_json_handles_nested_object_field_collision(tmp_path):
     assert "name" in df.columns
     assert "info_name" in df.columns
     assert df.to_dicts() == [{"name": "RootName", "info_name": "NestedName", "age": 30}]
+
+
+def test_format_reader_json_read_accepts_n_rows():
+    """Issue 1: FormatReaderJson.read() must handle n_rows without raising TypeError."""
+    buf = io.BytesIO(b'[{"a": 1, "b": 10}, {"a": 2, "b": 20}]')
+    df = FormatReaderJson().read(buf, n_rows=1)
+    assert df.height == 1
+    assert df.to_dicts() == [{"a": 1, "b": 10}]
+
+
+def test_format_reader_json_requires_seekable_source():
+    """Issue 2: FormatReaderJson must declare requires_seekable_source = True."""
+    assert FormatReaderJson.requires_seekable_source is True
+
+
+def test_format_writer_json_write_batch_and_finish_stream_produces_valid_json_array():
+    """Issue 3: write_batch() + finish_stream() must produce a valid streaming JSON array."""
+    import json
+
+    batch1 = pl.DataFrame({"a": [1, 2]})
+    batch2 = pl.DataFrame({"a": [3, 4]})
+
+    buf = io.BytesIO()
+    writer = FormatWriterJson()
+    writer.write_batch(batch1, buf, is_first_batch=True)
+    writer.write_batch(batch2, buf, is_first_batch=False)
+    writer.finish_stream(buf)
+
+    raw_bytes = buf.getvalue()
+    parsed = json.loads(raw_bytes.decode("utf-8"))
+    assert parsed == [{"a": 1}, {"a": 2}, {"a": 3}, {"a": 4}]
+
+
+def test_format_reader_json_handles_sibling_struct_field_collision(tmp_path):
+    """Issue 4: Sibling structs sharing inner field names must unnest cleanly."""
+    path = tmp_path / "sibling_collision.json"
+    path.write_text('[{"a": {"id": 1, "x": 10}, "b": {"id": 2, "y": 20}}]')
+
+    df = FormatReaderJson().read(str(path))
+    assert df.columns == ["a_id", "x", "b_id", "y"]
+    assert df.to_dicts() == [{"a_id": 1, "x": 10, "b_id": 2, "y": 20}]
+
+
+def test_format_writer_json_write_jsonl_roundtrips(tmp_path):
+    """Issue 5: FormatWriterJson.write() must write NDJSON for .jsonl files."""
+    df = pl.DataFrame({"name": ["Alice", "Bob"], "age": [30, 40]})
+    path = tmp_path / "out.jsonl"
+
+    FormatWriterJson().write(df, str(path))
+    content = path.read_text()
+    assert content.startswith('{"name":')
+
+    result = FormatReaderJson().read(str(path))
+    assert result.to_dicts() == df.to_dicts()
+
+
+def test_format_reader_json_accepts_n_rows_for_json_array(tmp_path):
+    """Issue 1: read() on array JSON must accept n_rows without raising TypeError."""
+    path = tmp_path / "array.json"
+    path.write_text('[{"id": 1, "name": "Alice"}, {"id": 2, "name": "Bob"}]')
+
+    df = FormatReaderJson().read(str(path), n_rows=1)
+    assert df.height == 1
+    assert df.to_dicts() == [{"id": 1, "name": "Alice"}]

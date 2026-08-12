@@ -1,7 +1,7 @@
 import io
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import polars as pl
 
@@ -61,6 +61,42 @@ def _validate_no_deep_nesting(df: pl.DataFrame) -> list[str]:
     return struct_cols
 
 
+def _resolve_field_collisions(df: pl.DataFrame, struct_cols: list[str]) -> pl.DataFrame:
+    """Renames struct fields that collide with root columns or sibling struct fields."""
+    non_struct_cols = set(df.columns) - set(struct_cols)
+    field_counts: dict[str, int] = {}
+    for col in struct_cols:
+        for field in df.schema[col].fields:
+            field_counts[field.name] = field_counts.get(field.name, 0) + 1
+
+    used_names = set(non_struct_cols)
+    rename_exprs = []
+
+    for col in struct_cols:
+        struct_fields = [f.name for f in df.schema[col].fields]
+        new_field_names = []
+        col_modified = False
+        for f in struct_fields:
+            candidate = f"{col}_{f}" if (f in non_struct_cols or field_counts[f] > 1) else f
+            if candidate != f:
+                col_modified = True
+
+            suffix = 1
+            orig = candidate
+            while candidate in used_names:
+                candidate = f"{orig}_{suffix}"
+                suffix += 1
+                col_modified = True
+
+            used_names.add(candidate)
+            new_field_names.append(candidate)
+
+        if col_modified:
+            rename_exprs.append(pl.col(col).struct.rename_fields(new_field_names))
+
+    return df.with_columns(rename_exprs) if rename_exprs else df
+
+
 def _process_nested_objects(df: pl.DataFrame) -> pl.DataFrame:
     """
     Flattens 1-level nested struct columns and raises MalformedDatasetException
@@ -74,18 +110,7 @@ def _process_nested_objects(df: pl.DataFrame) -> pl.DataFrame:
     if not struct_cols:
         return df
 
-    existing_cols = set(df.columns)
-    rename_exprs = []
-
-    for col in struct_cols:
-        other_cols = existing_cols - {col}
-        struct_fields = [f.name for f in df.schema[col].fields]
-        if any(f in other_cols for f in struct_fields):
-            new_field_names = [f if f not in other_cols else f"{col}_{f}" for f in struct_fields]
-            rename_exprs.append(pl.col(col).struct.rename_fields(new_field_names))
-
-    if rename_exprs:
-        df = df.with_columns(rename_exprs)
+    df = _resolve_field_collisions(df, struct_cols)
 
     try:
         return df.unnest(struct_cols)
@@ -95,6 +120,8 @@ def _process_nested_objects(df: pl.DataFrame) -> pl.DataFrame:
 
 @register_reader(Format.JSON)
 class FormatReaderJson(FormatReader):
+    requires_seekable_source: ClassVar[bool] = True
+
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
         try:
             # Check for empty stream/file content
@@ -111,8 +138,14 @@ class FormatReaderJson(FormatReader):
         is_ndjson = _is_ndjson_source(source)
 
         try:
-            df = pl.read_ndjson(source, **options) if is_ndjson else pl.read_json(source, **options)
-        except (pl.exceptions.PolarsError, ValueError) as e:
+            if is_ndjson:
+                df = pl.read_ndjson(source, **options)
+            else:
+                n_rows = options.pop("n_rows", None)
+                df = pl.read_json(source, **options)
+                if n_rows is not None and not df.is_empty():
+                    df = df.slice(0, n_rows)
+        except (pl.exceptions.PolarsError, ValueError, TypeError) as e:
             raise MalformedDatasetException(_MALFORMED_JSON_MESSAGE) from e
 
         return _process_nested_objects(df)
@@ -180,14 +213,43 @@ class FormatReaderJson(FormatReader):
 class FormatWriterJson(FormatWriter):
     media_type = "application/json"
 
+    def __init__(self) -> None:
+        self._has_written_items = False
+
     def write(self, df: pl.DataFrame, destination: Source, **options: Any) -> None:
         line_delimited = options.pop("line_delimited", False)
         dest_name = _source_name(destination)
 
-        if line_delimited or (dest_name and dest_name.lower().endswith(".ndjson")):
+        if line_delimited or (dest_name and dest_name.lower().endswith((".ndjson", ".jsonl"))):
             df.write_ndjson(destination, **options)
         else:
             df.write_json(destination, **options)
 
     def write_batch(self, df: pl.DataFrame, destination: Source, *, is_first_batch: bool) -> None:
-        df.write_ndjson(destination)
+        mode = "wb" if is_first_batch else "ab"
+        dest_io = destination if hasattr(destination, "write") else open(destination, mode)  # noqa: SIM115
+        try:
+            if is_first_batch:
+                self._has_written_items = False
+                dest_io.write(b"[\n")
+
+            if not df.is_empty():
+                ndjson_buf = io.BytesIO()
+                df.write_ndjson(ndjson_buf)
+                lines = [line for line in ndjson_buf.getvalue().splitlines() if line.strip()]
+                if lines:
+                    if self._has_written_items:
+                        dest_io.write(b",\n")
+                    dest_io.write(b",\n".join(lines))
+                    self._has_written_items = True
+        finally:
+            if not hasattr(destination, "write"):
+                dest_io.close()
+
+    def finish_stream(self, destination: Source) -> None:
+        dest_io = destination if hasattr(destination, "write") else open(destination, "ab")  # noqa: SIM115
+        try:
+            dest_io.write(b"\n]")
+        finally:
+            if not hasattr(destination, "write"):
+                dest_io.close()
