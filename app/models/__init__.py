@@ -4,6 +4,7 @@ from app.models.base import BaseModel
 from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.dataset import Dataset, DatasetStatus, Owner, dataset_owners
 from app.models.user import User, UserRole, UserStatus
+from app.models.privacy_profile import PrivacyProfile
 
 __all__ = [
     "AuditAction",
@@ -20,4 +21,5 @@ __all__ = [
     "UserRole",
     "UserStatus",
     "dataset_owners",
+    "PrivacyProfile",
 ]
