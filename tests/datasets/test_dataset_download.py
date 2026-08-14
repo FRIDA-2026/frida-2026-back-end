@@ -14,6 +14,7 @@ from httpx import AsyncClient
 from app.core.config import settings
 from app.core.exceptions import DatasetValidationException, EntityNotFoundException
 from app.models.dataset import Dataset, DatasetStatus
+from app.services.formats.base import ExportFormat
 from app.services.formats.parquet import FormatReaderParquet
 from tests.conftest import FIXTURES_DIR, async_session_test, make_dataset_service
 
@@ -89,6 +90,51 @@ class TestDatasetDownloadService:
                 content = b"".join(chunks)
 
             assert b"id,name,email,age,city" in content
+
+    @pytest.mark.asyncio
+    async def test_download_dataset_parquet_never_touches_format_registry(self, test_user):
+        """
+        Regression test: requesting ?format=parquet must be a pure file
+        passthrough -- it must never call FormatReaderParquet.read() or
+        .read_batches() at all, since the canonical file already is the
+        requested format and there's nothing to decode or convert. If a
+        future change routes this through the normal reader/writer path
+        again, this test fails immediately.
+        """
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="Zero Copy Regression Test",
+                abstract="Abstract.",
+                description="Desc",
+                keywords=["a", "b", "c"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+
+            service = make_dataset_service(session)
+
+            with (
+                patch.object(FormatReaderParquet, "read", side_effect=AssertionError("must not call .read()")),
+                patch.object(
+                    FormatReaderParquet,
+                    "read_batches",
+                    side_effect=AssertionError("must not call .read_batches()"),
+                ),
+            ):
+                chunks, filename, media_type = await service.download_dataset(
+                    dataset.id, test_user, format=ExportFormat.PARQUET
+                )
+                content = b"".join(chunks)
+
+            assert media_type == "application/octet-stream"
+            assert filename.endswith(".parquet")
+            assert content == (FIXTURES_DIR / "sample.parquet").read_bytes()
 
     @pytest.mark.asyncio
     async def test_download_dataset_not_processed(self, test_user):
@@ -303,14 +349,12 @@ class TestDatasetDownloadAPI:
         assert b"id,name,email,age,city" in response.content
 
     @pytest.mark.asyncio
-    async def test_download_dataset_api_ingestion_only_format_returns_422(
-        self, client: AsyncClient, auth_headers, test_user
-    ):
-        """Test: GET /datasets/{id}/download?format=parquet - a real ingestion-side Format,
-        but not a member of the export-only ExportFormat contract this endpoint accepts."""
+    async def test_download_dataset_api_parquet_is_zero_copy(self, client: AsyncClient, auth_headers, test_user):
+        """Test: GET /datasets/{id}/download?format=parquet - the canonical file is already
+        Parquet, so this must be a byte-for-byte passthrough, not a re-serialization."""
         async with async_session_test() as session:
             dataset = Dataset(
-                title="Unsupported Format Test",
+                title="Zero Copy Test",
                 abstract="Abstract.",
                 description="Desc",
                 keywords=["a", "b", "c"],
@@ -329,7 +373,9 @@ class TestDatasetDownloadAPI:
             f"{settings.API_V1_STR}/datasets/{dataset_id}/download?format=parquet", headers=auth_headers
         )
 
-        assert response.status_code == 422
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/octet-stream")
+        assert response.content == (FIXTURES_DIR / "sample.parquet").read_bytes()
 
     @pytest.mark.asyncio
     async def test_download_dataset_api_invalid_format_returns_422(self, client: AsyncClient, auth_headers, test_user):
