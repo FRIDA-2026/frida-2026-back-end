@@ -34,12 +34,16 @@ def upgrade() -> None:
     else:
         level_col = sa.Enum("HIGH_PRIVACY", "BALANCED", "HIGH_UTILITY", name="privacylevel")
 
+    from sqlalchemy.dialects import postgresql
+
+    strategy_params_col = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
+
     op.create_table(
         "privacy_profiles",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("name", sa.String(length=255), nullable=False),
         sa.Column("level", level_col, nullable=False, server_default="BALANCED"),
-        sa.Column("strategy_params", sa.JSON(), nullable=False),
+        sa.Column("strategy_params", strategy_params_col, nullable=False),
         sa.Column("is_builtin", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column("owner_id", sa.Integer(), nullable=True),
