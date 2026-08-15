@@ -39,6 +39,7 @@ class ExportFormat(StrEnum):
 
     CSV = "csv"
     PARQUET = "parquet"
+    JSON = "json"
 
 
 _EXTENSION_MAP: dict[str, Format] = {
@@ -46,6 +47,8 @@ _EXTENSION_MAP: dict[str, Format] = {
     ".xlsx": Format.XLSX,
     ".xls": Format.XLS,
     ".json": Format.JSON,
+    ".ndjson": Format.JSON,
+    ".jsonl": Format.JSON,
     ".parquet": Format.PARQUET,
     ".sqlite": Format.SQLITE,
     ".sqlite3": Format.SQLITE,
@@ -195,6 +198,9 @@ class FormatWriter(ABC):
         line-oriented output (CSV) overrides this explicitly instead.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support incremental/streamed export.")
+
+    def finish_stream(self, destination: Source) -> None:  # noqa: B027
+        """Finalizes incremental output if needed (e.g. closing JSON array)."""
 
 
 def _source_name(source: Source) -> str | None:

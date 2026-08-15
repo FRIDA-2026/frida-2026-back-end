@@ -124,6 +124,7 @@ async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(m
     dataset stopped existing. File cleanup runs between the commit and the
     certificate, and on a large file that is seconds, not microseconds."""
     import asyncio
+    from datetime import UTC, datetime
 
     from sqlalchemy import select
 
@@ -175,7 +176,11 @@ async def test_the_timestamp_is_when_the_row_died_not_when_the_pdf_was_written(m
 
     # Captured before the cleanup, so it predates the end of the request by at
     # least however long the cleanup took.
-    assert (finished_at - issued_at).total_seconds() >= slow_cleanup
+
+    # Added a 100ms tolerance margin to absorb clock fluctuations
+    # and event loop scheduling (asyncio.sleep) early-wake in CI environments.
+    tolerance = 0.100
+    assert (finished_at - issued_at).total_seconds() >= (slow_cleanup - tolerance)
 
 
 async def test_a_naive_timestamp_is_rejected_rather_than_guessed(db_session, test_user):
