@@ -32,3 +32,6 @@ class FormatReaderParquet(FormatReader):
             # (e.g. CSV export) still need a frame to pull the header/schema
             # from. Mirrors FormatReaderCsv's own empty-file handling.
             yield pl.DataFrame(schema=lazy.collect_schema())
+
+
+

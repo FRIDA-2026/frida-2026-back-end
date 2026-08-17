@@ -170,6 +170,8 @@ class FormatWriterSqlite(FormatWriter):
 
             # Fix C901: Extracted column building logic
             col_defs = self._build_column_definitions(df)
+            if not col_defs:
+                return
             create_stmt = f"CREATE TABLE {safe_table_name} ({', '.join(col_defs)});"
             cursor.execute(create_stmt)
 

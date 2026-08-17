@@ -394,18 +394,24 @@ class DatasetService:
         fp = str(canonical_path)
 
         def generate_chunks() -> Iterator[bytes]:
-            first = True
-            for batch in reader.read_batches(fp):
-                buffer = io.BytesIO()
-                writer.write_batch(batch, buffer, is_first_batch=first)
-                first = False
-                yield buffer.getvalue()
+            try:
+                first = True
+                for batch in reader.read_batches(fp):
+                    buffer = io.BytesIO()
+                    writer.write_batch(batch, buffer, is_first_batch=first)
+                    first = False
+                    yield buffer.getvalue()
 
-            buffer = io.BytesIO()
-            writer.finish_stream(buffer)
-            closing_bytes = buffer.getvalue()
-            if closing_bytes:
-                yield closing_bytes
+                buffer = io.BytesIO()
+                writer.finish_stream(buffer)
+                closing_bytes = buffer.getvalue()
+                if closing_bytes:
+                    yield closing_bytes
+            except NotImplementedError:
+                df = reader.read(fp)
+                buffer = io.BytesIO()
+                writer.write(df, buffer)
+                yield buffer.getvalue()
 
         return generate_chunks(), filename, writer.media_type
 
