@@ -90,9 +90,7 @@ async def test_preview_reads_parquet(tmp_path, test_user, db_dataset, setup_db):
         db_dataset.canonical_path = str(parquet_path)
         await session.commit()
 
-        service = DatasetService(
-            DatasetRepository(session), BackgroundTaskRepository(session)
-        )
+        service = DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
         preview = await service.preview_dataset(db_dataset.id, test_user)
 
     assert preview["total_rows"] == 4
@@ -114,9 +112,7 @@ async def test_preview_reads_parquet(tmp_path, test_user, db_dataset, setup_db):
 
 
 @pytest.mark.asyncio
-async def test_download_format_param(
-    tmp_path, test_user, db_dataset, normal_user_token_headers
-):
+async def test_download_format_param(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
     ?format=csv produces valid CSV from the canonical Parquet stored on disk.
@@ -145,9 +141,7 @@ async def test_download_format_param(
         session.add(db_dataset)
         await session.commit()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
             f"/api/v1/datasets/{db_dataset.id}/download?format=csv",
             headers=normal_user_token_headers,
@@ -158,9 +152,7 @@ async def test_download_format_param(
 
 
 @pytest.mark.asyncio
-async def test_download_format_param_json(
-    tmp_path, test_user, db_dataset, normal_user_token_headers
-):
+async def test_download_format_param_json(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
     ?format=json produces valid JSON from the canonical Parquet stored on disk.
@@ -221,9 +213,7 @@ async def test_backward_compat(tmp_path, sample_dataframe):
 
     # Step 3: Apply anonymization strategy
     strategy = ProportionalMasking(alpha=0.5)
-    masked_df = df_raw.with_columns(
-        [strategy.apply_expr(pl.col("email")).alias("email")]
-    )
+    masked_df = df_raw.with_columns([strategy.apply_expr(pl.col("email")).alias("email")])
 
     # Step 4: Write anonymized Parquet
     anonymized_parquet = tmp_path / "anonymized.parquet"
@@ -359,9 +349,7 @@ async def test_download_unsupported_format_param_raises():
     from app.services.formats.base import Format  # Garantindo o import
 
     with pytest.raises(DatasetFileTypeException):
-        FormatRegistry.get_writer(
-            Format("parquet")
-        )  # writer not registered for parquet (it streams directly)
+        FormatRegistry.get_writer(Format("parquet"))  # writer not registered for parquet (it streams directly)
 
 
 @pytest.mark.asyncio
@@ -384,9 +372,7 @@ async def test_format_registry_lookup_contract():
     strict=False,
 )
 @pytest.mark.asyncio
-async def test_download_converts_parquet_to_csv_on_the_fly(
-    tmp_path, test_user, db_dataset, normal_user_token_headers
-):
+async def test_download_converts_parquet_to_csv_on_the_fly(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
     GET /api/v1/datasets/{id}/download?format=csv reads canonical Parquet, converts
@@ -404,9 +390,7 @@ async def test_download_converts_parquet_to_csv_on_the_fly(
         db_dataset.status = DatasetStatus.PROCESSED
         await session.commit()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
             f"/api/v1/datasets/{db_dataset.id}/download?format=csv",
             headers=normal_user_token_headers,
@@ -429,9 +413,7 @@ async def test_download_converts_parquet_to_csv_on_the_fly(
     strict=False,
 )
 @pytest.mark.asyncio
-async def test_download_format_param_defaults_to_csv(
-    tmp_path, test_user, db_dataset, normal_user_token_headers
-):
+async def test_download_format_param_defaults_to_csv(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
     GET /api/v1/datasets/{id}/download omitting ?format= defaults to 'csv'.
@@ -448,9 +430,7 @@ async def test_download_format_param_defaults_to_csv(
         db_dataset.status = DatasetStatus.PROCESSED
         await session.commit()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
             f"/api/v1/datasets/{db_dataset.id}/download",
             headers=normal_user_token_headers,
@@ -467,9 +447,7 @@ async def test_download_format_param_defaults_to_csv(
     strict=False,
 )
 @pytest.mark.asyncio
-async def test_download_unsupported_format_rejected(
-    tmp_path, test_user, db_dataset, normal_user_token_headers
-):
+async def test_download_unsupported_format_rejected(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
     GET /api/v1/datasets/{id}/download?format=unsupported returns an error response.
@@ -486,9 +464,7 @@ async def test_download_unsupported_format_rejected(
         db_dataset.status = DatasetStatus.PROCESSED
         await session.commit()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
             f"/api/v1/datasets/{db_dataset.id}/download?format=pdf",
             headers=normal_user_token_headers,
@@ -498,9 +474,7 @@ async def test_download_unsupported_format_rejected(
 
 
 @pytest.mark.asyncio
-async def test_preview_strictly_reads_parquet_canonical(
-    tmp_path, test_user, db_dataset
-):
+async def test_preview_strictly_reads_parquet_canonical(tmp_path, test_user, db_dataset):
     """
     Contract requirement:
     preview_dataset reads strictly from Parquet canonical files and calculates correct stats.
@@ -522,9 +496,7 @@ async def test_preview_strictly_reads_parquet_canonical(
         db_dataset.status = DatasetStatus.PROCESSED
         await session.commit()
 
-        service = DatasetService(
-            DatasetRepository(session), BackgroundTaskRepository(session)
-        )
+        service = DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
         preview = await service.preview_dataset(db_dataset.id, test_user)
 
     assert preview["total_rows"] == 5
@@ -588,9 +560,7 @@ def task_sync_db(tmp_path, monkeypatch):
     from app.models.base import BaseModel
 
     db_file = tmp_path / "task_sync_contract_test.db"
-    sync_engine = create_engine(
-        f"sqlite:///{db_file}", connect_args={"check_same_thread": False}
-    )
+    sync_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
     BaseModel.metadata.create_all(sync_engine)
     sync_factory = sessionmaker(sync_engine, expire_on_commit=False)
 
@@ -630,9 +600,7 @@ async def test_old_canonical_file_cleaned_up_on_re_anonymize(tmp_path, task_sync
         db.commit()
         dataset_id = dataset.id
 
-    _update_canonical_path_and_algorithm(
-        dataset_id, str(new_file), algorithm="proportional"
-    )
+    _update_canonical_path_and_algorithm(dataset_id, str(new_file), algorithm="proportional")
 
     assert not old_file.exists()
     assert new_file.exists()
@@ -713,9 +681,7 @@ async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
 
     anonymized_parquet_path = str(tmp_path / "anonymized.parquet")
     Path(anonymized_parquet_path).write_bytes(b"PAR1_ANON")
-    _update_canonical_path_and_algorithm(
-        ds_id, anonymized_parquet_path, algorithm="proportional"
-    )
+    _update_canonical_path_and_algorithm(ds_id, anonymized_parquet_path, algorithm="proportional")
 
     with task_sync_db() as db:
         updated = db.get(Dataset, ds_id)
@@ -728,9 +694,7 @@ async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
     strict=False,
 )
 @pytest.mark.asyncio
-async def test_header_only_parquet_downloads_as_csv_header(
-    tmp_path, test_user, db_dataset
-):
+async def test_header_only_parquet_downloads_as_csv_header(tmp_path, test_user, db_dataset):
     """
     Contract requirement:
     Downloading a 0-row canonical Parquet file (header-only) streams a valid CSV
@@ -748,12 +712,8 @@ async def test_header_only_parquet_downloads_as_csv_header(
         db_dataset.status = DatasetStatus.PROCESSED
         await session.commit()
 
-        service = DatasetService(
-            DatasetRepository(session), BackgroundTaskRepository(session)
-        )
-        chunks, _filename, media_type = await service.download_dataset(
-            db_dataset.id, test_user
-        )
+        service = DatasetService(DatasetRepository(session), BackgroundTaskRepository(session))
+        chunks, _filename, media_type = await service.download_dataset(db_dataset.id, test_user)
         content = b"".join(chunks)
 
     assert media_type == "text/csv"
@@ -777,9 +737,7 @@ async def test_csv_read_forces_string_schema_contract(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_download_endpoint_rejects_ingestion_only_format(
-    tmp_path, db_dataset, normal_user_token_headers
-):
+async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
     GET /api/v1/datasets/{id}/download?format=xlsx returns 422 because
@@ -796,9 +754,7 @@ async def test_download_endpoint_rejects_ingestion_only_format(
         db_dataset.status = DatasetStatus.PROCESSED
         await session.commit()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
             f"/api/v1/datasets/{db_dataset.id}/download?format=xlsx",
             headers=normal_user_token_headers,

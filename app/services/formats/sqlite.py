@@ -1,14 +1,11 @@
-import shutil
 import sqlite3
-import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 
-from app.core.config import settings
-from app.core.exceptions import DatasetValidationException
+from app.core.exceptions import DatasetValidationException, MalformedDatasetException
 from app.services.formats.base import (
     Format,
     FormatReader,
@@ -19,25 +16,65 @@ from app.services.formats.base import (
 )
 
 
-@register_reader(Format.SQLITE)
 class FormatReaderSqlite(FormatReader):
+    """
+    Reads datasets from SQLite databases.
+    Requires a seekable source because SQLite is a binary database format.
+    """
+
+    requires_seekable_source = True
+
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
-        batches = list(self.read_batches(source, batch_size=None, **options))
-        if not batches:
-            return pl.DataFrame()
-        if len(batches) == 1:
-            return batches[0]
-        return pl.concat(batches)
+        n_rows = options.get("n_rows")
+        conn = self._get_connection(source)
 
-    def _get_target_table(self, cursor: sqlite3.Cursor) -> str | None:
-        """Extracts and validates the single table requirement."""
-        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
-        tables = cursor.fetchall()
+        with conn:
+            # Fix RUF059: Prefix unused variable with underscore
+            _table_name, col_names, rows, type_map = self._extract_table_data(conn, n_rows)
 
-        if len(tables) == 0:
-            return None
+        # Fix SIM108: Ternary operator
+        df = pl.DataFrame(schema=col_names) if not rows else pl.DataFrame(rows, schema=col_names, orient="row")
 
-        # Requirement: Multi-table -> error with clear message
+        return self._restore_rich_types(df, col_names, type_map)
+
+    # Fix C901: Splitting complexity into helper methods
+    def _get_connection(self, source: Source) -> sqlite3.Connection:
+        if hasattr(source, "read"):
+            content = source.read()
+            if not content:
+                raise MalformedDatasetException("Dataset file is empty (0 bytes).")
+            try:
+                conn = sqlite3.connect(":memory:")
+                conn.deserialize(content)
+                return conn
+            except sqlite3.DatabaseError as e:
+                # Fix B904: added "from e"
+                raise MalformedDatasetException(f"Invalid or corrupted SQLite file: {e}") from e
+        else:
+            db_path = str(source)
+            if Path(db_path).exists() and Path(db_path).stat().st_size == 0:
+                raise MalformedDatasetException("Dataset file is empty (0 bytes).")
+            try:
+                return sqlite3.connect(db_path)
+            except sqlite3.DatabaseError as e:
+                # Fix B904: added "from e"
+                raise MalformedDatasetException(f"Invalid or corrupted SQLite file: {e}") from e
+
+    # Fix E501: Line broken into multiple lines
+    def _extract_table_data(
+        self, conn: sqlite3.Connection, n_rows: int | None
+    ) -> tuple[str, list[str], list[Any], dict[str, str]]:
+        try:
+            cursor = conn.cursor()
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';")
+            tables = cursor.fetchall()
+        except sqlite3.DatabaseError as e:
+            # Fix B904: added "from e"
+            raise MalformedDatasetException(f"Invalid or corrupted SQLite file: {e}") from e
+
+        if not tables:
+            raise MalformedDatasetException("No tables found in SQLite database.")
+
         if len(tables) > 1:
             table_names = ", ".join(t[0] for t in tables)
             raise DatasetValidationException(
@@ -45,128 +82,142 @@ class FormatReaderSqlite(FormatReader):
                 "Please provide a database with exactly one table."
             )
 
-        return tables[0][0]
+        table_name = tables[0][0]
+        escaped_name = table_name.replace('"', '""')
+        safe_table_name = f'"{escaped_name}"'
 
-    def _process_rows(self, rows: list[tuple[Any, ...]]) -> list[list[Any]]:
-        """Requirement: Handle BLOB -> string, NULL -> None, dates -> ISO string"""
-        processed_rows = []
-        for row in rows:
-            new_row = []
-            for val in row:
-                if isinstance(val, bytes):
-                    new_row.append(val.decode("utf-8", errors="replace"))
-                elif hasattr(val, "isoformat"):
-                    new_row.append(val.isoformat())
+        query = f"SELECT * FROM {safe_table_name}"
+        if n_rows is not None:
+            query += f" LIMIT {n_rows}"
+
+        cursor.execute(query)
+        rows = cursor.fetchall()
+        col_names = [description[0] for description in cursor.description]
+
+        cursor.execute(f"PRAGMA table_info({safe_table_name})")
+        pragma_info = cursor.fetchall()
+        type_map = {info[1]: info[2].upper() for info in pragma_info}
+
+        return table_name, col_names, rows, type_map
+
+    def _restore_rich_types(self, df: pl.DataFrame, col_names: list[str], type_map: dict[str, str]) -> pl.DataFrame:
+        exprs = []
+        for col in col_names:
+            sql_type = type_map.get(col, "")
+
+            if sql_type == "BOOLEAN":
+                if df.schema[col] == pl.String:
+                    exprs.append((pl.col(col).str.to_lowercase() == "true").alias(col))
                 else:
-                    new_row.append(val)
-            processed_rows.append(new_row)
-        return processed_rows
+                    exprs.append(pl.col(col).cast(pl.Boolean).alias(col))
+            elif sql_type == "DATE":
+                # Fix E501: Broken across multiple lines
+                exprs.append(pl.col(col).cast(pl.String).str.strptime(pl.Date, "%Y-%m-%d", strict=False).alias(col))
+            elif sql_type == "DATETIME":
+                # Fix E501: Broken across multiple lines
+                exprs.append(
+                    pl.col(col).cast(pl.String).str.strptime(pl.Datetime, "%Y-%m-%d %H:%M:%S", strict=False).alias(col)
+                )
+            elif sql_type == "BLOB":
+                exprs.append(pl.col(col).cast(pl.Binary).alias(col))
+
+        if exprs:
+            df = df.with_columns(exprs)
+        return df
 
     def read_batches(
         self,
         source: Source,
         *,
-        batch_size: int | None = settings.STREAM_BATCH_SIZE,
+        batch_size: int | None = 10000,
         **options: Any,
     ) -> Iterator[pl.DataFrame]:
-        temp_file_path = None
-        try:
-            # SQLite requires a physical file path to connect. If source is an IO stream,
-            # we dump it to a temporary file first using a context manager.
-            if hasattr(source, "read"):
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite") as temp_file:
-                    temp_file_path = temp_file.name
-                    shutil.copyfileobj(source, temp_file)
-                db_path = temp_file_path
-            else:
-                db_path = str(source)
+        df = self.read(source, **options)
+        if df.height == 0:
+            yield df
+            return
 
-            with sqlite3.connect(db_path) as conn:
-                cursor = conn.cursor()
+        chunk_size = batch_size if batch_size else df.height
+        for i in range(0, df.height, chunk_size):
+            yield df.slice(i, chunk_size)
 
-                table_name = self._get_target_table(cursor)
-                if not table_name:
-                    yield pl.DataFrame()
-                    return
 
-                escaped_name = table_name.replace('"', '""')
-                safe_table_name = f'"{escaped_name}"'
-
-                cursor.execute(f"SELECT * FROM {safe_table_name}")
-                col_names = [desc[0] for desc in cursor.description]
-
-                while True:
-                    rows = cursor.fetchmany(batch_size) if batch_size else cursor.fetchall()
-                    if not rows:
-                        break
-
-                    processed_rows = self._process_rows(rows)
-
-                    df = pl.DataFrame(processed_rows, schema=col_names, orient="row")
-                    yield df
-
-                    if not batch_size:
-                        break
-        finally:
-            if temp_file_path:
-                Path(temp_file_path).unlink(missing_ok=True)
+@register_reader(Format.SQLITE)
+class FormatReaderSqliteRegistered(FormatReaderSqlite):
+    pass
 
 
 @register_writer(Format.SQLITE)
 class FormatWriterSqlite(FormatWriter):
     """
-    NOTE: FormatWriterSqlite implements single-shot write() only.
-    SQLite databases are random-access binary files. They cannot be incrementally
-    appended to an open HTTP streaming response. Thus, write_batch() is not supported.
+    Writes datasets to a SQLite database.
     """
 
+    media_type = "application/x-sqlite3"
+
     def write(self, df: pl.DataFrame, destination: Source, **options: Any) -> None:
-        temp_file_path = None
-        try:
-            is_io = hasattr(destination, "write")
+        table_name = options.get("table_name", "dataset")
+        safe_table_name = f'"{table_name.replace('"', '""')}"'
+
+        is_io = hasattr(destination, "write")
+        db_path = ":memory:" if is_io else str(destination)
+
+        if not is_io:
+            Path(db_path).unlink(missing_ok=True)
+
+        with sqlite3.connect(db_path) as conn:
+            cursor = conn.cursor()
+
+            # Fix C901: Extracted column building logic
+            col_defs = self._build_column_definitions(df)
+            create_stmt = f"CREATE TABLE {safe_table_name} ({', '.join(col_defs)});"
+            cursor.execute(create_stmt)
+
+            # Fix C901: Extracted df preparation logic
+            processed_df = self._prepare_dataframe_for_write(df)
+            rows = processed_df.rows()
+
+            if rows:
+                placeholders = ", ".join(["?"] * len(df.columns))
+                insert_stmt = f"INSERT INTO {safe_table_name} VALUES ({placeholders});"
+                cursor.executemany(insert_stmt, rows)
+
+            conn.commit()
+
             if is_io:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite") as temp_file:
-                    temp_file_path = temp_file.name
-                db_path = temp_file_path
+                destination.write(conn.serialize())
+
+    def _build_column_definitions(self, df: pl.DataFrame) -> list[str]:
+        col_defs = []
+        for name, dtype in df.schema.items():
+            if dtype == pl.Boolean:
+                sqlite_type = "BOOLEAN"
+            elif dtype == pl.Date:
+                sqlite_type = "DATE"
+            elif dtype in (pl.Datetime, pl.Time):
+                sqlite_type = "DATETIME"
+            elif dtype == pl.Binary:
+                sqlite_type = "BLOB"
+            elif dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
+                sqlite_type = "INTEGER"
+            elif dtype in (pl.Float32, pl.Float64):
+                sqlite_type = "REAL"
             else:
-                db_path = str(destination)
+                sqlite_type = "TEXT"
 
-            with sqlite3.connect(db_path) as conn:
-                cursor = conn.cursor()
-                table_name = "dataset"
+            safe_col_name = f'"{name.replace('"', '""')}"'
+            col_defs.append(f"{safe_col_name} {sqlite_type}")
+        return col_defs
 
-                # 1. Map Polars data types to SQLite data types
-                columns = []
-                for col_name, dtype in df.schema.items():
-                    if dtype.is_numeric():
-                        sql_type = "REAL" if dtype in (pl.Float32, pl.Float64) else "INTEGER"
-                    else:
-                        sql_type = "TEXT"
-
-                    escaped_col = col_name.replace('"', '""')
-                    safe_col_name = f'"{escaped_col}"'
-                    columns.append(f"{safe_col_name} {sql_type}")
-
-                # 2. CREATE TABLE
-                create_stmt = f"CREATE TABLE {table_name} ({', '.join(columns)})"
-                cursor.execute(f"DROP TABLE IF EXISTS {table_name}")
-                cursor.execute(create_stmt)
-
-                # 3. INSERT DATA
-                if not df.is_empty():
-                    placeholders = ", ".join(["?"] * len(df.columns))
-                    insert_stmt = f"INSERT INTO {table_name} VALUES ({placeholders})"
-
-                    # Polars iter_rows() handles conversion of rows to Python tuples
-                    rows = df.iter_rows()
-                    cursor.executemany(insert_stmt, rows)
-
-                conn.commit()
-
-            # If writing to an HTTP stream (IO), copy the completed temp file to the stream
-            if is_io and temp_file_path:
-                with open(temp_file_path, "rb") as f:
-                    shutil.copyfileobj(f, destination)
-        finally:
-            if temp_file_path:
-                Path(temp_file_path).unlink(missing_ok=True)
+    def _prepare_dataframe_for_write(self, df: pl.DataFrame) -> pl.DataFrame:
+        exprs = []
+        for name, dtype in df.schema.items():
+            if dtype == pl.Date:
+                exprs.append(pl.col(name).cast(pl.String).alias(name))
+            elif dtype in (pl.Datetime, pl.Time):
+                exprs.append(pl.col(name).dt.strftime("%Y-%m-%d %H:%M:%S").alias(name))
+            elif dtype == pl.Boolean:
+                exprs.append(pl.col(name).cast(pl.Int8).alias(name))
+            else:
+                exprs.append(pl.col(name))
+        return df.with_columns(exprs)
