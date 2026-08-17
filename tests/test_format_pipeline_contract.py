@@ -346,9 +346,10 @@ async def test_download_unsupported_format_param_raises():
     Requesting an unregistered format from FormatRegistry raises DatasetFileTypeException.
     """
     from app.core.exceptions import DatasetFileTypeException
+    from app.services.formats.base import Format  # Garantindo o import
 
     with pytest.raises(DatasetFileTypeException):
-        FormatRegistry.get_writer(Format("sqlite"))  # writer not registered for sqlite yet
+        FormatRegistry.get_writer(Format("parquet"))  # writer not registered for parquet (it streams directly)
 
 
 @pytest.mark.asyncio
@@ -401,7 +402,10 @@ async def test_download_converts_parquet_to_csv_on_the_fly(tmp_path, test_user, 
     # Parse body bytes as CSV
     csv_df = pl.read_csv(io.BytesIO(response.content))
     assert csv_df.columns == ["sku", "price"]
-    assert csv_df.to_dicts() == [{"sku": "A100", "price": 15.5}, {"sku": "B200", "price": 29.99}]
+    assert csv_df.to_dicts() == [
+        {"sku": "A100", "price": 15.5},
+        {"sku": "B200", "price": 29.99},
+    ]
 
 
 @pytest.mark.xfail(
@@ -646,7 +650,10 @@ async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
     and UPLOADED -> PROCESSED (standalone anonymize).
     """
     from app.models.dataset import DatasetStatus
-    from app.tasks.dataset import _set_dataset_uploaded, _update_canonical_path_and_algorithm
+    from app.tasks.dataset import (
+        _set_dataset_uploaded,
+        _update_canonical_path_and_algorithm,
+    )
 
     with task_sync_db() as db:
         ds = Dataset(
@@ -733,8 +740,8 @@ async def test_csv_read_forces_string_schema_contract(tmp_path):
 async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
-    GET /api/v1/datasets/{id}/download?format=sqlite returns 422 because
-    ExportFormat only accepts valid export formats (e.g. csv, json, parquet).
+    GET /api/v1/datasets/{id}/download?format=xlsx returns 422 because
+    ExportFormat only accepts valid export formats (e.g. csv, json, parquet, sqlite).
     """
     dummy_parquet = tmp_path / "fake.parquet"
     dummy_parquet.write_bytes(b"PAR1_TEST")
@@ -749,7 +756,7 @@ async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_data
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
-            f"/api/v1/datasets/{db_dataset.id}/download?format=sqlite",
+            f"/api/v1/datasets/{db_dataset.id}/download?format=xlsx",
             headers=normal_user_token_headers,
         )
 
