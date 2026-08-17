@@ -34,6 +34,11 @@ from app.tasks.certificate import issue_deletion_certificate
 
 logger = logging.getLogger(__name__)
 
+# Chunk size for the zero-copy download path (DatasetService._stream_file_chunks).
+# Matches app.core.encryption.CHUNK_SIZE's magnitude; kept as its own constant
+# since it's a different concern (HTTP file streaming, not encryption).
+_FILE_STREAM_CHUNK_SIZE = 1024 * 1024
+
 
 class FileAsyncReader(Protocol):
     async def read(self, size: int) -> bytes: ...
@@ -348,10 +353,15 @@ class DatasetService:
         self, dataset_id: int, user: User, format: ExportFormat = ExportFormat.CSV
     ) -> tuple[Iterator[bytes], str, str]:
         """
-        Prepare a streamed, converted dataset for download.
-        Returns a tuple of (chunks, filename, media_type). ``chunks`` reads
-        the canonical Parquet file in bounded batches and converts each
-        batch to the requested format, so the full dataset is never
+        Prepare a streamed dataset for download.
+        Returns a tuple of (chunks, filename, media_type).
+
+        The canonical file is always Parquet. When PARQUET is requested, this
+        is a zero-copy passthrough: ``chunks`` reads the canonical file off
+        disk and yields it unchanged -- no FormatReader, no FormatWriter, no
+        DataFrame ever gets built, since there's nothing to convert. Any
+        other format reads the canonical file in bounded batches and
+        converts each batch on the fly, so the full dataset is never
         materialized in memory at once.
 
         Users can only download datasets that have been processed (canonical_path is set).
@@ -372,6 +382,13 @@ class DatasetService:
                 "The dataset file is no longer available. It may have been deleted or corrupted."
             )
 
+        # Sanitize title to create a safe filename
+        safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
+        filename = f"{safe_title}_{dataset_id}.{format.value.lower()}"
+
+        if format == ExportFormat.PARQUET:
+            return self._stream_file_chunks(canonical_path), filename, "application/octet-stream"
+
         reader = FormatRegistry.get_reader(Format.PARQUET)
         writer = FormatRegistry.get_writer(Format(format.value))
         fp = str(canonical_path)
@@ -384,10 +401,20 @@ class DatasetService:
                 first = False
                 yield buffer.getvalue()
 
-        # Sanitize title to create a safe filename
-        safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", dataset.title)
-        filename = f"{safe_title}_{dataset_id}.{format.value.lower()}"
+            buffer = io.BytesIO()
+            writer.finish_stream(buffer)
+            closing_bytes = buffer.getvalue()
+            if closing_bytes:
+                yield closing_bytes
+
         return generate_chunks(), filename, writer.media_type
+
+    @staticmethod
+    def _stream_file_chunks(path: Path, chunk_size: int = _FILE_STREAM_CHUNK_SIZE) -> Iterator[bytes]:
+        """Yields ``path``'s bytes unchanged, in bounded chunks -- the zero-copy download path."""
+        with open(path, "rb") as f:
+            while chunk := f.read(chunk_size):
+                yield chunk
 
     async def preview_dataset(self, dataset_id: int, user: User) -> dict:
         """

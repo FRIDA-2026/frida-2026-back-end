@@ -27,14 +27,20 @@ class Format(StrEnum):
 class ExportFormat(StrEnum):
     """Formats the API will convert a canonical dataset into on download.
 
-    Deliberately narrower than ``Format``: every member here must have a
-    registered writer. ``Format`` also covers ingestion-only formats (e.g.
-    xlsx, sqlite) that aren't valid export targets, so it isn't fit to be
-    the public contract for the download endpoint's ``?format=`` param.
+    Deliberately narrower than ``Format``: every member here must either have
+    a registered writer, or (PARQUET specifically) be handled as a zero-copy
+    passthrough of the canonical file in ``DatasetService.download_dataset``,
+    which never reaches ``FormatRegistry.get_writer`` at all -- the canonical
+    file already *is* the requested format, so there's nothing to convert.
+    ``Format`` also covers ingestion-only formats (e.g. xlsx, sqlite) that
+    aren't valid export targets, so it isn't fit to be the public contract
+    for the download endpoint's ``?format=`` param.
     """
 
     CSV = "csv"
     SQLITE = "sqlite"  # Review Fix: Added sqlite to ExportFormat
+    PARQUET = "parquet"
+    JSON = "json"
 
 
 _EXTENSION_MAP: dict[str, Format] = {
@@ -42,6 +48,8 @@ _EXTENSION_MAP: dict[str, Format] = {
     ".xlsx": Format.XLSX,
     ".xls": Format.XLS,
     ".json": Format.JSON,
+    ".ndjson": Format.JSON,
+    ".jsonl": Format.JSON,
     ".parquet": Format.PARQUET,
     ".sqlite": Format.SQLITE,
     ".sqlite3": Format.SQLITE,
@@ -194,6 +202,9 @@ class FormatWriter(ABC):
         line-oriented output (CSV) overrides this explicitly instead.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support incremental/streamed export.")
+
+    def finish_stream(self, destination: Source) -> None:  # noqa: B027
+        """Finalizes incremental output if needed (e.g. closing JSON array)."""
 
 
 def _source_name(source: Source) -> str | None:
