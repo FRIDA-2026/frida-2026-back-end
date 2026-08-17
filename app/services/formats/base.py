@@ -34,6 +34,7 @@ class ExportFormat(StrEnum):
     """
 
     CSV = "csv"
+    SQLITE = "sqlite"  # Review Fix: Added sqlite to ExportFormat
 
 
 _EXTENSION_MAP: dict[str, Format] = {
@@ -207,6 +208,10 @@ def _source_name(source: Source) -> str | None:
 
 def _sniff_content(source: Source) -> Format:
     header = _peek(source, _SNIFF_BUFFER_SIZE)
+
+    # Review Fix: Block .sql memory streams by looking for common SQL dump keywords
+    if header.lstrip().upper().startswith((b"CREATE TABLE", b"INSERT INTO", b"--", b"/*")):
+        raise DatasetValidationException("PostgreSQL dumps (.sql) are not yet supported.")
 
     if header.startswith(_SQLITE_MAGIC):
         return Format.SQLITE
