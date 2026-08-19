@@ -30,7 +30,9 @@ class FormatReaderSqlite(FormatReader):
         conn = self._get_connection(source)
 
         with conn:
-            _table_name, col_names, rows, type_map = self._extract_table_data(conn, n_rows, target_table_name=table_name)
+            _table_name, col_names, rows, type_map = self._extract_table_data(
+                conn, n_rows, target_table_name=table_name
+            )
 
         df = pl.DataFrame(schema=col_names) if not rows else pl.DataFrame(rows, schema=col_names, orient="row")
 

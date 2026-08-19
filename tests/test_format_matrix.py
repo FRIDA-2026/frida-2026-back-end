@@ -3,7 +3,7 @@ Parametrized format round-trip integration tests covering all 5 upload formats
 x 5 download formats = 25 total combinations.
 
 Tests the full end-to-end format pipeline contract:
-Upload (Format A) -> Read into Polars -> Canonical Parquet -> Anonymization -> Download Export (Format B) -> Verification
+Upload (Format A) -> Read Polars -> Canonical Parquet -> Anonymization -> Download (Format B)
 
 Edge Cases Covered:
 1. None / missing values (text, numeric, boolean, date)
@@ -21,10 +21,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-import app.services.formats
+from app.core.exceptions import MalformedDatasetException
 from app.services.formats.base import Format, FormatRegistry
 from app.services.strategies.proportional import ProportionalMasking
-from app.core.exceptions import MalformedDatasetException
 
 FORMATS = ["csv", "xlsx", "json", "parquet", "sqlite"]
 
@@ -90,12 +89,12 @@ def test_format_round_trip_edge_cases(
         f"Expected {edge_case_dataframe.height}, got {df_raw.height}."
     )
 
-    #  Step 2: Write Raw Canonical Parquet 
+    #  Step 2: Write Raw Canonical Parquet
     raw_parquet_path = tmp_path / "raw_canonical.parquet"
     df_raw.write_parquet(raw_parquet_path)
     assert raw_parquet_path.exists()
 
-    #  Step 3: Apply Anonymization (Parquet -> Anonymized Parquet) 
+    #  Step 3: Apply Anonymization (Parquet -> Anonymized Parquet)
     strategy = ProportionalMasking(alpha=0.5)
     masked_df = df_raw.with_columns([strategy.apply_expr(pl.col("email")).alias("email")])
 
@@ -103,7 +102,7 @@ def test_format_round_trip_edge_cases(
     masked_df.write_parquet(anonymized_parquet_path)
     assert anonymized_parquet_path.exists()
 
-    #  Step 4: Download / Export (Canonical Parquet -> Format B) 
+    #  Step 4: Download / Export (Canonical Parquet -> Format B)
     canonical_df = pl.read_parquet(anonymized_parquet_path)
     ext_download = "sqlite" if download_format == "sqlite" else download_format
     download_file = tmp_path / f"download.{ext_download}"
@@ -111,7 +110,7 @@ def test_format_round_trip_edge_cases(
     _write_dataframe_to_format(canonical_df, download_format, download_file)
     assert download_file.exists()
 
-    #  Step 5: Read Downloaded File & Verify Edge Cases 
+    #  Step 5: Read Downloaded File & Verify Edge Cases
     df_result = _read_dataframe_from_format(download_format, download_file)
 
     diag = f"Combination: upload='{upload_format}' -> download='{download_format}'"
