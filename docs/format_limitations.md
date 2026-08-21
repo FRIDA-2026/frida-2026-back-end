@@ -24,3 +24,13 @@ $$\text{Upload (CSV / XLSX / JSON / Parquet / SQLite)} \rightarrow \text{Canonic
 - **Non-Streaming Materialization**: Excel files (openpyxl ZIP archives) require full in-memory workbook construction before saving; batch streaming falls back to single-shot materialization.
 - **Un-cached Formulas**: Formula cells created by external scripts without pre-computed cached values return `null`.
 - **Merged Cells**: Workbooks containing merged cells are rejected (`DatasetValidationException`) to maintain tabular integrity.
+
+### 5. SQLite (`.sqlite`, `.sqlite3`, `.db`)
+- **Single-Shot Materialization**: SQLite binary database files are page-structured B-trees and cannot be constructed by concatenating per-batch byte streams. `FormatWriterSqlite` relies on single-shot materialization (`conn.serialize()`), routing through `DatasetService.download_dataset`'s `NotImplementedError` fallback stream.
+- **IEEE 754 NaN Coercion**: SQLite float handling coerces IEEE `NaN` values to `NULL` (Python `None`), whereas `inf` and `-inf` are preserved.
+- **Table Selection**: Databases with multiple tables require specifying `options={"table_name": "target_table"}`; databases with exactly one table are ingested automatically.
+
+---
+
+## 0-Byte & Empty Dataset Ingestion
+- Exporting 0-row DataFrames into formats without column header definitions or empty 0-byte file structures triggers `MalformedDatasetException` upon re-ingestion, as readers require at least a valid table schema or header definition.

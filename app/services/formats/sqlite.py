@@ -157,27 +157,25 @@ class FormatWriterSqlite(FormatWriter):
     media_type = "application/x-sqlite3"
 
     def write(self, df: pl.DataFrame, destination: Source, **options: Any) -> None:
-        self.write_batch(df, destination, is_first_batch=True, **options)
-
-    def write_batch(self, df: pl.DataFrame, destination: Source, *, is_first_batch: bool, **options: Any) -> None:
         table_name = options.get("table_name", "dataset")
-        safe_table_name = f'"{table_name.replace('"', '""')}"'
+        escaped_table_name = table_name.replace('"', '""')
+        safe_table_name = f'"{escaped_table_name}"'
 
         is_io = hasattr(destination, "write")
         db_path = ":memory:" if is_io else str(destination)
 
-        if is_first_batch and not is_io:
+        if not is_io:
             Path(db_path).unlink(missing_ok=True)
 
         with sqlite3.connect(db_path) as conn:
             cursor = conn.cursor()
 
-            if is_first_batch:
-                col_defs = self._build_column_definitions(df)
-                if not col_defs:
-                    return
-                create_stmt = f"CREATE TABLE {safe_table_name} ({', '.join(col_defs)});"
-                cursor.execute(create_stmt)
+            col_defs = self._build_column_definitions(df)
+            if not col_defs:
+                return
+
+            create_stmt = f"CREATE TABLE {safe_table_name} ({', '.join(col_defs)});"
+            cursor.execute(create_stmt)
 
             processed_df = self._prepare_dataframe_for_write(df)
             rows = processed_df.rows()
@@ -210,7 +208,8 @@ class FormatWriterSqlite(FormatWriter):
             else:
                 sqlite_type = "TEXT"
 
-            safe_col_name = f'"{name.replace('"', '""')}"'
+            escaped_col_name = name.replace('"', '""')
+            safe_col_name = f'"{escaped_col_name}"'
             col_defs.append(f"{safe_col_name} {sqlite_type}")
         return col_defs
 

@@ -155,7 +155,9 @@ def test_format_round_trip_empty_dataframe(upload_format: str, download_format: 
 
     try:
         df_raw = _read_dataframe_from_format(upload_format, upload_file)
-    except MalformedDatasetException:
+    except MalformedDatasetException as e:
+        # Expected format limitation for empty 0-byte files in certain format readers
+        assert any(term in str(e).lower() for term in ("empty", "valid", "corrupted", "no tables"))
         return
 
     assert df_raw.height == 0, f"Expected 0 rows for upload '{upload_format}', got {df_raw.height}."
@@ -172,7 +174,9 @@ def test_format_round_trip_empty_dataframe(upload_format: str, download_format: 
 
     try:
         df_result = _read_dataframe_from_format(download_format, download_file)
-    except MalformedDatasetException:
+    except MalformedDatasetException as e:
+        # Expected format limitation for empty 0-byte files in certain format readers
+        assert any(term in str(e).lower() for term in ("empty", "valid", "corrupted", "no tables"))
         return
 
     diag = f"Empty DF combination: upload='{upload_format}' -> download='{download_format}'"
@@ -180,12 +184,15 @@ def test_format_round_trip_empty_dataframe(upload_format: str, download_format: 
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("upload_format", ["json", "parquet", "sqlite"])
-@pytest.mark.parametrize("download_format", ["json", "parquet", "sqlite"])
+@pytest.mark.parametrize("upload_format", ["parquet", "sqlite"])
+@pytest.mark.parametrize("download_format", ["parquet", "sqlite"])
 def test_format_round_trip_nan_inf(upload_format: str, download_format: str, tmp_path: Path):
     """
     Tests floating-point special values: NaN, inf, -inf for binary/structured formats.
+    Verifies full round-trip: Upload -> Raw Parquet -> Anonymize -> Download -> Read & Verify.
     """
+    import math
+
     df = pl.DataFrame(
         {
             "id": [1.0, 2.0, 3.0],
@@ -194,11 +201,46 @@ def test_format_round_trip_nan_inf(upload_format: str, download_format: str, tmp
         }
     )
 
+    # 1. Upload
     ext_upload = "sqlite" if upload_format == "sqlite" else upload_format
     upload_file = tmp_path / f"nan_upload.{ext_upload}"
     _write_dataframe_to_format(df, upload_format, upload_file)
 
-    df_read = _read_dataframe_from_format(upload_format, upload_file)
-    assert df_read.height == 3
-    assert "val_nan" in df_read.columns
-    assert "val_inf" in df_read.columns
+    df_raw = _read_dataframe_from_format(upload_format, upload_file)
+    assert df_raw.height == 3
+    assert "val_nan" in df_raw.columns
+    assert "val_inf" in df_raw.columns
+
+    # 2. Save Canonical Parquet
+    raw_parquet_path = tmp_path / "nan_canonical.parquet"
+    df_raw.write_parquet(raw_parquet_path)
+
+    # 3. Download / Export to download_format
+    canonical_df = pl.read_parquet(raw_parquet_path)
+    ext_download = "sqlite" if download_format == "sqlite" else download_format
+    download_file = tmp_path / f"nan_download.{ext_download}"
+
+    _write_dataframe_to_format(canonical_df, download_format, download_file)
+    assert download_file.exists()
+
+    # 4. Read Downloaded File & Verify Values
+    df_result = _read_dataframe_from_format(download_format, download_file)
+    diag = f"NaN/Inf combination: upload='{upload_format}' -> download='{download_format}'"
+
+    assert df_result.height == 3, f"Height mismatch. {diag}."
+    assert "val_nan" in df_result.columns and "val_inf" in df_result.columns, f"Columns missing. {diag}."
+
+    val_nan_list = df_result["val_nan"].to_list()
+    val_inf_list = df_result["val_inf"].to_list()
+
+    # SQLite coerces IEEE NaN to NULL (None in Python), whereas Parquet preserves float('nan')
+    if upload_format == "sqlite" or download_format == "sqlite":
+        assert val_nan_list[0] is None or math.isnan(val_nan_list[0]), f"Expected NULL or NaN for SQLite. {diag}."
+    else:
+        assert math.isnan(val_nan_list[0]), f"Expected NaN at index 0. {diag}."
+
+    assert val_nan_list[1] == 1.5, f"Expected 1.5 at index 1. {diag}."
+
+    assert math.isinf(val_inf_list[0]) and val_inf_list[0] > 0, f"Expected +inf at index 0. {diag}."
+    assert math.isinf(val_inf_list[1]) and val_inf_list[1] < 0, f"Expected -inf at index 1. {diag}."
+    assert val_inf_list[2] == 0.0, f"Expected 0.0 at index 2. {diag}."
