@@ -601,3 +601,28 @@ class TestDatasetsIntegration:
             data = response.json()
             assert data["owners_number"] == 3
             assert len(data["owners"]) == 3
+
+    @pytest.mark.asyncio
+    async def test_get_dataset_formats_authenticated(self, client: AsyncClient, auth_headers):
+        """Test: GET /datasets/formats - Success when authenticated"""
+        response = await client.get(
+            f"{settings.API_V1_STR}/datasets/formats",
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert "upload" in data
+        assert "download" in data
+        assert isinstance(data["upload"], list)
+        assert isinstance(data["download"], list)
+        assert "csv" in data["upload"]
+        assert "csv" in data["download"]
+        assert "xlsx" in data["upload"]
+        assert "xlsx" not in data["download"]
+
+    @pytest.mark.asyncio
+    async def test_get_dataset_formats_unauthenticated(self, client: AsyncClient):
+        """Test: GET /datasets/formats - Fails when not authenticated"""
+        response = await client.get(f"{settings.API_V1_STR}/datasets/formats")
+        assert response.status_code == 401
+

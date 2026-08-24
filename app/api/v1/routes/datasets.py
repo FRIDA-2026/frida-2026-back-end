@@ -9,12 +9,14 @@ from app.core.exceptions import DatasetValidationException
 from app.schemas.common import GenericMessage
 from app.schemas.dataset.request import DatasetCreate, DatasetDeleteRequest, DatasetUpdateJson
 from app.schemas.dataset.response import (
+    DatasetFormatsResponse,
     DatasetGetResponse,
     DatasetPreviewResponse,
     DatasetUploadImageResponse,
 )
 from app.schemas.pagination import PaginatedResponse
-from app.services.formats.base import ExportFormat
+from app.services.formats.base import ExportFormat, Format
+
 
 router = APIRouter()
 
@@ -48,7 +50,24 @@ async def list_my_datasets(
     return await dataset_service.list_my_datasets(query_options, current_user)
 
 
+@router.get(
+    "/formats",
+    response_model=DatasetFormatsResponse,
+    summary="Get allowed dataset formats for upload and download",
+)
+async def get_dataset_formats(current_user: CurrentUser):
+    """
+    Returns the allowed formats for dataset upload (Format) and download (ExportFormat).
+    Requires authentication.
+    """
+    return DatasetFormatsResponse(
+        upload=[f.value for f in Format],
+        download=[f.value for f in ExportFormat],
+    )
+
+
 @router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="Get dataset by ID")
+
 async def get_dataset(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
     """
     Retrieves a specific dataset by its ID.
