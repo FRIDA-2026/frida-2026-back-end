@@ -5,6 +5,7 @@ from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.form_data import UpdateImageDep, ValidatedImage
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.services import DatasetServiceDep
+from app.core.config import settings
 from app.core.exceptions import DatasetValidationException
 from app.schemas.common import GenericMessage
 from app.schemas.dataset.request import DatasetCreate, DatasetDeleteRequest, DatasetUpdateJson
@@ -62,6 +63,7 @@ async def get_dataset_formats(current_user: CurrentUser):
     return DatasetFormatsResponse(
         upload=[f.value for f in Format],
         download=[f.value for f in ExportFormat],
+        max_file_size_bytes=settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024,
     )
 
 

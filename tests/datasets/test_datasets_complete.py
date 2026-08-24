@@ -613,8 +613,11 @@ class TestDatasetsIntegration:
         data = response.json()
         assert "upload" in data
         assert "download" in data
+        assert "max_file_size_bytes" in data
         assert isinstance(data["upload"], list)
         assert isinstance(data["download"], list)
+        assert isinstance(data["max_file_size_bytes"], int)
+        assert data["max_file_size_bytes"] == settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
         assert "csv" in data["upload"]
         assert "csv" in data["download"]
         assert "xlsx" in data["upload"]

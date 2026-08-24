@@ -80,3 +80,4 @@ class DatasetPreviewResponse(BaseModel):
 class DatasetFormatsResponse(BaseModel):
     upload: list[str]
     download: list[str]
+    max_file_size_bytes: int
