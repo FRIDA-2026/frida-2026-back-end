@@ -10,6 +10,7 @@ from app.core.security import get_password_hash
 from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.dataset import Dataset, DatasetStatus, Owner
 from app.models.user import User, UserRole, UserStatus
+from app.models.privacy_profile import PrivacyProfile
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,47 @@ async def seed():
                 db.add(sample_owner)
                 await db.commit()
                 await db.refresh(sample_owner)
+
+
+            # =========================================================================
+            # PRIVACY PROFILES (COLE O NOSSO NOVO CÓDIGO EXATAMENTE AQUI)
+            # =========================================================================
+            res_profiles = await db.execute(select(PrivacyProfile))
+            if not res_profiles.scalars().first():
+                logger.info("Seeding default Privacy Profiles...")
+                default_profiles = [
+                    PrivacyProfile(
+                        name="High Privacy",
+                        level="high_privacy",
+                        strategy_params={
+                            "k_anonymity": {"k": 10},
+                            "proportional": {"alpha": 0.1},
+                            "differential_privacy": {"epsilon": 0.1}
+                        }
+                    ),
+                    PrivacyProfile(
+                        name="Balanced",
+                        level="balanced",
+                        strategy_params={
+                            "k_anonymity": {"k": 5},
+                            "proportional": {"alpha": 0.5},
+                            "differential_privacy": {"epsilon": 1.0}
+                        }
+                    ),
+                    PrivacyProfile(
+                        name="High Utility",
+                        level="high_utility",
+                        strategy_params={
+                            "k_anonymity": {"k": 2},
+                            "proportional": {"alpha": 0.9},
+                            "differential_privacy": {"epsilon": 5.0}
+                        }
+                    )
+                ]
+                db.add_all(default_profiles)
+                await db.flush()
+            # =========================================================================
+
 
             # =========================================================================
             # ADMIN DATA (To prove isolation)

@@ -75,3 +75,17 @@ class DatasetPreviewResponse(BaseModel):
     total_columns: int
     preview_rows: list[dict]  # First 5 rows
     columns: list[ColumnStatResponse]
+
+
+class ColumnSchema(BaseModel):
+    name: str
+    dtype: str
+    null_count: int
+    unique_count: int
+    min_value: float | None = None
+    max_value: float | None = None
+
+class UploadDatasetResponse(BaseModel):
+    file_name: str
+    columns: list[ColumnSchema]
+    file_size_mb: float

@@ -8,6 +8,8 @@ from app.schemas.anonymization import (
     KAnonymityRequest,
     ProportionalRequest,
     StructureAwareRequest,
+    AnonymizeWithProfileRequest,
+    AnonymizeWithProfileResponse
 )
 
 router = APIRouter()
@@ -157,3 +159,25 @@ async def anonymize_differential_privacy(
         params={"epsilon": config.epsilon, "bounds": config.bounds},
         user=current_user,
     )
+
+
+
+
+@router.post("/{dataset_id}/anonymize-with-profile", response_model=AnonymizeWithProfileResponse, summary="Guided mode anonymization")
+async def anonymize_with_profile(
+    dataset_id: int,
+    request: AnonymizeWithProfileRequest,
+    current_user: CurrentUser,
+    service: AnonymizationServiceDep
+):
+    """
+    Submits the anonymization using a predefined profile (Guided Mode). The processing runs in the background on Celery and returns the task_id.
+    """
+
+    result = await service.submit_guided_anonymization(
+        dataset_id=dataset_id,
+        request=request,
+        user=current_user
+    )
+    
+    return AnonymizeWithProfileResponse(task_id=result["task_id"])

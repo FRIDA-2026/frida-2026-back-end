@@ -17,6 +17,11 @@ from app.core.exceptions import (
 )
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.models.dataset import DatasetStatus
+from app.models.privacy_profile import PrivacyProfile
+from app.schemas.anonymization import AnonymizeWithProfileRequest
+from app.models.background_task import BackgroundTask, TaskStatus, TaskType
+from app.models.dataset import DatasetStatus
+import uuid
 from app.services.strategies import MaskingRegistry
 
 logger = logging.getLogger(__name__)
@@ -463,3 +468,101 @@ class AnonymizationService:
             f"Dataset {dataset_id}: standalone anonymization dispatched "
             f"[method={method}, queue={queue_name}, task_id={task_id}]"
         )
+
+
+    async def submit_guided_anonymization(
+        self,
+        dataset_id: int,
+        request: AnonymizeWithProfileRequest,
+        user
+    ) -> dict:
+        """
+        Handles the Guided mode: fetches the profile from the database, applies the overrides,
+        and dispatches the anonymization task.
+        """
+        # 1. Validate that the dataset exists and that the file from Step 1 is ready
+        dataset = await self.dataset_service.get_dataset(dataset_id, user)
+        if dataset.status != DatasetStatus.UPLOADED:
+            raise ValidationException("Dataset must be in UPLOADED status to run guided anonymization.")
+
+        canonical_path = dataset.canonical_path
+
+        # 2. Fetch the privacy profile from the database
+        profile = await self.dataset_service.repository.db.get(PrivacyProfile, request.profile_id)
+        if not profile:
+            raise ValidationException(f"Privacy profile {request.profile_id} not found.")
+
+        # --- "GATE" (VALIDATION OF ORPHANED COLUMNS) ---
+        unmatched_columns = []
+        for col in request.columns:
+            if col not in request.overrides:
+                unmatched_columns.append({"column": col, "reason": "No strategy assigned"})
+
+        if unmatched_columns:
+            # Reject the request and return the array in the format TypeScript expects
+            raise ValidationException(
+                message="Some selected columns have no assigned strategy.",
+                details=unmatched_columns,
+            )
+        # ----------------------------------------------
+
+        # --- MERGE THE RULES (DATABASE + OVERRIDE) ---
+        # Use the first column as the base since the current Celery flow supports only one strategy at a time
+        first_column = request.columns[0]
+        selected_strategy = request.overrides[first_column].strategy.value
+
+        # Get the default rule from the database (for example: {"k": 10})
+        database_params = profile.strategy_params.get(selected_strategy, {})
+        # Get the manual rule entered by the user in the UI
+        user_params = request.overrides[first_column].params
+
+        # Merge everything: values coming from the user override what is already in the database.
+        final_params = {**database_params, **user_params}
+        # -------------------------------------------
+
+        file_size_mb = os.path.getsize(canonical_path) / (1024 * 1024) if os.path.exists(canonical_path) else 0
+
+        # 3. Create the background task in the database so the frontend can track progress
+        task_id = str(uuid.uuid4())
+        await self.dataset_service.task_repository.create(
+            BackgroundTask(
+                task_id=task_id,
+                task_type=TaskType.ANONYMIZATION.value,
+                status=TaskStatus.PENDING.value,
+                meta_data={
+                    "dataset_id": dataset_id,
+                    "user_id": user.id,
+                    "profile_id": profile.id,
+                    "columns": request.columns,
+                    "file_size_mb": round(file_size_mb, 2),
+                    "progress": 0,
+                    "stage": "queued",
+                },
+            )
+        )
+        await self.dataset_service.repository.db.commit()
+
+        # 4. Dispatch the final task to Celery in "standalone" mode
+        try:
+            self._dispatch_standalone_anonymization(
+                dataset_id=dataset_id,
+                canonical_path=canonical_path,
+                columns=request.columns,
+                method=selected_strategy,  # Pass the final strategy
+                params=final_params,       # Pass the merged parameters
+                file_size_mb=file_size_mb,
+                task_id=task_id,
+            )
+
+            # Update the dataset to show that it is processing
+            dataset.status = DatasetStatus.PROCESSING
+            await self.dataset_service.repository.db.commit()
+
+        except Exception as e:
+            await self._mark_task_failed(task_id, "Could not enqueue guided anonymization.")
+            raise InternalServerException("Could not enqueue guided anonymization. Please try again.") from e
+
+        return {
+            "status": TaskStatus.PROCESSING.value,
+            "task_id": task_id,
+        }

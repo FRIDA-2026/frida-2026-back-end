@@ -1,4 +1,5 @@
 import json
+from enun import Enum
 from typing import Any
 
 from fastapi import Form
@@ -111,3 +112,29 @@ def parse_form_columns(columns: list[str]) -> list[str]:
     if len(columns) == 1 and "," in columns[0]:
         return [c.strip() for c in columns[0].split(",") if c.strip()]
     return [c.strip() for c in columns if c.strip()]
+
+
+# 1. Enforcing snake_case for strategies
+class StrategyEnum(str, Enum):
+    proportional = "proportional"
+    structure_aware = "structure_aware"
+    k_anonymity = "k_anonymity"
+    differential_privacy = "differential_privacy"
+
+
+# 2. Schema for overrides (using 'strategy' instead of the old 'method')
+class ColumnOverride(BaseModel):
+    strategy: StrategyEnum
+    params: dict[str, float]
+
+
+# 3. The main payload for Guided mode
+class AnonymizeWithProfileRequest(BaseModel):
+    columns: list[str]
+    profile_id: int
+    overrides: dict[str, ColumnOverride] = Field(default_factory=dict)
+
+
+# 4. The expected response: only the task_id so the screen does not block
+class AnonymizeWithProfileResponse(BaseModel):
+    task_id: str
