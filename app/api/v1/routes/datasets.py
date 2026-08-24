@@ -17,7 +17,6 @@ from app.schemas.dataset.response import (
 from app.schemas.pagination import PaginatedResponse
 from app.services.formats.base import ExportFormat, Format
 
-
 router = APIRouter()
 
 
@@ -67,7 +66,6 @@ async def get_dataset_formats(current_user: CurrentUser):
 
 
 @router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="Get dataset by ID")
-
 async def get_dataset(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
     """
     Retrieves a specific dataset by its ID.

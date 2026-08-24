@@ -625,4 +625,3 @@ class TestDatasetsIntegration:
         """Test: GET /datasets/formats - Fails when not authenticated"""
         response = await client.get(f"{settings.API_V1_STR}/datasets/formats")
         assert response.status_code == 401
-
