@@ -378,6 +378,45 @@ class TestDatasetDownloadAPI:
         assert response.content == (FIXTURES_DIR / "sample.parquet").read_bytes()
 
     @pytest.mark.asyncio
+    async def test_download_dataset_api_sqlite_format(self, client: AsyncClient, auth_headers, test_user):
+        """Test: GET /datasets/{id}/download?format=sqlite - sqlite format fallback to single-shot"""
+        import sqlite3
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="Explicit Sqlite Format Test",
+                abstract="Abstract.",
+                description="Desc",
+                keywords=["a", "b", "c"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+            dataset_id = dataset.id
+
+        response = await client.get(
+            f"{settings.API_V1_STR}/datasets/{dataset_id}/download?format=sqlite", headers=auth_headers
+        )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/x-sqlite3")
+        
+        conn = sqlite3.connect(":memory:")
+        conn.deserialize(response.content)
+        cursor = conn.cursor()
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
+        tables = cursor.fetchall()
+        assert len(tables) == 1
+        
+        cursor.execute("SELECT COUNT(*) FROM dataset;")
+        count = cursor.fetchone()[0]
+        assert count > 0
+
+    @pytest.mark.asyncio
     async def test_download_dataset_api_invalid_format_returns_422(self, client: AsyncClient, auth_headers, test_user):
         """Test: GET /datasets/{id}/download?format=xyz - not a valid Format value at all"""
         async with async_session_test() as session:

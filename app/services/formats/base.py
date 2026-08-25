@@ -206,6 +206,11 @@ class FormatWriter(ABC):
     def finish_stream(self, destination: Source) -> None:  # noqa: B027
         """Finalizes incremental output if needed (e.g. closing JSON array)."""
 
+    @property
+    def supports_incremental(self) -> bool:
+        """Returns True if this writer supports incremental/streamed export."""
+        return type(self).write_batch is not FormatWriter.write_batch
+
 
 def _source_name(source: Source) -> str | None:
     if isinstance(source, Path):
