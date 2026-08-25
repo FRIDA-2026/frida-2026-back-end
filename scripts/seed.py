@@ -1,3 +1,5 @@
+import polars as pl
+from pathlib import Path
 import asyncio
 import logging
 import sys
@@ -29,6 +31,18 @@ async def _get_or_create_user(db, email: str, defaults: dict):
 async def seed():
     try:
         async with AsyncSessionLocal() as db:
+            # Create a dummy processed parquet file for the seeded datasets
+            processed_dir = Path("/app/.processed")
+            processed_dir.mkdir(parents=True, exist_ok=True)
+            demo_file = processed_dir / "canonical_anonymized_demo.parquet"
+            if not demo_file.exists():
+                df = pl.DataFrame({
+                    "id": [1, 2, 3],
+                    "name": ["Alice", "Bob", "Charlie"],
+                    "age": [25, 30, 35]
+                })
+                df.write_parquet(demo_file)
+            demo_file_path = str(demo_file)
             # 1. Base Users
             admin = await _get_or_create_user(
                 db,
@@ -90,10 +104,14 @@ async def seed():
                     uploaded_by_user_id=admin.id,
                     anonymization_algorithm="k_anonymity",
                     status=DatasetStatus.PROCESSED,
+                    canonical_path=demo_file_path,
                 )
                 ds_admin.owners.append(sample_owner)
                 db.add(ds_admin)
                 await db.flush()
+            else:
+                if not ds_admin.canonical_path:
+                    ds_admin.canonical_path = demo_file_path
 
                 db.add(
                     Certificate(
@@ -144,9 +162,13 @@ async def seed():
                     uploaded_by_user_id=client.id,
                     anonymization_algorithm="k_anonymity",
                     status=DatasetStatus.PROCESSED,
+                    canonical_path=demo_file_path,
                 )
                 db.add(ds_complete)
                 await db.flush()
+            else:
+                if not ds_complete.canonical_path:
+                    ds_complete.canonical_path = demo_file_path
 
                 db.add(
                     Certificate(
@@ -197,7 +219,8 @@ async def seed():
             ]
             for title, algo in demo_datasets:
                 res = await db.execute(select(Dataset).where(Dataset.title == title))
-                if not res.scalar_one_or_none():
+                ds = res.scalar_one_or_none()
+                if not ds:
                     ds = Dataset(
                         title=title,
                         abstract="Demo data.",
@@ -209,9 +232,13 @@ async def seed():
                         is_deleted=False,
                         status=DatasetStatus.PROCESSED,
                         anonymization_algorithm=algo,
+                        canonical_path=demo_file_path,
                     )
                     db.add(ds)
                     await db.flush()
+                else:
+                    if not ds.canonical_path:
+                        ds.canonical_path = demo_file_path
                     db.add(
                         Certificate(
                             dataset_id=ds.id,
