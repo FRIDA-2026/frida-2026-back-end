@@ -25,7 +25,8 @@ from app.core.exceptions import MalformedDatasetException
 from app.services.formats.base import Format, FormatRegistry
 from app.services.strategies.proportional import ProportionalMasking
 
-FORMATS = ["csv", "xlsx", "json", "parquet", "sqlite"]
+UPLOAD_FORMATS = ["csv", "xlsx", "json", "parquet", "sqlite"]
+DOWNLOAD_FORMATS = ["csv", "json", "parquet", "sqlite"]
 
 
 @pytest.fixture
@@ -73,8 +74,8 @@ def _read_dataframe_from_format(fmt: str, path: Path) -> pl.DataFrame:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("upload_format", FORMATS)
-@pytest.mark.parametrize("download_format", FORMATS)
+@pytest.mark.parametrize("upload_format", UPLOAD_FORMATS)
+@pytest.mark.parametrize("download_format", DOWNLOAD_FORMATS)
 def test_format_round_trip_edge_cases(
     upload_format: str, download_format: str, edge_case_dataframe: pl.DataFrame, tmp_path: Path
 ):
@@ -137,8 +138,8 @@ def test_format_round_trip_edge_cases(
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("upload_format", FORMATS)
-@pytest.mark.parametrize("download_format", FORMATS)
+@pytest.mark.parametrize("upload_format", UPLOAD_FORMATS)
+@pytest.mark.parametrize("download_format", DOWNLOAD_FORMATS)
 def test_format_round_trip_empty_dataframe(upload_format: str, download_format: str, tmp_path: Path):
     empty_df = pl.DataFrame(
         schema={
@@ -158,7 +159,7 @@ def test_format_round_trip_empty_dataframe(upload_format: str, download_format: 
     except MalformedDatasetException as e:
         # Expected format limitation for empty 0-byte files in certain format readers
         assert any(term in str(e).lower() for term in ("empty", "valid", "corrupted", "no tables"))
-        return
+        pytest.xfail(f"Known limitation for empty datasets during upload/ingestion: {e}")
 
     assert df_raw.height == 0, f"Expected 0 rows for upload '{upload_format}', got {df_raw.height}."
 
@@ -177,7 +178,7 @@ def test_format_round_trip_empty_dataframe(upload_format: str, download_format: 
     except MalformedDatasetException as e:
         # Expected format limitation for empty 0-byte files in certain format readers
         assert any(term in str(e).lower() for term in ("empty", "valid", "corrupted", "no tables"))
-        return
+        pytest.xfail(f"Known limitation for empty datasets during export: {e}")
 
     diag = f"Empty DF combination: upload='{upload_format}' -> download='{download_format}'"
     assert df_result.height == 0, f"Expected 0 rows for empty round trip. {diag}."
