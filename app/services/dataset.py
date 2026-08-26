@@ -397,10 +397,10 @@ class DatasetService:
             df = reader.read(fp)
             buffer = io.BytesIO()
             writer.write(df, buffer)
-            
+
             def generate_single_chunk() -> Iterator[bytes]:
                 yield buffer.getvalue()
-                
+
             return generate_single_chunk(), filename, writer.media_type
 
         def generate_chunks() -> Iterator[bytes]:

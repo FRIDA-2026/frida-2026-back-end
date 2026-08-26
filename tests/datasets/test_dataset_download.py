@@ -381,6 +381,7 @@ class TestDatasetDownloadAPI:
     async def test_download_dataset_api_sqlite_format(self, client: AsyncClient, auth_headers, test_user):
         """Test: GET /datasets/{id}/download?format=sqlite - sqlite format fallback to single-shot"""
         import sqlite3
+
         async with async_session_test() as session:
             dataset = Dataset(
                 title="Explicit Sqlite Format Test",
@@ -404,14 +405,14 @@ class TestDatasetDownloadAPI:
 
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("application/x-sqlite3")
-        
+
         conn = sqlite3.connect(":memory:")
         conn.deserialize(response.content)
         cursor = conn.cursor()
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
         tables = cursor.fetchall()
         assert len(tables) == 1
-        
+
         cursor.execute("SELECT COUNT(*) FROM dataset;")
         count = cursor.fetchone()[0]
         assert count > 0

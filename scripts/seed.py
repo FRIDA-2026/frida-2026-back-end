@@ -1,10 +1,10 @@
-import polars as pl
-from pathlib import Path
 import asyncio
 import logging
 import sys
 import uuid
+from pathlib import Path
 
+import polars as pl
 from sqlalchemy import select
 
 from app.core.database import AsyncSessionLocal
@@ -28,7 +28,7 @@ async def _get_or_create_user(db, email: str, defaults: dict):
     return user
 
 
-async def seed():
+async def seed():  # noqa: C901
     try:
         async with AsyncSessionLocal() as db:
             # Create a dummy processed parquet file for the seeded datasets
@@ -36,11 +36,7 @@ async def seed():
             processed_dir.mkdir(parents=True, exist_ok=True)
             demo_file = processed_dir / "canonical_anonymized_demo.parquet"
             if not demo_file.exists():
-                df = pl.DataFrame({
-                    "id": [1, 2, 3],
-                    "name": ["Alice", "Bob", "Charlie"],
-                    "age": [25, 30, 35]
-                })
+                df = pl.DataFrame({"id": [1, 2, 3], "name": ["Alice", "Bob", "Charlie"], "age": [25, 30, 35]})
                 df.write_parquet(demo_file)
             demo_file_path = str(demo_file)
             # 1. Base Users
