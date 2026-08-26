@@ -123,7 +123,9 @@ async def seed():
                     owners_number=1,
                     uploaded_by_user_id=admin.id,
                     anonymization_algorithm="k_anonymity",
-                    status=DatasetStatus.PROCESSED,
+                    # No canonical_path: this dataset was never actually processed,
+                    # so its status must not claim otherwise (see DatasetStatus).
+                    status=DatasetStatus.METADATA_ONLY,
                 )
                 ds_admin.owners.append(sample_owner)
                 db.add(ds_admin)
@@ -177,7 +179,9 @@ async def seed():
                     owners_number=1,
                     uploaded_by_user_id=client.id,
                     anonymization_algorithm="k_anonymity",
-                    status=DatasetStatus.PROCESSED,
+                    # No canonical_path: this dataset was never actually processed,
+                    # so its status must not claim otherwise (see DatasetStatus).
+                    status=DatasetStatus.METADATA_ONLY,
                 )
                 db.add(ds_complete)
                 await db.flush()
@@ -241,7 +245,9 @@ async def seed():
                         owners_number=1,
                         uploaded_by_user_id=client.id,
                         is_deleted=False,
-                        status=DatasetStatus.PROCESSED,
+                        # No canonical_path: this dataset was never actually processed,
+                        # so its status must not claim otherwise (see DatasetStatus).
+                        status=DatasetStatus.METADATA_ONLY,
                         anonymization_algorithm=algo,
                     )
                     db.add(ds)
