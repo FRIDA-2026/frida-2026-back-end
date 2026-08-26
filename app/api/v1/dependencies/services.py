@@ -5,12 +5,14 @@ from fastapi import Depends
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.certificate import CertificateRepository
 from app.repositories.dataset import DatasetRepository
+from app.repositories.privacy_profile import PrivacyProfileRepository
 from app.repositories.user import UserRepository
 from app.services.anonymization import AnonymizationService
 from app.services.auth import AuthService
 from app.services.background_task import TaskService
 from app.services.certificate import CertificateService
 from app.services.dataset import DatasetService
+from app.services.privacy_profile import PrivacyProfileService
 from app.services.user import UserService
 
 from .database import SessionDep
@@ -44,9 +46,14 @@ def get_certificate_service(session: SessionDep) -> CertificateService:
     return CertificateService(repository)
 
 
+def get_privacy_profile_service(session: SessionDep) -> PrivacyProfileService:
+    return PrivacyProfileService(PrivacyProfileRepository(session))
+
+
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 DatasetServiceDep = Annotated[DatasetService, Depends(get_dataset_service)]
 AnonymizationServiceDep = Annotated[AnonymizationService, Depends(get_anonymization_service)]
 TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
 CertificateServiceDep = Annotated[CertificateService, Depends(get_certificate_service)]
+PrivacyProfileServiceDep = Annotated[PrivacyProfileService, Depends(get_privacy_profile_service)]
