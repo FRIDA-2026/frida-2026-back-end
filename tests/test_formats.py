@@ -6,8 +6,10 @@ plus the CSV and Parquet adapters that prove the interface out end to end.
 
 import io
 import logging
-from datetime import date
+import sqlite3
+from datetime import date, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import openpyxl
 import polars as pl
@@ -28,6 +30,7 @@ from app.services.formats.excel import (
 )
 from app.services.formats.json import FormatReaderJson, FormatWriterJson
 from app.services.formats.parquet import FormatReaderParquet
+from app.services.formats.sqlite import FormatReaderSqlite, FormatWriterSqlite
 from tests.conftest import FIXTURES_DIR
 
 # ── detect(): override ──────────────────────────────────────────────
@@ -159,10 +162,12 @@ def test_registry_returns_csv_reader_and_writer():
 
 
 def test_registry_raises_for_unregistered_format():
-    with pytest.raises(DatasetFileTypeException):
-        FormatRegistry.get_reader(Format.SQLITE)
-    with pytest.raises(DatasetFileTypeException):
-        FormatRegistry.get_writer(Format.SQLITE)
+    """Ensures the registry fails gracefully when an unsupported Format is requested."""
+    fake_format = Mock(spec=Format)
+    fake_format.value = "holograma_3d"
+
+    with pytest.raises(DatasetFileTypeException, match="No writer registered"):
+        FormatRegistry.get_writer(fake_format)
 
 
 # ── FormatReaderCsv / FormatWriterCsv ────────────────────────────────
@@ -412,6 +417,85 @@ def test_format_reader_parquet_read_batches_on_empty_file_still_yields_schema(tm
     assert batches[0].columns == ["a", "b"]
 
 
+# ── FormatReaderSqlite / FormatWriterSqlite ────────────────────────────
+
+
+def test_format_reader_sqlite_rejects_postgres_sql(tmp_path: Path):
+    """EDGE CASE: .sql files (PostgreSQL dumps) should be rejected early."""
+    file_path = tmp_path / "dump.sql"
+    file_path.write_text("CREATE TABLE test (id INT);")
+
+    with pytest.raises(
+        DatasetValidationException,
+        match=r"PostgreSQL dumps \(.sql\) are not yet supported",
+    ):
+        FormatReader.detect(str(file_path))
+
+
+def test_format_reader_sqlite_rejects_multi_table(tmp_path: Path):
+    """EDGE CASE: SQLite DBs with > 1 table are blocked with an actionable message."""
+    file_path = tmp_path / "multi.sqlite"
+
+    with sqlite3.connect(file_path) as conn:
+        conn.execute("CREATE TABLE users (id INT)")
+        conn.execute("CREATE TABLE posts (id INT)")
+
+    reader = FormatReaderSqlite()
+    with pytest.raises(DatasetValidationException, match="Multiple tables found in SQLite database"):
+        reader.read(str(file_path))
+
+
+def test_format_reader_sqlite_handles_types(tmp_path: Path):
+    """Validates business rules: BLOB -> string, NULL -> None."""
+    file_path = tmp_path / "types.sqlite"
+
+    with sqlite3.connect(file_path) as conn:
+        conn.execute("CREATE TABLE data (blob_col BLOB, null_col INTEGER, text_col TEXT)")
+
+        conn.execute(
+            "INSERT INTO data VALUES (?, ?, ?)",
+            (b"hello raw bytes", None, "normal text"),
+        )
+
+    reader = FormatReaderSqlite()
+    df = reader.read(str(file_path))
+
+    assert df["blob_col"][0] == b"hello raw bytes"  # BLOB to string
+    assert df["null_col"][0] is None  # NULL to None
+    assert df["text_col"][0] == "normal text"
+
+
+def test_format_writer_sqlite_round_trips(tmp_path: Path):
+    """ACCEPTANCE CRITERION: DataFrame -> SQLite -> DataFrame round-trips correctly."""
+    file_path = tmp_path / "roundtrip.sqlite"
+
+    # Review Fix (kaynanxd): Testing full rich-type matrix to guarantee round-trip schema fidelity
+    original_df = pl.DataFrame(
+        {
+            "id": pl.Series([1, 2], dtype=pl.Int64),
+            "name": pl.Series(["Alice", "Bob"], dtype=pl.Utf8),
+            "score": pl.Series([10.5, 20.2], dtype=pl.Float64),
+            "is_active": pl.Series([True, False], dtype=pl.Boolean),
+            "joined": pl.Series([date(2020, 1, 1), date(2021, 5, 5)], dtype=pl.Date),
+            "last_login": pl.Series(
+                [datetime(2020, 1, 1, 12, 0), datetime(2021, 5, 5, 15, 30)],
+                dtype=pl.Datetime,
+            ),
+            "raw_data": pl.Series([b"\x00\x01", b"\xff\xfe"], dtype=pl.Binary),
+        }
+    )
+
+    writer = FormatWriterSqlite()
+    writer.write(original_df, str(file_path))
+
+    assert file_path.exists()
+
+    reader = FormatReaderSqlite()
+    roundtrip_df = reader.read(str(file_path))
+
+    assert_frame_equal(original_df, roundtrip_df)
+
+
 # FormatReaderJson / FormatWriterJson
 
 
@@ -501,7 +585,10 @@ def test_format_reader_json_raises_malformed_on_deeper_nesting(tmp_path):
     path = tmp_path / "nested2.json"
     path.write_text('[{"id": 1, "address": {"city": "Natal", "geo": {"lat": -5.7, "lon": -35.2}}}]')
 
-    with pytest.raises(MalformedDatasetException, match="Nested objects beyond the first level are not supported"):
+    with pytest.raises(
+        MalformedDatasetException,
+        match="Nested objects beyond the first level are not supported",
+    ):
         FormatReaderJson().read(str(path))
 
 

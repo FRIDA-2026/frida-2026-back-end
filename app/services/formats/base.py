@@ -8,7 +8,7 @@ from typing import IO, Any, ClassVar
 import polars as pl
 
 from app.core.config import settings
-from app.core.exceptions import DatasetFileTypeException
+from app.core.exceptions import DatasetFileTypeException, DatasetValidationException
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,7 @@ class ExportFormat(StrEnum):
     """
 
     CSV = "csv"
+    SQLITE = "sqlite"  # Review Fix: Added sqlite to ExportFormat
     PARQUET = "parquet"
     JSON = "json"
 
@@ -166,7 +167,10 @@ class FormatReader(ABC):
 
         name = _source_name(source)
         if name:
-            fmt = _EXTENSION_MAP.get(Path(name).suffix.lower())
+            ext = Path(name).suffix.lower()
+            if ext == ".sql":
+                raise DatasetValidationException("PostgreSQL dumps (.sql) are not yet supported.")
+            fmt = _EXTENSION_MAP.get(ext)
             if fmt is not None:
                 return fmt
 
@@ -202,6 +206,11 @@ class FormatWriter(ABC):
     def finish_stream(self, destination: Source) -> None:  # noqa: B027
         """Finalizes incremental output if needed (e.g. closing JSON array)."""
 
+    @property
+    def supports_incremental(self) -> bool:
+        """Returns True if this writer supports incremental/streamed export."""
+        return type(self).write_batch is not FormatWriter.write_batch
+
 
 def _source_name(source: Source) -> str | None:
     if isinstance(source, Path):
@@ -215,6 +224,10 @@ def _source_name(source: Source) -> str | None:
 
 def _sniff_content(source: Source) -> Format:
     header = _peek(source, _SNIFF_BUFFER_SIZE)
+
+    # Review Fix: Block .sql memory streams by looking for common SQL dump keywords
+    if header.lstrip().upper().startswith((b"CREATE TABLE", b"INSERT INTO", b"--", b"/*")):
+        raise DatasetValidationException("PostgreSQL dumps (.sql) are not yet supported.")
 
     if header.startswith(_SQLITE_MAGIC):
         return Format.SQLITE
