@@ -9,6 +9,7 @@ from app.core.database import AsyncSessionLocal
 from app.core.security import get_password_hash
 from app.models.certificate import Certificate, CertificateStatus, CertificateType
 from app.models.dataset import Dataset, DatasetStatus, Owner
+from app.models.privacy_profile import PrivacyLevel, PrivacyProfile
 from app.models.user import User, UserRole, UserStatus
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,39 @@ async def _get_or_create_user(db, email: str, defaults: dict):
         await db.commit()
         await db.refresh(user)
     return user
+
+
+async def _get_or_create_privacy_profile(db, name: str, defaults: dict):
+    """Fetch existing built-in privacy profile by name or create one with *defaults*."""
+    result = await db.execute(select(PrivacyProfile).where(PrivacyProfile.name == name))
+    profile = result.scalar_one_or_none()
+    if not profile:
+        profile = PrivacyProfile(name=name, **defaults)
+        db.add(profile)
+        await db.commit()
+        await db.refresh(profile)
+    return profile
+
+
+async def _seed_builtin_privacy_profiles(db):
+    """Seed the three built-in privacy profiles (idempotent, matched by name)."""
+    builtin_profiles = [
+        ("High Privacy", PrivacyLevel.HIGH_PRIVACY, 1.0),
+        ("Balanced", PrivacyLevel.BALANCED, 5.0),
+        ("High Utility", PrivacyLevel.HIGH_UTILITY, 15.0),
+    ]
+    for name, level, epsilon in builtin_profiles:
+        await _get_or_create_privacy_profile(
+            db,
+            name,
+            {
+                "level": level,
+                "strategy_params": {"epsilon": epsilon},
+                "is_builtin": True,
+                "is_active": True,
+                "owner_id": None,
+            },
+        )
 
 
 async def seed():
@@ -261,6 +295,9 @@ async def seed():
                     ),
                 ]
                 db.add_all(orphans)
+
+            # Built-in privacy profiles
+            await _seed_builtin_privacy_profiles(db)
 
             await db.commit()
             logger.info("Certificate test data successfully seeded!")
