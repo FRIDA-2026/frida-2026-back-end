@@ -18,6 +18,8 @@ from app.core.exceptions import (
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.models.dataset import DatasetStatus
 from app.services.strategies import MaskingRegistry
+from app.models.privacy_profile import PrivacyProfile
+from app.schemas.anonymization import AnonymizeWithProfileRequest
 
 logger = logging.getLogger(__name__)
 
@@ -463,3 +465,64 @@ class AnonymizationService:
             f"Dataset {dataset_id}: standalone anonymization dispatched "
             f"[method={method}, queue={queue_name}, task_id={task_id}]"
         )
+
+
+    async def submit_guided_anonymization(self, dataset_id: int, request: AnonymizeWithProfileRequest, user) -> dict:
+        # 1. Verify that the dataset exists and has the correct status
+        dataset = await self.dataset_service.get_dataset(dataset_id, user)
+        if dataset.status != DatasetStatus.UPLOADED:
+            raise ValidationException("Dataset must be in UPLOADED status to run guided anonymization.")
+
+        # 2. Retrieve the privacy profile (now strictly one of the 3 built-in profiles)
+        profile = await self.dataset_service.repository.db.get(PrivacyProfile, request.profile_id)
+        if not profile:
+            raise ValidationException(f"Privacy profile {request.profile_id} not found.")
+
+        # 3. Create a background task for the frontend to track
+        task_id = str(uuid.uuid4())
+        file_size_mb = (
+            os.path.getsize(dataset.canonical_path) / (1024 * 1024) if os.path.exists(dataset.canonical_path) else 0
+        )
+
+        await self.dataset_service.task_repository.create(
+            BackgroundTask(
+                task_id=task_id,
+                task_type=TaskType.ANONYMIZATION.value,
+                status=TaskStatus.PENDING.value,
+                meta_data={
+                    "dataset_id": dataset_id,
+                    "user_id": user.id,
+                    "profile_id": profile.id,
+                    "columns": request.columns,
+                    "file_size_mb": round(file_size_mb, 2),
+                    "progress": 0,
+                    "stage": "queued",
+                },
+            )
+        )
+        await self.dataset_service.repository.db.commit()
+
+        # 4. Dispatch the task using the only strategy defined by the PR for profiles
+        try:
+            self._dispatch_standalone_anonymization(
+                dataset_id=dataset_id,
+                canonical_path=dataset.canonical_path,
+                columns=request.columns,
+                method="differential_privacy",
+                params=profile.strategy_params,
+                file_size_mb=file_size_mb,
+                task_id=task_id,
+            )
+
+            # Update the dataset to show that it is being processed
+            dataset.status = DatasetStatus.PROCESSING
+            await self.dataset_service.repository.db.commit()
+
+        except Exception as e:
+            await self._mark_task_failed(task_id, "Could not enqueue guided anonymization.")
+            raise InternalServerException("Could not enqueue guided anonymization. Please try again.") from e
+
+        return {
+            "status": TaskStatus.PROCESSING.value,
+            "task_id": task_id,
+        }

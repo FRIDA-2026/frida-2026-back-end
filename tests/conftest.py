@@ -18,6 +18,7 @@ from app.models.user import User, UserRole, UserStatus
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
 from app.services.dataset import DatasetService
+from app.models.privacy_profile import PrivacyProfile, PrivacyLevel
 
 # Shared, deterministic dataset-format fixtures (see scripts/generate_test_fixtures.py).
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -157,3 +158,18 @@ async def mock_redis(monkeypatch):
 
     monkeypatch.setattr(redis_client, "get_client", fake_get_client)
     yield fake_redis
+
+@pytest.fixture
+async def db_profile(setup_db):
+    async with async_session_test() as session:
+        profile = PrivacyProfile(
+            name="Balanced Test",
+            level=PrivacyLevel.BALANCED,
+            strategy_params={"epsilon": 1.0},
+            is_builtin=True,
+            is_active=True
+        )
+        session.add(profile)
+        await session.commit()
+        await session.refresh(profile)
+        return profile

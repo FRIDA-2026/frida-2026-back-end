@@ -111,3 +111,12 @@ def parse_form_columns(columns: list[str]) -> list[str]:
     if len(columns) == 1 and "," in columns[0]:
         return [c.strip() for c in columns[0].split(",") if c.strip()]
     return [c.strip() for c in columns if c.strip()]
+
+
+
+class AnonymizeWithProfileRequest(BaseModel):
+    columns: list[str]
+    profile_id: int
+
+class AnonymizeWithProfileResponse(BaseModel):
+    task_id: str

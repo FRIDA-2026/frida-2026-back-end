@@ -2,7 +2,12 @@ import glob
 import io
 import os
 import uuid
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
+
+from unittest.mock import AsyncMock
+from app.models.dataset import DatasetStatus
+from app.models.privacy_profile import PrivacyProfile
+from app.tasks.dataset import _extract_column_stats
 
 import polars as pl
 import pytest
@@ -659,3 +664,82 @@ class TestOpenDecryptedSource:
             result = pl.read_parquet(reader)
 
         assert result.to_dicts() == df.to_dicts()
+
+
+class TestExtractColumnStats:
+    def test_extract_column_stats_metrics(self, tmp_path):
+        """
+        Ensures Polars correctly extracts numeric min/max, null counts,
+        and unique values from a raw Parquet file.
+        """
+        parquet_path = tmp_path / "test_stats.parquet"
+        df = pl.DataFrame({"age": [20, None, 30], "name": ["Alice", "Bob", "Alice"]})
+        df.write_parquet(parquet_path)
+
+        stats = _extract_column_stats(str(parquet_path))
+
+        assert len(stats) == 2
+
+        age_stat = next(s for s in stats if s["name"] == "age")
+        assert age_stat["null_count"] == 1
+        assert age_stat["unique_count"] == 3  # 20, 30, and null
+        assert age_stat["min_value"] == 20.0
+        assert age_stat["max_value"] == 30.0
+        assert "Int" in age_stat["dtype"]
+
+        name_stat = next(s for s in stats if s["name"] == "name")
+        assert name_stat["null_count"] == 0
+        assert name_stat["unique_count"] == 2  # Alice and Bob
+        assert name_stat["min_value"] is None
+        assert name_stat["max_value"] is None
+        assert "String" in name_stat["dtype"] or "Utf8" in name_stat["dtype"]
+
+
+class TestGuidedAnonymizationEndpoint:
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_success(
+        self, client, db_dataset, db_profile, normal_user_token_headers
+    ):
+        """
+        Tests the happy path: dataset is UPLOADED, profile exists in DB, and task is dispatched.
+        """
+        with (
+            patch("app.services.dataset.DatasetService.get_dataset", new_callable=AsyncMock) as mock_get_dataset,
+            patch("app.services.anonymization.AnonymizationService._dispatch_standalone_anonymization") as mock_dispatch
+        ):
+            # Força o status correto
+            db_dataset.status = DatasetStatus.UPLOADED
+            db_dataset.canonical_path = "/tmp/fake.parquet"
+            mock_get_dataset.return_value = db_dataset
+
+            # Usa o ID real do perfil que a fixture db_profile acabou de criar no SQLite
+            response = await client.post(
+                f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+                headers=normal_user_token_headers,
+                json={"columns": ["email", "age"], "profile_id": db_profile.id},
+            )
+
+            assert response.status_code == 200
+            assert "task_id" in response.json()
+            
+            mock_dispatch.assert_called_once()
+            kwargs = mock_dispatch.call_args.kwargs
+            assert kwargs["method"] == "differential_privacy"
+            assert kwargs["params"] == {"epsilon": 1.0}
+            assert kwargs["columns"] == ["email", "age"]
+
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_invalid_status(
+        self, client, db_dataset, db_profile, normal_user_token_headers
+    ):
+        """
+        Ensures the API blocks guided anonymization if step 1 (upload) is not complete.
+        """
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+            headers=normal_user_token_headers,
+            json={"columns": ["email"], "profile_id": db_profile.id},
+        )
+        
+        assert response.status_code == 400
+        assert "UPLOADED" in response.text

@@ -8,6 +8,8 @@ from app.schemas.anonymization import (
     KAnonymityRequest,
     ProportionalRequest,
     StructureAwareRequest,
+    AnonymizeWithProfileRequest,
+    AnonymizeWithProfileResponse,
 )
 
 router = APIRouter()
@@ -157,3 +159,19 @@ async def anonymize_differential_privacy(
         params={"epsilon": config.epsilon, "bounds": config.bounds},
         user=current_user,
     )
+
+
+@router.post(
+    "/{dataset_id}/anonymize-with-profile",
+    response_model=AnonymizeWithProfileResponse,
+    summary="Anonymize using a Built-in Profile",
+)
+async def anonymize_with_profile(
+    dataset_id: int, request: AnonymizeWithProfileRequest, current_user: CurrentUser, service: AnonymizationServiceDep
+):
+    """
+    Anonymizes an UPLOADED dataset using a built-in privacy profile.
+    The selected profile dictates the strategy (Differential Privacy) applied to all selected columns.
+    """
+    result = await service.submit_guided_anonymization(dataset_id, request, current_user)
+    return AnonymizeWithProfileResponse(task_id=result["task_id"])
