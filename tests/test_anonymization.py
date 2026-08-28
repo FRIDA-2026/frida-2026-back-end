@@ -2,12 +2,7 @@ import glob
 import io
 import os
 import uuid
-from unittest.mock import patch, AsyncMock
-
-from unittest.mock import AsyncMock
-from app.models.dataset import DatasetStatus
-from app.models.privacy_profile import PrivacyProfile
-from app.tasks.dataset import _extract_column_stats
+from unittest.mock import AsyncMock, patch
 
 import polars as pl
 import pytest
@@ -15,11 +10,17 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.core.exceptions import DatasetValidationException
+from app.models.dataset import DatasetStatus
 from app.schemas.anonymization import MaskingConfig
 from app.services.formats.base import Format
 from app.services.strategies.base import MaskingRegistry
 from app.services.strategies.k_anonymity import KAnonymityMasking, KAnonymityParams
-from app.tasks.dataset import _apply_masking_columnwise, _apply_masking_eager, _open_decrypted_source
+from app.tasks.dataset import (
+    _apply_masking_columnwise,
+    _apply_masking_eager,
+    _extract_column_stats,
+    _open_decrypted_source,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -697,15 +698,15 @@ class TestExtractColumnStats:
 
 class TestGuidedAnonymizationEndpoint:
     @pytest.mark.asyncio
-    async def test_submit_guided_anonymization_success(
-        self, client, db_dataset, db_profile, normal_user_token_headers
-    ):
+    async def test_submit_guided_anonymization_success(self, client, db_dataset, db_profile, normal_user_token_headers):
         """
         Tests the happy path: dataset is UPLOADED, profile exists in DB, and task is dispatched.
         """
         with (
             patch("app.services.dataset.DatasetService.get_dataset", new_callable=AsyncMock) as mock_get_dataset,
-            patch("app.services.anonymization.AnonymizationService._dispatch_standalone_anonymization") as mock_dispatch
+            patch(
+                "app.services.anonymization.AnonymizationService._dispatch_standalone_anonymization"
+            ) as mock_dispatch,
         ):
             # Força o status correto
             db_dataset.status = DatasetStatus.UPLOADED
@@ -721,7 +722,7 @@ class TestGuidedAnonymizationEndpoint:
 
             assert response.status_code == 200
             assert "task_id" in response.json()
-            
+
             mock_dispatch.assert_called_once()
             kwargs = mock_dispatch.call_args.kwargs
             assert kwargs["method"] == "differential_privacy"
@@ -740,6 +741,6 @@ class TestGuidedAnonymizationEndpoint:
             headers=normal_user_token_headers,
             json={"columns": ["email"], "profile_id": db_profile.id},
         )
-        
+
         assert response.status_code == 400
         assert "UPLOADED" in response.text

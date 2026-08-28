@@ -17,9 +17,9 @@ from app.core.exceptions import (
 )
 from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.models.dataset import DatasetStatus
-from app.services.strategies import MaskingRegistry
 from app.models.privacy_profile import PrivacyProfile
 from app.schemas.anonymization import AnonymizeWithProfileRequest
+from app.services.strategies import MaskingRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -465,7 +465,6 @@ class AnonymizationService:
             f"Dataset {dataset_id}: standalone anonymization dispatched "
             f"[method={method}, queue={queue_name}, task_id={task_id}]"
         )
-
 
     async def submit_guided_anonymization(self, dataset_id: int, request: AnonymizeWithProfileRequest, user) -> dict:
         # 1. Verify that the dataset exists and has the correct status

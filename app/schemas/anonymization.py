@@ -113,10 +113,10 @@ def parse_form_columns(columns: list[str]) -> list[str]:
     return [c.strip() for c in columns if c.strip()]
 
 
-
 class AnonymizeWithProfileRequest(BaseModel):
     columns: list[str]
     profile_id: int
+
 
 class AnonymizeWithProfileResponse(BaseModel):
     task_id: str

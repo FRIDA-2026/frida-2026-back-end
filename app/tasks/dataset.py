@@ -857,38 +857,48 @@ def _safe_remove(path: str | None, dataset_id: int) -> None:
 
 def _extract_column_stats(canonical_path: str) -> list[dict]:
     """
-    Extrai as estatísticas reais das colunas de um arquivo Parquet 
+    Extrai as estatísticas reais das colunas de um arquivo Parquet
     para o formato exigido pelo contrato ColumnSchema do front-end.
     """
     lazy_df = pl.scan_parquet(canonical_path)
     schema = lazy_df.collect_schema()
-    
+
     all_aggs = []
     for col_name, dtype in schema.items():
         is_numeric = str(dtype) in ("Int64", "Float64", "Int32", "Float32")
         col = pl.col(col_name)
-        all_aggs.extend([
-            col.null_count().alias(f"{col_name}__null_count"),
-            col.n_unique().alias(f"{col_name}__unique"),
-        ])
+        all_aggs.extend(
+            [
+                col.null_count().alias(f"{col_name}__null_count"),
+                col.n_unique().alias(f"{col_name}__unique"),
+            ]
+        )
         if is_numeric:
-            all_aggs.extend([
-                col.min().alias(f"{col_name}__min"),
-                col.max().alias(f"{col_name}__max"),
-            ])
-    
+            all_aggs.extend(
+                [
+                    col.min().alias(f"{col_name}__min"),
+                    col.max().alias(f"{col_name}__max"),
+                ]
+            )
+
     stats_row = lazy_df.select(all_aggs).collect().row(0, named=True)
-    
+
     rich_columns = []
     for col_name, dtype in schema.items():
         is_numeric = str(dtype) in ("Int64", "Float64", "Int32", "Float32")
-        rich_columns.append({
-            "name": col_name,
-            "dtype": str(dtype),
-            "null_count": stats_row[f"{col_name}__null_count"],
-            "unique_count": stats_row[f"{col_name}__unique"],
-            "min_value": float(stats_row[f"{col_name}__min"]) if is_numeric and stats_row[f"{col_name}__min"] is not None else None,
-            "max_value": float(stats_row[f"{col_name}__max"]) if is_numeric and stats_row[f"{col_name}__max"] is not None else None,
-        })
+        rich_columns.append(
+            {
+                "name": col_name,
+                "dtype": str(dtype),
+                "null_count": stats_row[f"{col_name}__null_count"],
+                "unique_count": stats_row[f"{col_name}__unique"],
+                "min_value": float(stats_row[f"{col_name}__min"])
+                if is_numeric and stats_row[f"{col_name}__min"] is not None
+                else None,
+                "max_value": float(stats_row[f"{col_name}__max"])
+                if is_numeric and stats_row[f"{col_name}__max"] is not None
+                else None,
+            }
+        )
 
     return rich_columns

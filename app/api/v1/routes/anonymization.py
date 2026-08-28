@@ -4,12 +4,12 @@ from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
 from app.schemas.anonymization import (
     AnonymizationConfigRequest,
+    AnonymizeWithProfileRequest,
+    AnonymizeWithProfileResponse,
     DifferentialPrivacyRequest,
     KAnonymityRequest,
     ProportionalRequest,
     StructureAwareRequest,
-    AnonymizeWithProfileRequest,
-    AnonymizeWithProfileResponse,
 )
 
 router = APIRouter()
