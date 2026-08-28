@@ -41,6 +41,10 @@ pythonpath = ["."]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+markers = [
+    "slow: mark test as slow (skipped in PR CI, run in nightly CI)",
+    "nightly: mark test for nightly CI runs",
+]
 
 [tool.coverage.run]
 concurrency = ["greenlet", "thread"]

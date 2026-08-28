@@ -1,0 +1,42 @@
+name: Nightly Tests
+
+on:
+  schedule:
+    # Run every night at 02:00 UTC
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  nightly-pytest:
+    runs-on: ubuntu-latest
+    env:
+      ACCESS_TOKEN_SECRET_KEY: test-key
+      REFRESH_TOKEN_SECRET_KEY: test-key
+      EMAIL_TOKEN_SECRET_KEY: test-key
+      DB: dummy
+      DB_USER: dummy
+      DB_PASSWORD: dummy
+      DB_HOST: localhost
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-${{ runner.os }}-
+
+      - run: uv sync --dev
+
+      # Run full test suite without skipping slow format matrix tests
+      - run: uv run pytest -v --cov --cov-report=term --cov-report=html
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-coverage-report
+          path: htmlcov/
