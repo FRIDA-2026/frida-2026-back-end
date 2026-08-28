@@ -724,7 +724,7 @@ async def test_csv_read_forces_string_schema_contract(tmp_path):
 async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
-    GET /api/v1/datasets/{id}/download?format=xlsx returns 422 because
+    GET /api/v1/datasets/{id}/download?format=xls returns 422 because
     ExportFormat only accepts valid export formats (e.g. csv, json, parquet, sqlite).
     """
     dummy_parquet = tmp_path / "fake.parquet"
@@ -740,7 +740,7 @@ async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_data
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
-            f"/api/v1/datasets/{db_dataset.id}/download?format=xlsx",
+            f"/api/v1/datasets/{db_dataset.id}/download?format=xls",
             headers=normal_user_token_headers,
         )
 

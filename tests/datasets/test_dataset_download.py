@@ -3,18 +3,20 @@ Tests for dataset download endpoint.
 Following the existing test structure from test_datasets_complete.py
 """
 
+import io
 import os
 import tempfile
 from unittest.mock import patch
 
 import polars as pl
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
 from app.core.config import settings
 from app.core.exceptions import DatasetValidationException, EntityNotFoundException
+from app.main import app
 from app.models.dataset import Dataset, DatasetStatus
-from app.services.formats.base import ExportFormat
+from app.services.formats.base import ExportFormat, Format, FormatRegistry
 from app.services.formats.parquet import FormatReaderParquet
 from tests.conftest import FIXTURES_DIR, async_session_test, make_dataset_service
 
@@ -680,3 +682,156 @@ class TestDatasetDownloadIntegration:
             for temp_file in temp_files:
                 if os.path.exists(temp_file):
                     os.remove(temp_file)
+
+    @pytest.mark.asyncio
+    async def test_download_dataset_xlsx_service(self, test_user):
+        """Test: Download a processed dataset in Excel (XLSX) format via service layer"""
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="Excel Download Service Test",
+                abstract="Abstract description text.",
+                description="Testing excel export via service layer",
+                keywords=["excel", "export", "service"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+
+            service = make_dataset_service(session)
+
+            chunks, filename, media_type = await service.download_dataset(
+                dataset.id, test_user, format=ExportFormat.XLSX
+            )
+            content = b"".join(chunks)
+
+            assert media_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            assert filename == "Excel_Download_Service_Test_" + str(dataset.id) + ".xlsx"
+            assert len(content) > 0
+
+            # Verify it's a valid Excel workbook by reading it back with Polars
+            reader = FormatRegistry.get_reader(Format.XLSX)
+            df = reader.read(io.BytesIO(content))
+            assert df.height > 0
+            assert "name" in df.columns
+
+    @pytest.mark.asyncio
+    async def test_download_dataset_sqlite_service(self, test_user):
+        """Test: Download a processed dataset in SQLite format via service layer"""
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="SQLite Download Service Test",
+                abstract="Abstract description text.",
+                description="Testing sqlite export via service layer",
+                keywords=["sqlite", "export", "service"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+
+            service = make_dataset_service(session)
+
+            chunks, filename, media_type = await service.download_dataset(
+                dataset.id, test_user, format=ExportFormat.SQLITE
+            )
+            content = b"".join(chunks)
+
+            assert media_type == "application/x-sqlite3"
+            assert filename == "SQLite_Download_Service_Test_" + str(dataset.id) + ".sqlite"
+            assert len(content) > 0
+
+            # Verify it's a valid SQLite database by reading it back
+            reader = FormatRegistry.get_reader(Format.SQLITE)
+            df = reader.read(io.BytesIO(content))
+            assert df.height > 0
+            assert "name" in df.columns
+
+    @pytest.mark.asyncio
+    async def test_download_dataset_xlsx_api(self, client: AsyncClient, test_user, normal_user_token_headers):
+        """Test: GET /datasets/{id}/download?format=xlsx - API endpoint success"""
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="Excel Download API Test",
+                abstract="Abstract description text.",
+                description="Testing excel export via API",
+                keywords=["excel", "export", "api"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+            dataset_id = dataset.id
+
+        # We must use transport=ASGITransport to handle the streaming response cleanly in AsyncClient
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as transport_client:
+            response = await transport_client.get(
+                f"{settings.API_V1_STR}/datasets/{dataset_id}/download?format=xlsx",
+                headers=normal_user_token_headers,
+            )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        assert (
+            response.headers["content-disposition"]
+            == f'attachment; filename="Excel_Download_API_Test_{dataset_id}.xlsx"'
+        )
+
+        # Verify content
+        reader = FormatRegistry.get_reader(Format.XLSX)
+        df = reader.read(io.BytesIO(response.content))
+        assert df.height > 0
+        assert "name" in df.columns
+
+    @pytest.mark.asyncio
+    async def test_download_dataset_sqlite_api(self, client: AsyncClient, test_user, normal_user_token_headers):
+        """Test: GET /datasets/{id}/download?format=sqlite - API endpoint success"""
+        async with async_session_test() as session:
+            dataset = Dataset(
+                title="SQLite Download API Test",
+                abstract="Abstract description text.",
+                description="Testing sqlite export via API",
+                keywords=["sqlite", "export", "api"],
+                keywords_number=3,
+                owners_number=0,
+                uploaded_by_user_id=test_user.id,
+                is_deleted=False,
+                status=DatasetStatus.PROCESSED.value,
+                canonical_path=str(FIXTURES_DIR / "sample.parquet"),
+            )
+            session.add(dataset)
+            await session.commit()
+            dataset_id = dataset.id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as transport_client:
+            response = await transport_client.get(
+                f"{settings.API_V1_STR}/datasets/{dataset_id}/download?format=sqlite",
+                headers=normal_user_token_headers,
+            )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/x-sqlite3")
+        assert (
+            response.headers["content-disposition"]
+            == f'attachment; filename="SQLite_Download_API_Test_{dataset_id}.sqlite"'
+        )
+
+        # Verify content
+        reader = FormatRegistry.get_reader(Format.SQLITE)
+        df = reader.read(io.BytesIO(response.content))
+        assert df.height > 0
+        assert "name" in df.columns
