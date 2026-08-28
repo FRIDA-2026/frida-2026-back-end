@@ -10,6 +10,7 @@ from app.repositories.dataset import DatasetRepository
 from app.schemas.dataset.request import DatasetCreate, OwnerCreate
 from app.schemas.pagination import QueryOptions
 from app.services.dataset import DatasetService
+from app.services.formats.base import ExportFormat, Format
 from tests.conftest import async_session_test, make_dataset_service
 
 # ==================== REPOSITORY TESTS ====================
@@ -618,10 +619,8 @@ class TestDatasetsIntegration:
         assert isinstance(data["download"], list)
         assert isinstance(data["max_file_size_bytes"], int)
         assert data["max_file_size_bytes"] == settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
-        assert "csv" in data["upload"]
-        assert "csv" in data["download"]
-        assert "xlsx" in data["upload"]
-        assert "xlsx" not in data["download"]
+        assert set(data["upload"]) == {f.value for f in Format}
+        assert set(data["download"]) == {f.value for f in ExportFormat}
 
     @pytest.mark.asyncio
     async def test_get_dataset_formats_unauthenticated(self, client: AsyncClient):
