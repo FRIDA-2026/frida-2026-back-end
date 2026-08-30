@@ -41,6 +41,7 @@ class ExportFormat(StrEnum):
     SQLITE = "sqlite"
     PARQUET = "parquet"
     JSON = "json"
+    XLSX = "xlsx"
 
 
 _EXTENSION_MAP: dict[str, Format] = {

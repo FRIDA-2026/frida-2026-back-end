@@ -5,16 +5,18 @@ from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.form_data import UpdateImageDep, ValidatedImage
 from app.api.v1.dependencies.query_params import QueryParamsDep
 from app.api.v1.dependencies.services import DatasetServiceDep
+from app.core.config import settings
 from app.core.exceptions import DatasetValidationException
 from app.schemas.common import GenericMessage
 from app.schemas.dataset.request import DatasetCreate, DatasetDeleteRequest, DatasetUpdateJson
 from app.schemas.dataset.response import (
+    DatasetFormatsResponse,
     DatasetGetResponse,
     DatasetPreviewResponse,
     DatasetUploadImageResponse,
 )
 from app.schemas.pagination import PaginatedResponse
-from app.services.formats.base import ExportFormat
+from app.services.formats.base import ExportFormat, Format
 
 router = APIRouter()
 
@@ -46,6 +48,23 @@ async def list_my_datasets(
     By default, only non-deleted datasets are returned.
     """
     return await dataset_service.list_my_datasets(query_options, current_user)
+
+
+@router.get(
+    "/formats",
+    response_model=DatasetFormatsResponse,
+    summary="Get allowed dataset formats for upload and download",
+)
+async def get_dataset_formats(current_user: CurrentUser):
+    """
+    Returns the allowed formats for dataset upload (Format) and download (ExportFormat).
+    Requires authentication.
+    """
+    return DatasetFormatsResponse(
+        upload=[f.value for f in Format],
+        download=[f.value for f in ExportFormat],
+        max_file_size_bytes=settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024,
+    )
 
 
 @router.get("/{dataset_id}", response_model=DatasetGetResponse, summary="Get dataset by ID")
