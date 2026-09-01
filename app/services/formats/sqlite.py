@@ -26,18 +26,18 @@ class FormatReaderSqlite(FormatReader):
 
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
         n_rows = options.get("n_rows")
+        table_name = options.get("table_name")
         conn = self._get_connection(source)
 
         with conn:
-            # Fix RUF059: Prefix unused variable with underscore
-            _table_name, col_names, rows, type_map = self._extract_table_data(conn, n_rows)
+            _table_name, col_names, rows, type_map = self._extract_table_data(
+                conn, n_rows, target_table_name=table_name
+            )
 
-        # Fix SIM108: Ternary operator
         df = pl.DataFrame(schema=col_names) if not rows else pl.DataFrame(rows, schema=col_names, orient="row")
 
         return self._restore_rich_types(df, col_names, type_map)
 
-    # Fix C901: Splitting complexity into helper methods
     def _get_connection(self, source: Source) -> sqlite3.Connection:
         if hasattr(source, "read"):
             content = source.read()
@@ -48,7 +48,6 @@ class FormatReaderSqlite(FormatReader):
                 conn.deserialize(content)
                 return conn
             except sqlite3.DatabaseError as e:
-                # Fix B904: added "from e"
                 raise MalformedDatasetException(f"Invalid or corrupted SQLite file: {e}") from e
         else:
             db_path = str(source)
@@ -57,32 +56,34 @@ class FormatReaderSqlite(FormatReader):
             try:
                 return sqlite3.connect(db_path)
             except sqlite3.DatabaseError as e:
-                # Fix B904: added "from e"
                 raise MalformedDatasetException(f"Invalid or corrupted SQLite file: {e}") from e
 
-    # Fix E501: Line broken into multiple lines
     def _extract_table_data(
-        self, conn: sqlite3.Connection, n_rows: int | None
+        self, conn: sqlite3.Connection, n_rows: int | None, target_table_name: str | None = None
     ) -> tuple[str, list[str], list[Any], dict[str, str]]:
         try:
             cursor = conn.cursor()
             cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';")
             tables = cursor.fetchall()
         except sqlite3.DatabaseError as e:
-            # Fix B904: added "from e"
             raise MalformedDatasetException(f"Invalid or corrupted SQLite file: {e}") from e
 
         if not tables:
             raise MalformedDatasetException("No tables found in SQLite database.")
 
-        if len(tables) > 1:
-            table_names = ", ".join(t[0] for t in tables)
+        table_names = [t[0] for t in tables]
+        if target_table_name:
+            if target_table_name not in table_names:
+                raise DatasetValidationException(f"Table '{target_table_name}' not found in SQLite database.")
+            table_name = target_table_name
+        elif len(table_names) > 1:
+            all_tables_str = ", ".join(table_names)
             raise DatasetValidationException(
-                f"Multiple tables found in SQLite database ({table_names}). "
+                f"Multiple tables found in SQLite database ({all_tables_str}). "
                 "Please provide a database with exactly one table."
             )
-
-        table_name = tables[0][0]
+        else:
+            table_name = table_names[0]
         escaped_name = table_name.replace('"', '""')
         safe_table_name = f'"{escaped_name}"'
 
@@ -157,7 +158,8 @@ class FormatWriterSqlite(FormatWriter):
 
     def write(self, df: pl.DataFrame, destination: Source, **options: Any) -> None:
         table_name = options.get("table_name", "dataset")
-        safe_table_name = f'"{table_name.replace('"', '""')}"'
+        escaped_table_name = table_name.replace('"', '""')
+        safe_table_name = f'"{escaped_table_name}"'
 
         is_io = hasattr(destination, "write")
         db_path = ":memory:" if is_io else str(destination)
@@ -168,12 +170,13 @@ class FormatWriterSqlite(FormatWriter):
         with sqlite3.connect(db_path) as conn:
             cursor = conn.cursor()
 
-            # Fix C901: Extracted column building logic
             col_defs = self._build_column_definitions(df)
+            if not col_defs:
+                return
+
             create_stmt = f"CREATE TABLE {safe_table_name} ({', '.join(col_defs)});"
             cursor.execute(create_stmt)
 
-            # Fix C901: Extracted df preparation logic
             processed_df = self._prepare_dataframe_for_write(df)
             rows = processed_df.rows()
 
@@ -205,7 +208,8 @@ class FormatWriterSqlite(FormatWriter):
             else:
                 sqlite_type = "TEXT"
 
-            safe_col_name = f'"{name.replace('"', '""')}"'
+            escaped_col_name = name.replace('"', '""')
+            safe_col_name = f'"{escaped_col_name}"'
             col_defs.append(f"{safe_col_name} {sqlite_type}")
         return col_defs
 

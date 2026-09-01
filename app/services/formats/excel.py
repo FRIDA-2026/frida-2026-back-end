@@ -180,6 +180,8 @@ class FormatReaderExcel(FormatReader):
 
 @register_writer(Format.XLSX)
 class FormatWriterExcel(FormatWriter):
+    media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
     """
     NOTE: FormatWriterExcel implements single-shot write() only.
     Implementing write_batch() for streaming would require a stateful writer with a finalize()

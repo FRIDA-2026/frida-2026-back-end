@@ -124,14 +124,14 @@ class FormatReaderJson(FormatReader):
 
     def read(self, source: Source, **options: Any) -> pl.DataFrame:
         try:
-            # Check for empty stream/file content
-            peek_data = (
-                _peek(source, 64).lstrip(b"\xef\xbb\xbf").strip() if not isinstance(source, (str, Path)) else None
-            )
-            if peek_data in (b"", b"[]"):
-                return pl.DataFrame()
-            if isinstance(source, (str, Path)) and Path(source).exists() and Path(source).stat().st_size == 0:
-                return pl.DataFrame()
+            if isinstance(source, (str, Path)):
+                path = Path(source)
+                if path.exists() and (path.stat().st_size == 0 or path.read_bytes().strip() in (b"", b"[]")):
+                    return pl.DataFrame()
+            else:
+                peek_data = _peek(source, 64).lstrip(b"\xef\xbb\xbf").strip()
+                if peek_data in (b"", b"[]"):
+                    return pl.DataFrame()
         except Exception:
             pass
 

@@ -38,9 +38,10 @@ class ExportFormat(StrEnum):
     """
 
     CSV = "csv"
-    SQLITE = "sqlite"  # Review Fix: Added sqlite to ExportFormat
+    SQLITE = "sqlite"
     PARQUET = "parquet"
     JSON = "json"
+    XLSX = "xlsx"
 
 
 _EXTENSION_MAP: dict[str, Format] = {

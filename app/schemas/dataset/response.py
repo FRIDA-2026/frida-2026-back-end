@@ -75,3 +75,9 @@ class DatasetPreviewResponse(BaseModel):
     total_columns: int
     preview_rows: list[dict]  # First 5 rows
     columns: list[ColumnStatResponse]
+
+
+class DatasetFormatsResponse(BaseModel):
+    upload: list[str]
+    download: list[str]
+    max_file_size_bytes: int

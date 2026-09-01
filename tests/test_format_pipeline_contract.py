@@ -367,10 +367,6 @@ async def test_format_registry_lookup_contract():
     assert isinstance(writer, FormatWriterCsv)
 
 
-@pytest.mark.xfail(
-    reason="Card 2.1 WIP: Endpoint on-the-fly Parquet-to-CSV download conversion pending TL pipeline completion",
-    strict=False,
-)
 @pytest.mark.asyncio
 async def test_download_converts_parquet_to_csv_on_the_fly(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
@@ -408,10 +404,6 @@ async def test_download_converts_parquet_to_csv_on_the_fly(tmp_path, test_user, 
     ]
 
 
-@pytest.mark.xfail(
-    reason="Card 2.1 WIP: Endpoint ?format= query parameter and default CSV handling pending",
-    strict=False,
-)
 @pytest.mark.asyncio
 async def test_download_format_param_defaults_to_csv(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
@@ -442,10 +434,6 @@ async def test_download_format_param_defaults_to_csv(tmp_path, test_user, db_dat
     assert csv_df.columns == ["category", "count"]
 
 
-@pytest.mark.xfail(
-    reason="Card 2.1 WIP: Rejection of unsupported ?format= query parameter on download endpoint",
-    strict=False,
-)
 @pytest.mark.asyncio
 async def test_download_unsupported_format_rejected(tmp_path, test_user, db_dataset, normal_user_token_headers):
     """
@@ -689,10 +677,6 @@ async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
         assert updated.canonical_path == anonymized_parquet_path
 
 
-@pytest.mark.xfail(
-    reason="Card 2.1 WIP: Header-only parquet download streaming pending Card 2.1 implementation",
-    strict=False,
-)
 @pytest.mark.asyncio
 async def test_header_only_parquet_downloads_as_csv_header(tmp_path, test_user, db_dataset):
     """
@@ -740,7 +724,7 @@ async def test_csv_read_forces_string_schema_contract(tmp_path):
 async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_dataset, normal_user_token_headers):
     """
     Contract requirement:
-    GET /api/v1/datasets/{id}/download?format=xlsx returns 422 because
+    GET /api/v1/datasets/{id}/download?format=xls returns 422 because
     ExportFormat only accepts valid export formats (e.g. csv, json, parquet, sqlite).
     """
     dummy_parquet = tmp_path / "fake.parquet"
@@ -756,7 +740,7 @@ async def test_download_endpoint_rejects_ingestion_only_format(tmp_path, db_data
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(
-            f"/api/v1/datasets/{db_dataset.id}/download?format=xlsx",
+            f"/api/v1/datasets/{db_dataset.id}/download?format=xls",
             headers=normal_user_token_headers,
         )
 
