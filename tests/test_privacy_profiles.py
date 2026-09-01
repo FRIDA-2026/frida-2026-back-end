@@ -89,9 +89,9 @@ class TestPrivacyProfilesAPI:
         assert data["name"] == "High Utility"
         assert data["level"] == "HIGH_UTILITY"
         assert data["strategy_params"] == {"epsilon": 15.0}
-        assert data["is_builtin"] is True
-        assert data["is_active"] is True
-        assert data["owner_id"] is None
+        assert "is_builtin" not in data
+        assert "is_active" not in data
+        assert "owner_id" not in data
 
     async def test_get_profile_not_found(self, client, normal_user_token_headers):
         """GET /profiles/{id} returns 404 for a non-existent id."""

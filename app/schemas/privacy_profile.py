@@ -13,8 +13,5 @@ class PrivacyProfileResponse(BaseModel):
     name: str
     level: PrivacyLevel
     strategy_params: dict[str, Any]
-    is_builtin: bool
-    is_active: bool
-    owner_id: int | None = None
     created_at: datetime
     updated_at: datetime

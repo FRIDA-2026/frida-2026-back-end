@@ -5,7 +5,7 @@ from app.repositories.base_repository import BaseRepository
 
 
 class PrivacyProfileRepository(BaseRepository[PrivacyProfile]):
-    filterable_fields = ["level", "is_builtin"]
+    filterable_fields = ["level"]
     sortable_fields = ["name", "created_at"]
 
     def __init__(self, db: AsyncSession):
