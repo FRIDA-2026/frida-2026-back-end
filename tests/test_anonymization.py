@@ -709,8 +709,9 @@ class TestExtractColumnStats:
 class TestGuidedAnonymizationEndpoint:
     async def _make_uploaded(self, dataset) -> None:
         """Persist UPLOADED status + canonical path in the real test DB."""
-        from .conftest import async_session_test
         from app.models.dataset import Dataset
+
+        from .conftest import async_session_test
 
         async with async_session_test() as session:
             row = await session.get(Dataset, dataset.id)
@@ -724,7 +725,9 @@ class TestGuidedAnonymizationEndpoint:
         Tests the happy path: dataset is UPLOADED, profile exists in DB, and task is dispatched.
         """
         with (
-            patch("app.services.dataset.DatasetService.get_dataset_for_update", new_callable=AsyncMock) as mock_get_dataset,
+            patch(
+                "app.services.dataset.DatasetService.get_dataset_for_update", new_callable=AsyncMock
+            ) as mock_get_dataset,
             patch(
                 "app.services.anonymization.AnonymizationService._dispatch_standalone_anonymization"
             ) as mock_dispatch,
@@ -767,16 +770,15 @@ class TestGuidedAnonymizationEndpoint:
         assert "UPLOADED" in response.text
 
     @pytest.mark.asyncio
-    async def test_submit_guided_anonymization_rejects_non_owner(
-        self, client, db_dataset, db_profile, setup_db
-    ):
+    async def test_submit_guided_anonymization_rejects_non_owner(self, client, db_dataset, db_profile, setup_db):
         """
         get_dataset_for_update must reject a user who does not own the dataset
         (previously get_dataset allowed any authenticated user to queue work).
         """
-        from .conftest import async_session_test
         from app.core.security import create_access_token, get_password_hash
         from app.models.user import User, UserRole, UserStatus
+
+        from .conftest import async_session_test
 
         async with async_session_test() as session:
             other = User(
@@ -813,8 +815,9 @@ class TestGuidedAnonymizationEndpoint:
         canonical_path is nullable: the request must fail cleanly instead of
         crashing on os.path.exists(None).
         """
-        from .conftest import async_session_test
         from app.models.dataset import Dataset
+
+        from .conftest import async_session_test
 
         async with async_session_test() as session:
             row = await session.get(Dataset, db_dataset.id)
@@ -838,8 +841,9 @@ class TestGuidedAnonymizationEndpoint:
         """
         Only active built-in profiles may drive guided anonymization.
         """
-        from .conftest import async_session_test
         from app.models.privacy_profile import PrivacyProfile
+
+        from .conftest import async_session_test
 
         await self._make_uploaded(db_dataset)
         async with async_session_test() as session:
@@ -863,8 +867,9 @@ class TestGuidedAnonymizationEndpoint:
         """
         User-created (non-builtin) profiles are out of scope for this route.
         """
-        from .conftest import async_session_test
         from app.models.privacy_profile import PrivacyProfile
+
+        from .conftest import async_session_test
 
         await self._make_uploaded(db_dataset)
         async with async_session_test() as session:
@@ -889,8 +894,9 @@ class TestGuidedAnonymizationEndpoint:
         validate_config must run before a task is persisted: an out-of-range
         epsilon in the profile's strategy_params is rejected with 400.
         """
-        from .conftest import async_session_test
         from app.models.privacy_profile import PrivacyProfile
+
+        from .conftest import async_session_test
 
         await self._make_uploaded(db_dataset)
         async with async_session_test() as session:
