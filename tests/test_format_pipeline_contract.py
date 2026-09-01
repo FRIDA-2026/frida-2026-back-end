@@ -643,6 +643,74 @@ async def test_pipeline_resets_status_on_failure(task_sync_db):
 
 
 @pytest.mark.asyncio
+async def test_reset_on_failure_keeps_uploaded_when_canonical_file_exists(tmp_path, task_sync_db):
+    """
+    Two-phase pipeline: when step 2 (anonymization) fails, the raw canonical
+    Parquet from step 1 is still on disk, so the status must return to UPLOADED
+    (not METADATA_ONLY) so the user can retry anonymization without re-uploading.
+    """
+    from app.models.dataset import DatasetStatus
+    from app.tasks.dataset import _reset_dataset_on_failure
+
+    canonical_file = tmp_path / "raw_canonical.parquet"
+    canonical_file.write_bytes(b"PAR1_RAW")
+
+    with task_sync_db() as db:
+        dataset = Dataset(
+            title="Retry Dataset",
+            abstract="Abstract test description for retry.",
+            description="Detailed description for retry dataset.",
+            keywords=["test", "retry", "uploaded"],
+            keywords_number=3,
+            owners_number=0,
+            status=DatasetStatus.PROCESSING,
+            canonical_path=str(canonical_file),
+        )
+        db.add(dataset)
+        db.commit()
+        dataset_id = dataset.id
+
+    _reset_dataset_on_failure(dataset_id)
+
+    with task_sync_db() as db:
+        updated = db.get(Dataset, dataset_id)
+        assert updated.status == DatasetStatus.UPLOADED
+
+
+@pytest.mark.asyncio
+async def test_reset_on_failure_metadata_only_when_canonical_file_missing(tmp_path, task_sync_db):
+    """
+    If the canonical path is stale (file no longer on disk), fall back to
+    METADATA_ONLY so the user re-uploads from scratch.
+    """
+    from app.models.dataset import DatasetStatus
+    from app.tasks.dataset import _reset_dataset_on_failure
+
+    missing_file = tmp_path / "gone.parquet"
+
+    with task_sync_db() as db:
+        dataset = Dataset(
+            title="Stale Path Dataset",
+            abstract="Abstract test description for stale path.",
+            description="Detailed description for stale path dataset.",
+            keywords=["test", "stale", "path"],
+            keywords_number=3,
+            owners_number=0,
+            status=DatasetStatus.PROCESSING,
+            canonical_path=str(missing_file),
+        )
+        db.add(dataset)
+        db.commit()
+        dataset_id = dataset.id
+
+    _reset_dataset_on_failure(dataset_id)
+
+    with task_sync_db() as db:
+        updated = db.get(Dataset, dataset_id)
+        assert updated.status == DatasetStatus.METADATA_ONLY
+
+
+@pytest.mark.asyncio
 async def test_two_phase_pipeline_status_flow_contract(tmp_path, task_sync_db):
     """
     Contract requirement:
