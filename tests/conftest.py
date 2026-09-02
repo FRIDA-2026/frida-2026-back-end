@@ -14,6 +14,7 @@ from app.core.security import create_access_token, get_password_hash
 from app.main import app
 from app.models.base import BaseModel
 from app.models.dataset import Dataset
+from app.models.privacy_profile import PrivacyLevel, PrivacyProfile
 from app.models.user import User, UserRole, UserStatus
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
@@ -157,3 +158,19 @@ async def mock_redis(monkeypatch):
 
     monkeypatch.setattr(redis_client, "get_client", fake_get_client)
     yield fake_redis
+
+
+@pytest.fixture
+async def db_profile(setup_db):
+    async with async_session_test() as session:
+        profile = PrivacyProfile(
+            name="Balanced Test",
+            level=PrivacyLevel.BALANCED,
+            strategy_params={"epsilon": 1.0},
+            is_builtin=True,
+            is_active=True,
+        )
+        session.add(profile)
+        await session.commit()
+        await session.refresh(profile)
+        return profile

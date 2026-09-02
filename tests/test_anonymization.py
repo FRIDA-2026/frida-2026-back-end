@@ -2,7 +2,7 @@ import glob
 import io
 import os
 import uuid
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import polars as pl
 import pytest
@@ -10,11 +10,17 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.core.exceptions import DatasetValidationException
+from app.models.dataset import DatasetStatus
 from app.schemas.anonymization import MaskingConfig
 from app.services.formats.base import Format
 from app.services.strategies.base import MaskingRegistry
 from app.services.strategies.k_anonymity import KAnonymityMasking, KAnonymityParams
-from app.tasks.dataset import _apply_masking_columnwise, _apply_masking_eager, _open_decrypted_source
+from app.tasks.dataset import (
+    _apply_masking_columnwise,
+    _apply_masking_eager,
+    _extract_column_stats,
+    _open_decrypted_source,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -659,3 +665,250 @@ class TestOpenDecryptedSource:
             result = pl.read_parquet(reader)
 
         assert result.to_dicts() == df.to_dicts()
+
+
+class TestExtractColumnStats:
+    def test_extract_column_stats_metrics(self, tmp_path):
+        """
+        Ensures Polars correctly extracts numeric min/max, null counts,
+        and unique values from a raw Parquet file.
+        """
+        parquet_path = tmp_path / "test_stats.parquet"
+        df = pl.DataFrame({"age": [20, None, 30], "name": ["Alice", "Bob", "Alice"]})
+        df.write_parquet(parquet_path)
+
+        stats = _extract_column_stats(str(parquet_path))
+
+        assert len(stats) == 2
+
+        age_stat = next(s for s in stats if s["name"] == "age")
+        assert age_stat["null_count"] == 1
+        assert age_stat["unique_count"] == 3  # 20, 30, and null
+        assert age_stat["min_value"] == 20.0
+        assert age_stat["max_value"] == 30.0
+        assert "Int" in age_stat["dtype"]
+
+        name_stat = next(s for s in stats if s["name"] == "name")
+        assert name_stat["null_count"] == 0
+        assert name_stat["unique_count"] == 2  # Alice and Bob
+        assert name_stat["min_value"] is None
+        assert name_stat["max_value"] is None
+        assert "String" in name_stat["dtype"] or "Utf8" in name_stat["dtype"]
+
+    def test_extract_column_stats_empty_schema(self, tmp_path):
+        """
+        A Parquet with no columns must yield [] instead of crashing on
+        .row(0) of an empty collect() result.
+        """
+        parquet_path = tmp_path / "empty_stats.parquet"
+        pl.DataFrame({}).write_parquet(parquet_path)
+
+        assert _extract_column_stats(str(parquet_path)) == []
+
+
+class TestGuidedAnonymizationEndpoint:
+    async def _make_uploaded(self, dataset) -> None:
+        """Persist UPLOADED status + canonical path in the real test DB."""
+        from app.models.dataset import Dataset
+
+        from .conftest import async_session_test
+
+        async with async_session_test() as session:
+            row = await session.get(Dataset, dataset.id)
+            row.status = DatasetStatus.UPLOADED
+            row.canonical_path = "/tmp/fake.parquet"
+            await session.commit()
+
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_success(self, client, db_dataset, db_profile, normal_user_token_headers):
+        """
+        Tests the happy path: dataset is UPLOADED, profile exists in DB, and task is dispatched.
+        """
+        with (
+            patch(
+                "app.services.dataset.DatasetService.get_dataset_for_update", new_callable=AsyncMock
+            ) as mock_get_dataset,
+            patch(
+                "app.services.anonymization.AnonymizationService._dispatch_standalone_anonymization"
+            ) as mock_dispatch,
+        ):
+            # Força o status correto
+            db_dataset.status = DatasetStatus.UPLOADED
+            db_dataset.canonical_path = "/tmp/fake.parquet"
+            mock_get_dataset.return_value = db_dataset
+
+            # Usa o ID real do perfil que a fixture db_profile acabou de criar no SQLite
+            response = await client.post(
+                f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+                headers=normal_user_token_headers,
+                json={"columns": ["email", "age"], "profile_id": db_profile.id},
+            )
+
+            assert response.status_code == 200
+            assert "task_id" in response.json()
+
+            mock_dispatch.assert_called_once()
+            kwargs = mock_dispatch.call_args.kwargs
+            assert kwargs["method"] == "differential_privacy"
+            assert kwargs["params"] == {"epsilon": 1.0}
+            assert kwargs["columns"] == ["email", "age"]
+
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_invalid_status(
+        self, client, db_dataset, db_profile, normal_user_token_headers
+    ):
+        """
+        Ensures the API blocks guided anonymization if step 1 (upload) is not complete.
+        """
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+            headers=normal_user_token_headers,
+            json={"columns": ["email"], "profile_id": db_profile.id},
+        )
+
+        assert response.status_code == 400
+        assert "UPLOADED" in response.text
+
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_rejects_non_owner(self, client, db_dataset, db_profile, setup_db):
+        """
+        get_dataset_for_update must reject a user who does not own the dataset
+        (previously get_dataset allowed any authenticated user to queue work).
+        """
+        from app.core.security import create_access_token, get_password_hash
+        from app.models.user import User, UserRole, UserStatus
+
+        from .conftest import async_session_test
+
+        async with async_session_test() as session:
+            other = User(
+                email="other@example.com",
+                first_name="Other",
+                last_name="User",
+                hashed_password=get_password_hash("password123"),
+                security_question="q?",
+                hashed_security_answer=get_password_hash("a"),
+                status=UserStatus.ACTIVE,
+                role=UserRole.CLIENT,
+            )
+            session.add(other)
+            await session.commit()
+            await session.refresh(other)
+            other_id = other.id
+
+        await self._make_uploaded(db_dataset)
+        headers = {"Authorization": f"Bearer {create_access_token(subject=str(other_id), role=UserRole.CLIENT.value)}"}
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+            headers=headers,
+            json={"columns": ["email"], "profile_id": db_profile.id},
+        )
+
+        assert response.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_rejects_missing_canonical_path(
+        self, client, db_dataset, db_profile, normal_user_token_headers
+    ):
+        """
+        canonical_path is nullable: the request must fail cleanly instead of
+        crashing on os.path.exists(None).
+        """
+        from app.models.dataset import Dataset
+
+        from .conftest import async_session_test
+
+        async with async_session_test() as session:
+            row = await session.get(Dataset, db_dataset.id)
+            row.status = DatasetStatus.UPLOADED
+            row.canonical_path = None
+            await session.commit()
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+            headers=normal_user_token_headers,
+            json={"columns": ["email"], "profile_id": db_profile.id},
+        )
+
+        assert response.status_code == 400
+        assert "no raw file" in response.text
+
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_rejects_inactive_profile(
+        self, client, db_dataset, db_profile, normal_user_token_headers
+    ):
+        """
+        Only active built-in profiles may drive guided anonymization.
+        """
+        from app.models.privacy_profile import PrivacyProfile
+
+        from .conftest import async_session_test
+
+        await self._make_uploaded(db_dataset)
+        async with async_session_test() as session:
+            row = await session.get(PrivacyProfile, db_profile.id)
+            row.is_active = False
+            await session.commit()
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+            headers=normal_user_token_headers,
+            json={"columns": ["email"], "profile_id": db_profile.id},
+        )
+
+        assert response.status_code == 400
+        assert "built-in" in response.text
+
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_rejects_custom_profile(
+        self, client, db_dataset, db_profile, normal_user_token_headers
+    ):
+        """
+        User-created (non-builtin) profiles are out of scope for this route.
+        """
+        from app.models.privacy_profile import PrivacyProfile
+
+        from .conftest import async_session_test
+
+        await self._make_uploaded(db_dataset)
+        async with async_session_test() as session:
+            row = await session.get(PrivacyProfile, db_profile.id)
+            row.is_builtin = False
+            await session.commit()
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+            headers=normal_user_token_headers,
+            json={"columns": ["email"], "profile_id": db_profile.id},
+        )
+
+        assert response.status_code == 400
+        assert "built-in" in response.text
+
+    @pytest.mark.asyncio
+    async def test_submit_guided_anonymization_rejects_invalid_profile_params(
+        self, client, db_dataset, db_profile, normal_user_token_headers
+    ):
+        """
+        validate_config must run before a task is persisted: an out-of-range
+        epsilon in the profile's strategy_params is rejected with 400.
+        """
+        from app.models.privacy_profile import PrivacyProfile
+
+        from .conftest import async_session_test
+
+        await self._make_uploaded(db_dataset)
+        async with async_session_test() as session:
+            row = await session.get(PrivacyProfile, db_profile.id)
+            row.strategy_params = {"epsilon": -1.0}
+            await session.commit()
+
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
+            headers=normal_user_token_headers,
+            json={"columns": ["email"], "profile_id": db_profile.id},
+        )
+
+        assert response.status_code == 400
+        assert "Invalid params" in response.text

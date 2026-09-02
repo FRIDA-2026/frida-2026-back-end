@@ -116,10 +116,12 @@ def process_dataset_task(
             destroy_key_sync(encryption_token)
             _safe_remove(temp_path, dataset_id)
 
+            rich_columns = _extract_column_stats(canonical_path)
+
             _update_task_status(
                 task_id,
                 TaskStatus.SUCCESS.value,
-                result={"canonical_path": canonical_path, "columns": columns, "original_format": fmt.value},
+                result={"canonical_path": canonical_path, "columns": rich_columns, "original_format": fmt.value},
                 progress=100,
                 stage="complete",
             )
@@ -127,7 +129,7 @@ def process_dataset_task(
                 "status": "uploaded",
                 "dataset_id": dataset_id,
                 "canonical_path": canonical_path,
-                "columns": columns,
+                "columns": rich_columns,
                 "file_size_mb": file_size_mb,
                 "format": fmt.value,
             }
@@ -801,7 +803,14 @@ def _reset_dataset_on_failure(dataset_id: int) -> None:
         with SyncSessionLocal() as db:
             dataset = db.execute(select(Dataset).where(Dataset.id == dataset_id)).scalar_one_or_none()
             if dataset:
-                dataset.status = "METADATA_ONLY"
+                # Two-phase pipeline: a failed anonymization (step 2) must not force a
+                # re-upload. If the raw canonical Parquet from step 1 is still on disk,
+                # keep UPLOADED so the user can retry anonymization; only fall back to
+                # METADATA_ONLY when no file remains (e.g. step 1 upload itself failed).
+                if dataset.canonical_path and os.path.exists(dataset.canonical_path):
+                    dataset.status = DatasetStatus.UPLOADED.value
+                else:
+                    dataset.status = DatasetStatus.METADATA_ONLY.value
                 db.commit()
                 logger.info(f"Dataset {dataset_id}: status reset on task failure")
     except Exception as e:
@@ -851,3 +860,58 @@ def _safe_remove(path: str | None, dataset_id: int) -> None:
             logger.info(f"Dataset {dataset_id}: File removed {path}")
     except OSError as e:
         logger.warning(f"Dataset {dataset_id}: Failed to remove file {path}: {e}")
+
+
+def _extract_column_stats(canonical_path: str) -> list[dict]:
+    """
+    Extrai as estatísticas reais das colunas de um arquivo Parquet
+    para o formato exigido pelo contrato ColumnSchema do front-end.
+    """
+    lazy_df = pl.scan_parquet(canonical_path)
+    schema = lazy_df.collect_schema()
+
+    # A Parquet with no columns produces zero aggregation expressions; select([])
+    # then yields 0 rows and .row(0) raises IndexError. Return early instead.
+    if len(schema) == 0:
+        logger.warning(f"Dataset {canonical_path}: canonical file has no columns; returning empty stats.")
+        return []
+
+    all_aggs = []
+    for col_name, dtype in schema.items():
+        is_numeric = str(dtype) in ("Int64", "Float64", "Int32", "Float32")
+        col = pl.col(col_name)
+        all_aggs.extend(
+            [
+                col.null_count().alias(f"{col_name}__null_count"),
+                col.n_unique().alias(f"{col_name}__unique"),
+            ]
+        )
+        if is_numeric:
+            all_aggs.extend(
+                [
+                    col.min().alias(f"{col_name}__min"),
+                    col.max().alias(f"{col_name}__max"),
+                ]
+            )
+
+    stats_row = lazy_df.select(all_aggs).collect().row(0, named=True)
+
+    rich_columns = []
+    for col_name, dtype in schema.items():
+        is_numeric = str(dtype) in ("Int64", "Float64", "Int32", "Float32")
+        rich_columns.append(
+            {
+                "name": col_name,
+                "dtype": str(dtype),
+                "null_count": stats_row[f"{col_name}__null_count"],
+                "unique_count": stats_row[f"{col_name}__unique"],
+                "min_value": float(stats_row[f"{col_name}__min"])
+                if is_numeric and stats_row[f"{col_name}__min"] is not None
+                else None,
+                "max_value": float(stats_row[f"{col_name}__max"])
+                if is_numeric and stats_row[f"{col_name}__max"] is not None
+                else None,
+            }
+        )
+
+    return rich_columns

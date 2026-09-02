@@ -22,9 +22,11 @@ class PrivacyProfile(BaseModel):
     __tablename__ = "privacy_profiles"
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+
     level: Mapped[PrivacyLevel] = mapped_column(
         SQLAlchemyEnum(PrivacyLevel, name="privacylevel"), default=PrivacyLevel.BALANCED, nullable=False
     )
+
     strategy_params: Mapped[dict[str, Any]] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
     is_builtin: Mapped[bool] = mapped_column(default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
