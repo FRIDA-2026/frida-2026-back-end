@@ -120,3 +120,5 @@ class AnonymizeWithProfileRequest(BaseModel):
 
 class AnonymizeWithProfileResponse(BaseModel):
     task_id: str
+    status: str
+    message: str

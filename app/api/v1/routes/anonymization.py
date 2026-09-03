@@ -1,3 +1,4 @@
+from celery import result
 from fastapi import APIRouter, Depends, File, UploadFile
 
 from app.api.v1.dependencies.auth import CurrentUser
@@ -54,7 +55,8 @@ async def anonymization_config(
     return {"message": "Configuration is valid."}
 
 
-@router.post("/{dataset_id}/proportional", summary="Upload a CSV and Anonymize using proportional")
+@router.post("/{dataset_id}/proportional",
+             summary="Upload a CSV and Anonymize using proportional")
 async def anonymize_proportional(
     dataset_id: int,
     current_user: CurrentUser,
@@ -76,7 +78,8 @@ async def anonymize_proportional(
     )
 
 
-@router.post("/{dataset_id}/structure-aware", summary="Upload a CSV and Anonymize using Structure-Aware")
+@router.post("/{dataset_id}/structure-aware",
+            summary="Upload a CSV and Anonymize using Structure-Aware")
 async def anonymize_structure_aware(
     dataset_id: int,
     current_user: CurrentUser,
@@ -98,7 +101,8 @@ async def anonymize_structure_aware(
     )
 
 
-@router.post("/{dataset_id}/k-anonymity", summary="Upload a CSV and anonymize using k-Anonymity")
+@router.post("/{dataset_id}/k-anonymity",
+             summary="Upload a CSV and anonymize using k-Anonymity")
 async def anonymize_k_anonymity(
     dataset_id: int,
     current_user: CurrentUser,
@@ -127,7 +131,8 @@ async def anonymize_k_anonymity(
     )
 
 
-@router.post("/{dataset_id}/differential-privacy", summary="Upload a CSV and anonymize using Differential Privacy")
+@router.post("/{dataset_id}/differential-privacy",
+            summary="Upload a CSV and anonymize using Differential Privacy")
 async def anonymize_differential_privacy(
     dataset_id: int,
     current_user: CurrentUser,
@@ -174,4 +179,4 @@ async def anonymize_with_profile(
     The selected profile dictates the strategy (Differential Privacy) applied to all selected columns.
     """
     result = await service.submit_guided_anonymization(dataset_id, request, current_user)
-    return AnonymizeWithProfileResponse(task_id=result["task_id"])
+    return AnonymizeWithProfileResponse(**result)
