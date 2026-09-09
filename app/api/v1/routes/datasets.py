@@ -16,6 +16,7 @@ from app.schemas.dataset.response import (
     DatasetUploadImageResponse,
 )
 from app.schemas.pagination import PaginatedResponse
+from app.schemas.task import ActiveTaskResponse
 from app.services.formats.base import ExportFormat, Format
 
 router = APIRouter()
@@ -169,7 +170,11 @@ async def preview_dataset(current_user: CurrentUser, dataset_id: int, dataset_se
     return await dataset_service.preview_dataset(dataset_id, current_user)
 
 
-@router.get("/{dataset_id}/active-task", summary="Get active processing task for a dataset")
+@router.get(
+    "/{dataset_id}/active-task",
+    response_model=ActiveTaskResponse,
+    summary="Get active processing task for a dataset",
+)
 async def get_active_task(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
     """
     Returns the active (PENDING or PROCESSING) task for a dataset.
@@ -180,10 +185,10 @@ async def get_active_task(current_user: CurrentUser, dataset_id: int, dataset_se
     if not task:
         task = await dataset_service.task_repository.get_latest_by_dataset(dataset_id)
     if not task:
-        return {"task_id": None}
+        return ActiveTaskResponse(task_id=None)
 
-    return {
-        "task_id": task.task_id,
-        "status": task.status,
-        "meta_data": task.meta_data,
-    }
+    return ActiveTaskResponse(
+        task_id=task.task_id,
+        status=task.status,
+        meta_data=task.meta_data,
+    )
