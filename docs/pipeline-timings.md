@@ -30,8 +30,8 @@ An upload-only job does not contain `anonymization`. An anonymization job based 
 
 | Phase | Description |
 | --- | --- |
-| `download_preparation` | Locates the artifact and performs eager conversion when required. |
-| `format_generation` | Actively generates the response chunks. |
+| `download_preparation` | Locates the artifact and prepares the response stream. |
+| `format_generation` | Converts data when required and actively generates the response chunks. |
 
 Download timing measures application work. Client backpressure and waiting between streamed chunks can contribute to `overhead_ms`; the result is not an isolated network transfer measurement.
 
