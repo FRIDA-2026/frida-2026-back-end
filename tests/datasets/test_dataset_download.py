@@ -322,6 +322,26 @@ class TestDatasetDownloadAPI:
         assert response.headers["content-disposition"] == expected_disposition
         assert b"id,name,email,age,city" in response.content
 
+        download_id = response.headers["x-download-job-id"]
+        task_response = await client.get(f"{settings.API_V1_STR}/tasks/{download_id}", headers=auth_headers)
+        assert task_response.status_code == 200
+        task = task_response.json()
+        assert task["status"] == "SUCCESS"
+        timing = task["meta_data"]["timing"]
+        assert timing["job_id"] == download_id
+        assert timing["dataset_id"] == dataset_id
+        assert timing["format"] == "csv"
+        assert timing["bytes_sent"] == len(response.content)
+        assert timing["phases"]["format_generation"]["duration_ms"] >= 0
+        phase_total = sum(p["duration_ms"] for p in timing["phases"].values())
+        assert abs(timing["duration_ms"] - phase_total - timing["overhead_ms"]) < 0.01
+
+        again = await client.get(f"{settings.API_V1_STR}/datasets/{dataset_id}/download", headers=auth_headers)
+        assert again.status_code == 200
+        assert again.headers["x-download-job-id"] != download_id
+        active = await client.get(f"{settings.API_V1_STR}/datasets/{dataset_id}/active-task", headers=auth_headers)
+        assert active.json()["task_id"] is None
+
     @pytest.mark.asyncio
     async def test_download_dataset_api_explicit_csv_format(self, client: AsyncClient, auth_headers, test_user):
         """Test: GET /datasets/{id}/download?format=csv - explicit format matches the default"""
