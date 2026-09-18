@@ -4,11 +4,13 @@ Verifies that progress and stage metadata are written and readable
 through the task status and active-task endpoints.
 """
 
+import json
 from unittest.mock import patch
 
 import pytest
 
 from app.models.background_task import BackgroundTask, TaskStatus
+from app.services.timing import JobTiming
 
 
 @pytest.fixture
@@ -185,3 +187,25 @@ async def test_task_status_requires_auth(client):
     """Unauthenticated requests are rejected."""
     r = await client.get("/api/v1/tasks/fake-id")
     assert r.status_code == 401
+
+
+def test_failed_timing_keeps_phase_and_correlated_json_logs():
+    timing = JobTiming("job-123", 42)
+    timing.data.update({"algorithm": "differential_privacy", "params": {"epsilon": 1.0}})
+
+    with patch("app.services.timing.logger.info") as log:
+        with pytest.raises(RuntimeError), timing.phase("anonymization"):
+            raise RuntimeError("processing failed")
+        timing.finish("failure")
+
+    phase = timing.data["phases"]["anonymization"]
+    assert phase["outcome"] == "failure"
+    assert phase["start"] <= phase["end"]
+    assert phase["duration_ms"] >= 0
+    assert timing.data["outcome"] == "failure"
+    assert abs(timing.data["duration_ms"] - phase["duration_ms"] - timing.data["overhead_ms"]) < 0.01
+
+    events = [json.loads(call.args[0]) for call in log.call_args_list]
+    assert {event["event"] for event in events} == {"phase_finished", "job_finished"}
+    assert all(event["job_id"] == "job-123" and event["dataset_id"] == 42 for event in events)
+    assert all(event["params"] == {"epsilon": 1.0} for event in events)

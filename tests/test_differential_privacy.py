@@ -18,6 +18,7 @@ from app.services.strategies.differential_privacy import (
     DifferentialPrivacyMasking,
     DifferentialPrivacyParams,
 )
+from app.services.timing import JobTiming
 from app.tasks.dataset import _apply_dataset_streaming, _apply_masking_eager
 
 
@@ -609,7 +610,10 @@ class TestDifferentialPrivacyStreamingEndToEnd:
         )
 
         config = MaskingConfig(method="differential_privacy", params={"epsilon": 1.0})
-        output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1, Format.CSV)
+        timing = JobTiming("stream-job", 1)
+        output_path = _apply_dataset_streaming(enc_path, key, ["age", "city"], config, 1, Format.CSV, timing=timing)
+        assert {"validation_parsing", "anonymization", "output_artifact_generation"} <= set(timing.data["phases"])
+        assert all(phase["duration_ms"] >= 0 for phase in timing.data["phases"].values())
 
         result = pl.read_parquet(output_path)
 

@@ -195,6 +195,29 @@ async def test_e2e_anonymize_csv_proportional(e2e_client, celery_eager_mode, enc
     body = response.json()
     assert "task_id" in body
 
+    task_response = await client.get(f"/api/v1/tasks/{body['task_id']}", headers=headers)
+    assert task_response.status_code == 200
+    timing = task_response.json()["meta_data"]["timing"]
+    assert timing["job_id"] == body["task_id"]
+    assert timing["dataset_id"] == dataset.id
+    assert timing["algorithm"] == "proportional"
+    assert timing["params"] == {"alpha": 0.5}
+    assert timing["outcome"] == "success"
+    for name in (
+        "upload_reception",
+        "queue_wait",
+        "validation_parsing",
+        "anonymization",
+        "output_artifact_generation",
+        "result_persistence",
+        "availability_for_download",
+    ):
+        phase = timing["phases"][name]
+        assert phase["start"] <= phase["end"]
+        assert phase["duration_ms"] >= 0
+    phase_total = sum(p["duration_ms"] for p in timing["phases"].values())
+    assert abs(timing["duration_ms"] - phase_total - timing["overhead_ms"]) < 0.01
+
     # The chain ran synchronously in eager mode; the DB should already be PROCESSED.
     async with async_session_factory() as session:
         updated = await session.get(Dataset, dataset.id)
@@ -219,6 +242,12 @@ async def test_e2e_anonymize_csv_proportional(e2e_client, celery_eager_mode, enc
 
     # The file lives under the processed datasets directory.
     assert str(output_path).startswith(str(settings.PROCESSED_DIR))
+
+    download = await client.get(f"/api/v1/datasets/{dataset.id}/download?format=parquet", headers=headers)
+    assert download.status_code == 200
+    download_task = (await client.get(f"/api/v1/tasks/{download.headers['x-download-job-id']}", headers=headers)).json()
+    assert download_task["timing"]["source_job_id"] == body["task_id"]
+    assert download_task["timing"]["algorithm"] == "proportional"
 
 
 @pytest.mark.asyncio
@@ -281,6 +310,42 @@ async def test_e2e_upload_csv_records_original_format(e2e_client, celery_eager_m
         updated = await session.get(Dataset, dataset.id)
         assert updated.status == DatasetStatus.UPLOADED
         assert updated.original_format == "csv"
+
+
+@pytest.mark.asyncio
+async def test_two_step_timings_link_jobs_without_including_user_wait(
+    e2e_client, celery_eager_mode, encryption_keys, monkeypatch
+):
+    client, async_session_factory = e2e_client
+    monkeypatch.setattr("app.tasks.dataset.generate_certificate_for_dataset", lambda dataset_id: None)
+    user, dataset = await _create_user_and_dataset(async_session_factory)
+    headers = {"Authorization": f"Bearer {create_access_token(subject=str(user.id), role=user.role.value)}"}
+
+    upload = await client.post(
+        f"/api/v1/anonymization/{dataset.id}/upload",
+        headers=headers,
+        files={"file": ("upload.csv", b"email,name\na@example.com,Alice", "text/csv")},
+    )
+    assert upload.status_code == 200
+    upload_id = upload.json()["task_id"]
+
+    anonymize = await client.post(
+        f"/api/v1/anonymization/{dataset.id}/proportional",
+        headers=headers,
+        data={"columns": "email", "alpha": "0.5"},
+    )
+    assert anonymize.status_code == 200
+    anonymize_id = anonymize.json()["task_id"]
+    assert anonymize_id != upload_id
+
+    upload_task = (await client.get(f"/api/v1/tasks/{upload_id}", headers=headers)).json()
+    anonymize_task = (await client.get(f"/api/v1/tasks/{anonymize_id}", headers=headers)).json()
+    assert upload_task["timing"]["outcome"] == "success"
+    assert anonymize_task["timing"]["outcome"] == "success"
+    assert anonymize_task["timing"]["source_upload_job_id"] == upload_id
+    assert "queue_wait" in upload_task["timing"]["phases"]
+    assert "queue_wait" in anonymize_task["timing"]["phases"]
+    assert "upload_reception" not in anonymize_task["timing"]["phases"]
 
 
 @pytest.mark.asyncio
