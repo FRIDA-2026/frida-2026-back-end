@@ -8,6 +8,7 @@ from app.api.v1.routes import router as v1_router
 from app.core.config import settings
 from app.core.exception_handlers import register_exception_handlers
 from app.core.http_client import http_client
+from app.core.logging import configure_pipeline_timing_logging
 from app.core.middleware import register_middlewares
 
 
@@ -33,6 +34,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+configure_pipeline_timing_logging()
 register_middlewares(app)
 app.mount("/static", StaticFiles(directory=settings.STATIC_DIR, check_dir=False), name="static")
 
