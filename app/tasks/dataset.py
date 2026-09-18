@@ -3,6 +3,7 @@ import io
 import itertools
 import logging
 import os
+import time
 import uuid
 
 import polars as pl
@@ -30,6 +31,7 @@ from app.services.strategies import (
     MaskingStrategy,
     StreamableDatasetMaskingStrategy,
 )
+from app.services.timing import JobTiming, utc_now
 from app.tasks.certificate import generate_certificate_for_dataset
 
 logger = logging.getLogger(__name__)
@@ -40,8 +42,20 @@ logger = logging.getLogger(__name__)
 _SNIFF_DECRYPTED_BYTES = 4096
 
 
+def _job_timing(task_id: str | None, dataset_id: int) -> JobTiming | None:
+    if not task_id:
+        return None
+    with SyncSessionLocal() as db:
+        task = db.execute(select(BackgroundTask).where(BackgroundTask.task_id == task_id)).scalar_one_or_none()
+        if task:
+            timing = JobTiming(task_id, dataset_id, (task.meta_data or {}).get("timing"))
+            timing.record_queue_wait()
+            return timing
+    return None
+
+
 @celery_app.task(bind=True, name="app.tasks.dataset.process_csv")
-def process_dataset_task(
+def process_dataset_task(  # noqa: C901
     self,
     dataset_id: int,
     temp_path: str,
@@ -62,6 +76,7 @@ def process_dataset_task(
     anonymize_and_persist_task.
     """
     logger.info(f"Started processing dataset {dataset_id} from {temp_path} (standalone={standalone})")
+    timing = _job_timing(task_id, dataset_id)
 
     try:
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=5, stage="validating")
@@ -98,11 +113,11 @@ def process_dataset_task(
         # sniffing. Extension-based detection is not available here
         # because sniff_buf (io.BytesIO) has no filename, and the
         # encrypted temp_path ends in .enc, not the original extension.
-        fmt = FormatReader.detect(sniff_buf)
-        sniff_buf.seek(0)
-
-        format_reader = FormatRegistry.get_reader(fmt)
-        header_df = format_reader.read(sniff_buf, n_rows=1)
+        with timing.phase("validation_parsing") if timing else contextlib.nullcontext():
+            fmt = FormatReader.detect(sniff_buf)
+            sniff_buf.seek(0)
+            format_reader = FormatRegistry.get_reader(fmt)
+            header_df = format_reader.read(sniff_buf, n_rows=1)
 
         columns = header_df.columns
         logger.info(f"Dataset {dataset_id}: Validated {fmt.value} with columns {columns}")
@@ -111,19 +126,28 @@ def process_dataset_task(
             # Two-phase pipeline: decrypt full file, write raw canonical Parquet.
             _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="converting")
             _check_memory_budget(file_size_mb, "upload", dataset_id)
-            canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id, fmt)
-            _set_dataset_uploaded(dataset_id, canonical_path, fmt.value)
+            with timing.phase("output_artifact_generation") if timing else contextlib.nullcontext():
+                canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id, fmt)
+            with timing.phase("result_persistence") if timing else contextlib.nullcontext():
+                _set_dataset_uploaded(dataset_id, canonical_path, fmt.value)
             destroy_key_sync(encryption_token)
             _safe_remove(temp_path, dataset_id)
 
-            rich_columns = _extract_column_stats(canonical_path)
+            with timing.phase("validation_parsing") if timing else contextlib.nullcontext():
+                rich_columns = _extract_column_stats(canonical_path)
 
+            if timing:
+                with timing.phase("availability_for_download"):
+                    if not os.path.exists(canonical_path):
+                        raise FileNotFoundException(f"File not found at {canonical_path}")
+                timing.finish("success")
             _update_task_status(
                 task_id,
                 TaskStatus.SUCCESS.value,
                 result={"canonical_path": canonical_path, "columns": rich_columns, "original_format": fmt.value},
                 progress=100,
                 stage="complete",
+                timing=timing.data if timing else None,
             )
             return {
                 "status": "uploaded",
@@ -134,7 +158,15 @@ def process_dataset_task(
                 "format": fmt.value,
             }
 
-        _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=25, stage="processing")
+        if timing:
+            timing.data["queued_at"] = utc_now()
+        _update_task_status(
+            task_id,
+            TaskStatus.PROCESSING.value,
+            progress=25,
+            stage="processing",
+            timing=timing.data if timing else None,
+        )
 
         return {
             "status": "validated",
@@ -148,7 +180,11 @@ def process_dataset_task(
 
     except FileNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: {e!s}")
-        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        if timing:
+            timing.finish("failure")
+        _update_task_status(
+            task_id, TaskStatus.FAILURE.value, error_message=str(e), timing=timing.data if timing else None
+        )
         _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
         _safe_remove(temp_path, dataset_id)
@@ -156,7 +192,11 @@ def process_dataset_task(
 
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during processing: {e!s}", exc_info=True)
-        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        if timing:
+            timing.finish("failure")
+        _update_task_status(
+            task_id, TaskStatus.FAILURE.value, error_message=str(e), timing=timing.data if timing else None
+        )
         _reset_dataset_on_failure(dataset_id)
         destroy_key_sync(encryption_token)
         _safe_remove(temp_path, dataset_id)
@@ -164,7 +204,7 @@ def process_dataset_task(
 
 
 @celery_app.task(bind=True, name="app.tasks.dataset.anonymize_and_persist")
-def anonymize_and_persist_task(
+def anonymize_and_persist_task(  # noqa: C901
     self,
     process_result: dict | None = None,
     dataset_id: int | None = None,
@@ -190,6 +230,7 @@ def anonymize_and_persist_task(
 
     # ── Chained mode ───────────────────────────────────────────────
     temp_path = process_result["temp_path"]
+    timing = _job_timing(task_id, dataset_id)
     logger.info(f"Started anonymization of dataset {dataset_id} using method '{method}' on columns {columns}")
 
     _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="anonymizing")
@@ -237,28 +278,37 @@ def anonymize_and_persist_task(
         if is_large and is_streamable_dataset:
             logger.info(f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_dataset_streaming(
-                temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter()
+                temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter(), timing=timing
             )
         elif is_large and not is_dataset_level:
             logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_masking_streaming(
-                temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter()
+                temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter(), timing=timing
             )
         else:
-            with _open_decrypted_source(temp_path, key, fmt, dataset_id) as reader:
+            with (
+                timing.phase("validation_parsing") if timing else contextlib.nullcontext(),
+                _open_decrypted_source(temp_path, key, fmt, dataset_id) as reader,
+            ):
                 df = FormatReaderAdapter.read(reader, fmt, dataset_id)
 
             if is_dataset_level:
                 strategy = strategy_cls(**config.params)
-                output_path = _apply_masking_eager(df, columns, strategy)
+                output_path = _apply_masking_eager(df, columns, strategy, timing=timing)
             else:
-                output_path = _apply_masking_columnwise(df, columns, config)
+                output_path = _apply_masking_columnwise(df, columns, config, timing=timing)
 
         logger.info(f"Dataset {dataset_id}: Anonymized file written to {output_path}")
 
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving")
 
-        _update_canonical_path_and_algorithm(dataset_id, output_path, algorithm=method, original_format=fmt.value)
+        with timing.phase("result_persistence") if timing else contextlib.nullcontext():
+            _update_canonical_path_and_algorithm(dataset_id, output_path, algorithm=method, original_format=fmt.value)
+        if timing:
+            with timing.phase("availability_for_download"):
+                if not os.path.exists(output_path):
+                    raise FileNotFoundException(f"File not found at {output_path}")
+            timing.finish("success")
 
         logger.info(f"Dataset {dataset_id}: canonical_path updated in database")
 
@@ -270,18 +320,33 @@ def anonymize_and_persist_task(
             "columns": columns,
             "original_format": fmt.value,
         }
-        _update_task_status(task_id, TaskStatus.SUCCESS.value, result=result, progress=100, stage="complete")
+        _update_task_status(
+            task_id,
+            TaskStatus.SUCCESS.value,
+            result=result,
+            progress=100,
+            stage="complete",
+            timing=timing.data if timing else None,
+        )
 
     except ColumnsNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: Columns not found {e!s}")
-        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        if timing:
+            timing.finish("failure")
+        _update_task_status(
+            task_id, TaskStatus.FAILURE.value, error_message=str(e), timing=timing.data if timing else None
+        )
         _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
 
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during anonymization: {e!s}", exc_info=True)
-        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        if timing:
+            timing.finish("failure")
+        _update_task_status(
+            task_id, TaskStatus.FAILURE.value, error_message=str(e), timing=timing.data if timing else None
+        )
         _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
@@ -312,6 +377,7 @@ def _run_standalone_anonymization(
     Called when anonymize_and_persist_task runs standalone (not chained).
     """
     logger.info(f"Started standalone anonymization of dataset {dataset_id} using '{method}'")
+    timing = _job_timing(task_id, dataset_id)
     _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=10, stage="anonymizing")
 
     output_path = None
@@ -333,17 +399,24 @@ def _run_standalone_anonymization(
         if is_dataset_level and not issubclass(strategy_cls, StreamableDatasetMaskingStrategy):
             _check_memory_budget(file_size_mb, method, dataset_id)
 
-        df = pl.read_parquet(canonical_path)
+        with timing.phase("validation_parsing") if timing else contextlib.nullcontext():
+            df = pl.read_parquet(canonical_path)
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="anonymizing")
 
         if is_dataset_level:
             strategy = strategy_cls(**config.params)
-            output_path = _apply_masking_eager(df, columns, strategy)
+            output_path = _apply_masking_eager(df, columns, strategy, timing=timing)
         else:
-            output_path = _apply_masking_columnwise(df, columns, config)
+            output_path = _apply_masking_columnwise(df, columns, config, timing=timing)
 
         _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=90, stage="saving")
-        _update_canonical_path_and_algorithm(dataset_id, output_path, algorithm=method)
+        with timing.phase("result_persistence") if timing else contextlib.nullcontext():
+            _update_canonical_path_and_algorithm(dataset_id, output_path, algorithm=method)
+        if timing:
+            with timing.phase("availability_for_download"):
+                if not os.path.exists(output_path):
+                    raise FileNotFoundException(f"File not found at {output_path}")
+            timing.finish("success")
 
         logger.info(f"Dataset {dataset_id}: Standalone anonymization complete → {output_path}")
         _update_task_status(
@@ -358,19 +431,28 @@ def _run_standalone_anonymization(
             },
             progress=100,
             stage="complete",
+            timing=timing.data if timing else None,
         )
 
         generate_certificate_for_dataset(dataset_id)
 
     except ColumnsNotFoundException as e:
         logger.error(f"Dataset {dataset_id}: Columns not found {e!s}")
-        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        if timing:
+            timing.finish("failure")
+        _update_task_status(
+            task_id, TaskStatus.FAILURE.value, error_message=str(e), timing=timing.data if timing else None
+        )
         _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
     except Exception as e:
         logger.error(f"Dataset {dataset_id}: Unexpected error during standalone anonymization: {e!s}", exc_info=True)
-        _update_task_status(task_id, TaskStatus.FAILURE.value, error_message=str(e))
+        if timing:
+            timing.finish("failure")
+        _update_task_status(
+            task_id, TaskStatus.FAILURE.value, error_message=str(e), timing=timing.data if timing else None
+        )
         _reset_dataset_on_failure(dataset_id)
         _safe_remove(output_path, dataset_id)
         raise
@@ -520,6 +602,7 @@ def _apply_masking_streaming(
     dataset_id: int,
     fmt: Format,
     reporter: "callable | None" = None,
+    timing: JobTiming | None = None,
 ) -> str:
     """Column-level strategy, streamed batch-by-batch → Parquet output.
 
@@ -543,10 +626,13 @@ def _apply_masking_streaming(
         batches,
         lambda batch_df: batch_df.with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns]),
         reporter=reporter,
+        timing=timing,
     )
 
 
-def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | None" = None) -> str:  # noqa: C901
+def _stream_masked_batches_to_parquet(  # noqa: C901
+    batches, transform, reporter: "callable | None" = None, timing: JobTiming | None = None
+) -> str:
     """
     Consumes a (header, batch_df) generator, applies ``transform`` to each
     data batch, and streams the result to a fresh anonymized Parquet file
@@ -557,7 +643,7 @@ def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | 
     carrying just the schema) and the fully empty file (raises), and never holds
     more than one batch in memory.
     """
-    iterator = iter(batches)
+    iterator = iter(_timed_batches(batches, timing) if timing else batches)
     try:
         first = next(iterator)
     except StopIteration:
@@ -571,11 +657,13 @@ def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | 
         for _, batch_df in itertools.chain([first], iterator):
             if batch_df is None:
                 continue
-            transformed = transform(batch_df)
+            with timing.phase("anonymization") if timing else contextlib.nullcontext():
+                transformed = transform(batch_df)
             table = transformed.to_arrow()
-            if writer is None:
-                writer = pq.ParquetWriter(output_path, table.schema)
-            writer.write_table(table)
+            with timing.phase("output_artifact_generation") if timing else contextlib.nullcontext():
+                if writer is None:
+                    writer = pq.ParquetWriter(output_path, table.schema)
+                writer.write_table(table)
             batch_count += 1
             if reporter:
                 reporter(batch_count)
@@ -583,8 +671,9 @@ def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | 
         if writer is None:
             # Header-only: write empty Parquet with the schema.
             schema = pa.schema({name: pa.utf8() for name in header})
-            writer = pq.ParquetWriter(output_path, schema)
-            writer.write_table(pa.table({name: [] for name in header}, schema=schema))
+            with timing.phase("output_artifact_generation") if timing else contextlib.nullcontext():
+                writer = pq.ParquetWriter(output_path, schema)
+                writer.write_table(pa.table({name: [] for name in header}, schema=schema))
     except Exception:
         if writer is not None:
             writer.close()
@@ -594,12 +683,32 @@ def _stream_masked_batches_to_parquet(batches, transform, reporter: "callable | 
         raise
     finally:
         if writer is not None:
-            writer.close()
+            with timing.phase("output_artifact_generation") if timing else contextlib.nullcontext():
+                writer.close()
 
     if not os.path.exists(output_path):
         raise FileNotFoundException(f"Failed to create output file at {output_path}")
 
     return output_path
+
+
+def _timed_batches(batches, timing: JobTiming):
+    """Attribute batch decoding to parsing, separately from transformation."""
+    iterator = iter(batches)
+    while True:
+        start = utc_now()
+        tick = time.perf_counter_ns()
+        try:
+            batch = next(iterator)
+        except StopIteration:
+            return
+        except Exception:
+            timing.record(
+                "validation_parsing", start, utc_now(), (time.perf_counter_ns() - tick) / 1_000_000, "failure"
+            )
+            raise
+        timing.record("validation_parsing", start, utc_now(), (time.perf_counter_ns() - tick) / 1_000_000)
+        yield batch
 
 
 # ── Decrypted batch iterator ─────────────────────────────────────────
@@ -672,6 +781,7 @@ def _apply_dataset_streaming(
     dataset_id: int,
     fmt: Format,
     reporter: "callable | None" = None,
+    timing: JobTiming | None = None,
 ) -> str:
     """
     Two-pass streaming for a StreamableDatasetMaskingStrategy (differential
@@ -693,37 +803,46 @@ def _apply_dataset_streaming(
 
     accumulator = strategy.new_stats_accumulator(columns)
     header = None
-    for hdr, batch_df in _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt):
+    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt)
+    for hdr, batch_df in _timed_batches(batches, timing) if timing else batches:
         header = hdr
         if batch_df is not None:
-            strategy.update_stats(accumulator, batch_df, columns)
+            with timing.phase("anonymization") if timing else contextlib.nullcontext():
+                strategy.update_stats(accumulator, batch_df, columns)
 
     if header is None:
         raise MalformedDatasetException("The file is empty.")
 
-    stats = strategy.finalize_stats(accumulator)
+    with timing.phase("anonymization") if timing else contextlib.nullcontext():
+        stats = strategy.finalize_stats(accumulator)
 
     return _stream_masked_batches_to_parquet(
         _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
         reporter=reporter,
+        timing=timing,
     )
 
 
 # ── Eager (in-memory) masking ────────────────────────────────────────
 
 
-def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: MaskingConfig) -> str:
+def _apply_masking_columnwise(
+    df: pl.DataFrame, columns: list[str], config: MaskingConfig, timing: JobTiming | None = None
+) -> str:
     """Applies a column-level masking strategy to an in-memory DataFrame, writes Parquet."""
     _validate_columns(df.columns, columns)
 
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    lf = df.lazy().with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns])
+    with timing.phase("anonymization") if timing else contextlib.nullcontext():
+        lf = df.lazy().with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns])
+        result = lf.collect()
 
     output_path = _build_output_path("anonymized")
-    lf.collect().write_parquet(output_path)
+    with timing.phase("output_artifact_generation") if timing else contextlib.nullcontext():
+        result.write_parquet(output_path)
 
     if not os.path.exists(output_path):
         raise FileNotFoundException(f"Failed to create output file at {output_path}")
@@ -731,14 +850,18 @@ def _apply_masking_columnwise(df: pl.DataFrame, columns: list[str], config: Mask
     return output_path
 
 
-def _apply_masking_eager(df: pl.DataFrame, columns: list[str], strategy: DatasetMaskingStrategy) -> str:
+def _apply_masking_eager(
+    df: pl.DataFrame, columns: list[str], strategy: DatasetMaskingStrategy, timing: JobTiming | None = None
+) -> str:
     """Applies a dataset-level DatasetMaskingStrategy to a full in-memory DataFrame, writes Parquet."""
     _validate_columns(df.columns, columns)
 
-    df = strategy.apply_dataframe(df, columns)
+    with timing.phase("anonymization") if timing else contextlib.nullcontext():
+        df = strategy.apply_dataframe(df, columns)
 
     output_path = _build_output_path("anonymized")
-    df.write_parquet(output_path)
+    with timing.phase("output_artifact_generation") if timing else contextlib.nullcontext():
+        df.write_parquet(output_path)
     return output_path
 
 
@@ -824,6 +947,7 @@ def _update_task_status(
     result: dict | None = None,
     progress: int | None = None,
     stage: str | None = None,
+    timing: dict | None = None,
 ) -> None:
     if not task_id:
         return
@@ -845,6 +969,8 @@ def _update_task_status(
                 meta["progress"] = progress
             if stage is not None:
                 meta["stage"] = stage
+            if timing is not None:
+                meta["timing"] = timing
             task.meta_data = meta
             db.commit()
     except Exception as e:
