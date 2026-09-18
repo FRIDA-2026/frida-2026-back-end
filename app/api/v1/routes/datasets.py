@@ -152,11 +152,15 @@ async def download_dataset(
     The dataset must have been processed before it can be downloaded.
     Any authenticated user can download any dataset.
     """
-    chunks, filename, media_type = await dataset_service.download_dataset(dataset_id, current_user, format)
+    download = await dataset_service.prepare_timed_download(dataset_id, current_user, format)
+
     return StreamingResponse(
-        chunks,
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        download.chunks,
+        media_type=download.media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{download.filename}"',
+            "X-Download-Job-Id": download.job_id,
+        },
     )
 
 
