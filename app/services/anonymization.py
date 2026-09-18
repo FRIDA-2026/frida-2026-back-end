@@ -20,6 +20,7 @@ from app.models.dataset import DatasetStatus
 from app.models.privacy_profile import PrivacyProfile
 from app.schemas.anonymization import AnonymizeWithProfileRequest
 from app.services.strategies import MaskingRegistry
+from app.services.timing import JobTiming, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +78,10 @@ class AnonymizationService:
         status goes to UPLOADED. The caller can later trigger anonymization
         on the UPLOADED dataset.
         """
-        dataset = await self.dataset_service.get_dataset(dataset_id, user)
+        task_id = str(uuid.uuid4())
+        timing = JobTiming(task_id, dataset_id)
+        with timing.phase("validation_parsing"):
+            dataset = await self.dataset_service.get_dataset(dataset_id, user)
 
         if dataset.status == DatasetStatus.PROCESSED:
             raise ValidationException(
@@ -88,9 +92,11 @@ class AnonymizationService:
 
         encryption_token = str(uuid.uuid4())
         key = await generate_and_store_key(encryption_token)
-        temp_path, file_size_mb = await self._save_temp_file(file, key)
+        with timing.phase("upload_reception"):
+            temp_path, file_size_mb = await self._save_temp_file(file, key)
+        timing.data["input_size_bytes"] = round(file_size_mb * 1024 * 1024)
+        timing.data["queued_at"] = utc_now()
 
-        task_id = str(uuid.uuid4())
         try:
             await self.dataset_service.task_repository.create(
                 BackgroundTask(
@@ -99,10 +105,12 @@ class AnonymizationService:
                     status=TaskStatus.PENDING.value,
                     meta_data={
                         "dataset_id": dataset_id,
+                        "operation": "upload",
                         "user_id": user.id,
                         "file_size_mb": round(file_size_mb, 2),
                         "progress": 0,
                         "stage": "queued",
+                        "timing": timing.data,
                     },
                 )
             )
@@ -154,14 +162,18 @@ class AnonymizationService:
         2 If UPLOADED: dispatches anonymize_and_persist_task standalone.
         3 Otherwise: saves the file and dispatches the one-shot chain.
         """
-        dataset = await self.dataset_service.get_dataset(dataset_id, user)
-        self.validate_config(columns, method, params)
+        task_id = str(uuid.uuid4())
+        timing = JobTiming(task_id, dataset_id)
+        timing.data.update({"algorithm": method, "params": params})
+        with timing.phase("validation_parsing"):
+            dataset = await self.dataset_service.get_dataset(dataset_id, user)
+            self.validate_config(columns, method, params)
 
         if dataset.status == DatasetStatus.UPLOADED:
             if file is not None:
                 await file.close()  # file not needed for UPLOADED datasets
             return await self._submit_anonymization_on_uploaded(
-                dataset_id, columns, method, params, dataset.canonical_path, user
+                dataset_id, columns, method, params, dataset.canonical_path, user, task_id, timing
             )
 
         # ── One-shot path: upload + anonymize ──────────────────────
@@ -175,13 +187,15 @@ class AnonymizationService:
         encryption_token = str(uuid.uuid4())
         key = await generate_and_store_key(encryption_token)
 
-        temp_path, file_size_mb = await self._save_temp_file(file, key)
+        with timing.phase("upload_reception"):
+            temp_path, file_size_mb = await self._save_temp_file(file, key)
+        timing.data["input_size_bytes"] = round(file_size_mb * 1024 * 1024)
+        timing.data["queued_at"] = utc_now()
 
         # The task_id is our own correlation id (not Celery's). The workers locate
         # this BackgroundTask row by it to record PROCESSING/SUCCESS/FAILURE, so it
         # must be threaded into the chain. The row is created BEFORE dispatch so a
         # fast worker can never run before the row it needs to update exists.
-        task_id = str(uuid.uuid4())
         try:
             await self.dataset_service.task_repository.create(
                 BackgroundTask(
@@ -190,12 +204,15 @@ class AnonymizationService:
                     status=TaskStatus.PENDING.value,
                     meta_data={
                         "dataset_id": dataset_id,
+                        "operation": "anonymization",
                         "user_id": user.id,
                         "method": method,
                         "columns": columns,
                         "file_size_mb": round(file_size_mb, 2),
                         "progress": 0,
                         "stage": "queued",
+                        "params": params,
+                        "timing": timing.data,
                     },
                 )
             )
@@ -352,13 +369,19 @@ class AnonymizationService:
         params: dict,
         canonical_path: str,
         user,
+        task_id: str,
+        timing: JobTiming,
     ) -> dict:
         """Dispatch standalone anonymization for an already-UPLOADED dataset."""
         file_size_mb = os.path.getsize(canonical_path) / (1024 * 1024) if os.path.exists(canonical_path) else 0
+        timing.data["input_size_bytes"] = round(file_size_mb * 1024 * 1024)
+        timing.data["queued_at"] = utc_now()
 
         dataset = await self.dataset_service.get_dataset(dataset_id, user)
 
-        task_id = str(uuid.uuid4())
+        upload_job = await self.dataset_service.task_repository.get_latest_successful_by_dataset(dataset_id, "upload")
+        if upload_job:
+            timing.data["source_upload_job_id"] = upload_job.task_id
         try:
             await self.dataset_service.task_repository.create(
                 BackgroundTask(
@@ -367,12 +390,15 @@ class AnonymizationService:
                     status=TaskStatus.PENDING.value,
                     meta_data={
                         "dataset_id": dataset_id,
+                        "operation": "anonymization",
                         "user_id": user.id,
                         "method": method,
                         "columns": columns,
                         "file_size_mb": round(file_size_mb, 2),
                         "progress": 0,
                         "stage": "queued",
+                        "params": params,
+                        "timing": timing.data,
                     },
                 )
             )
@@ -467,6 +493,9 @@ class AnonymizationService:
         )
 
     async def submit_guided_anonymization(self, dataset_id: int, request: AnonymizeWithProfileRequest, user) -> dict:
+        task_id = str(uuid.uuid4())
+        timing = JobTiming(task_id, dataset_id)
+        timing.data["algorithm"] = "differential_privacy"
         # 1. Verify ownership/modify authorization and the dataset status.
         #    get_dataset is read-only (no ownership check) and would let any
         #    authenticated user queue worker tasks on someone else's dataset.
@@ -488,12 +517,17 @@ class AnonymizationService:
         # 3. Validate the requested columns and the profile's strategy params
         #    (e.g. epsilon) before persisting the task or scheduling workers.
         self.validate_config(request.columns, "differential_privacy", profile.strategy_params)
+        timing.data["params"] = profile.strategy_params
+        upload_job = await self.dataset_service.task_repository.get_latest_successful_by_dataset(dataset_id, "upload")
+        if upload_job:
+            timing.data["source_upload_job_id"] = upload_job.task_id
 
         # 4. Create a background task for the frontend to track
-        task_id = str(uuid.uuid4())
         file_size_mb = (
             os.path.getsize(dataset.canonical_path) / (1024 * 1024) if os.path.exists(dataset.canonical_path) else 0
         )
+        timing.data["input_size_bytes"] = round(file_size_mb * 1024 * 1024)
+        timing.data["queued_at"] = utc_now()
 
         await self.dataset_service.task_repository.create(
             BackgroundTask(
@@ -502,12 +536,14 @@ class AnonymizationService:
                 status=TaskStatus.PENDING.value,
                 meta_data={
                     "dataset_id": dataset_id,
+                    "operation": "anonymization",
                     "user_id": user.id,
                     "profile_id": profile.id,
                     "columns": request.columns,
                     "file_size_mb": round(file_size_mb, 2),
                     "progress": 0,
                     "stage": "queued",
+                    "timing": timing.data,
                 },
             )
         )
