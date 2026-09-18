@@ -140,7 +140,8 @@ async def anonymize_differential_privacy(
 
     Numerical columns receive Laplace noise scaled by (range) / epsilon (clamped
     to the range, rounded to 2 decimals); categorical columns are perturbed via
-    randomised response. Lower epsilon means stronger privacy and more noise.
+    randomised response. Epsilon must be between 0.01 and 20, inclusive.
+    Lower epsilon means stronger privacy and more noise.
 
     Optionally pass public, data-independent `bounds` per numeric column (JSON,
     e.g. `{"age": [0, 120]}`) so the Laplace sensitivity does not depend on the

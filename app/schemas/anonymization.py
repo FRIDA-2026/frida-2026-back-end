@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.core.exceptions import ValidationException
 
+EPSILON_MIN = 0.01
 EPSILON_MAX = 20.0
 
 
@@ -65,7 +66,7 @@ class KAnonymityRequest(BaseModel):
 
 class DifferentialPrivacyRequest(BaseModel):
     columns: list[str]
-    epsilon: float = Field(gt=0, le=EPSILON_MAX)
+    epsilon: float = Field(ge=EPSILON_MIN, le=EPSILON_MAX)
     # Optional public, data-independent bounds per numeric column.
     bounds: dict[str, tuple[float, float]] | None = None
 
