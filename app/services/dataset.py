@@ -3,8 +3,10 @@ import io
 import logging
 import os
 import re
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -22,6 +24,7 @@ from app.core.exceptions import (
 from app.core.orcid import validate_orcid_exists
 from app.core.security import verify_password
 from app.models.audit_log import AuditAction, AuditLog
+from app.models.background_task import BackgroundTask, TaskStatus, TaskType
 from app.models.dataset import Dataset, DatasetStatus, Owner
 from app.models.user import User, UserRole
 from app.repositories.background_task import BackgroundTaskRepository
@@ -30,6 +33,7 @@ from app.schemas.common import GenericMessage
 from app.schemas.dataset.response import DatasetGetResponse
 from app.schemas.pagination import PaginatedResponse, QueryOptions
 from app.services.formats.base import ExportFormat, Format, FormatRegistry
+from app.services.timing import JobTiming, utc_now
 from app.tasks.certificate import issue_deletion_certificate
 
 logger = logging.getLogger(__name__)
@@ -42,6 +46,14 @@ _FILE_STREAM_CHUNK_SIZE = 1024 * 1024
 
 class FileAsyncReader(Protocol):
     async def read(self, size: int) -> bytes: ...
+
+
+@dataclass
+class TimedDownload:
+    chunks: AsyncIterator[bytes]
+    filename: str
+    media_type: str
+    job_id: str
 
 
 class DatasetService:
@@ -424,6 +436,90 @@ class DatasetService:
                 yield buffer.getvalue()
 
         return generate_chunks(), filename, writer.media_type
+
+    async def prepare_timed_download(
+        self, dataset_id: int, user: User, format: ExportFormat = ExportFormat.CSV
+    ) -> TimedDownload:
+        """Prepare a download stream and persist its timing as a task."""
+        job_id = str(uuid.uuid4())
+        timing = JobTiming(job_id, dataset_id)
+        timing.data["format"] = format.value
+
+        with timing.phase("download_preparation"):
+            chunks, filename, media_type = await self.download_dataset(dataset_id, user, format)
+
+        source_job = await self.task_repository.get_latest_successful_by_dataset(dataset_id, "anonymization")
+        timing.data["source_job_id"] = source_job.task_id if source_job else None
+        if source_job:
+            source_timing = (source_job.meta_data or {}).get("timing") or {}
+            timing.data["algorithm"] = source_timing.get("algorithm")
+            timing.data["params"] = source_timing.get("params")
+
+        await self.task_repository.create(
+            BackgroundTask(
+                task_id=job_id,
+                task_type=TaskType.DOWNLOAD.value,
+                status=TaskStatus.PROCESSING.value,
+                meta_data={
+                    "dataset_id": dataset_id,
+                    "user_id": user.id,
+                    "operation": "download",
+                    "timing": timing.data,
+                },
+            )
+        )
+        await self.repository.db.commit()
+
+        return TimedDownload(
+            chunks=self._measure_download_stream(chunks, job_id, timing),
+            filename=filename,
+            media_type=media_type,
+            job_id=job_id,
+        )
+
+    async def _measure_download_stream(self, chunks: Iterator[bytes], job_id: str, timing: JobTiming):
+        iterator = iter(chunks)
+        generation_ms = 0.0
+        generation_start = utc_now()
+        bytes_sent = 0
+        complete = False
+
+        def next_chunk():
+            tick = time.perf_counter_ns()
+            try:
+                return next(iterator), (time.perf_counter_ns() - tick) / 1_000_000
+            except StopIteration:
+                return None, (time.perf_counter_ns() - tick) / 1_000_000
+
+        try:
+            while True:
+                chunk, active_ms = await anyio.to_thread.run_sync(next_chunk)
+                generation_ms += active_ms
+                if chunk is None:
+                    complete = True
+                    break
+                bytes_sent += len(chunk)
+                yield chunk
+        finally:
+            timing.record(
+                "format_generation",
+                generation_start,
+                utc_now(),
+                generation_ms,
+                "success" if complete else "failure",
+            )
+            timing.data["bytes_sent"] = bytes_sent
+            timing.finish("success" if complete else "failure")
+            await self._finish_download_job(job_id, complete, timing.data)
+
+    async def _finish_download_job(self, job_id: str, complete: bool, timing: dict) -> None:
+        task = await self.task_repository.get_by_task_id(job_id)
+        if task is None:
+            logger.error("Download task %s no longer exists when persisting timing", job_id)
+            return
+        task.status = TaskStatus.SUCCESS.value if complete else TaskStatus.FAILURE.value
+        task.meta_data = {**task.meta_data, "timing": timing}
+        await self.repository.db.commit()
 
     @staticmethod
     def _stream_file_chunks(path: Path, chunk_size: int = _FILE_STREAM_CHUNK_SIZE) -> Iterator[bytes]:
