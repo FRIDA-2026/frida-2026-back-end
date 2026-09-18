@@ -99,7 +99,8 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
                 "type": "float",
                 "required": True,
                 "description": (
-                    "Privacy budget from 0.01 to 20, inclusive. Lower values mean stronger privacy and more noise."
+                    f"Privacy budget from {EPSILON_MIN:g} to {EPSILON_MAX:g}, inclusive. "
+                    "Lower values mean stronger privacy and more noise."
                 ),
                 "constraints": {"ge": EPSILON_MIN, "le": EPSILON_MAX},
             },
