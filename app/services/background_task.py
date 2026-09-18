@@ -37,4 +37,5 @@ class TaskService:
             "status": db_task.status,
             "result": task_result,
             "meta_data": db_task.meta_data,
+            "timing": (db_task.meta_data or {}).get("timing"),
         }

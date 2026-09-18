@@ -11,6 +11,7 @@ class TaskType(StrEnum):
     """Types of background tasks."""
 
     ANONYMIZATION = "anonymization"
+    DOWNLOAD = "download"
     EMAIL_SENDING = "email_sending"
 
 
