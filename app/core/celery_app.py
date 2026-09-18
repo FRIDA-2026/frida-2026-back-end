@@ -5,11 +5,14 @@ from celery import Celery
 from kombu import Exchange, Queue
 
 from app.core.config import settings
+from app.core.logging import configure_pipeline_timing_logging
 
 os.environ.setdefault(
     "POLARS_MAX_MEMORY_MB",
     str(settings.POLARS_MAX_MEMORY_MB),
 )
+
+configure_pipeline_timing_logging()
 
 celery_app = Celery(
     "dataset_processor",
