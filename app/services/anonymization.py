@@ -496,37 +496,34 @@ class AnonymizationService:
         task_id = str(uuid.uuid4())
         timing = JobTiming(task_id, dataset_id)
         timing.data["algorithm"] = "differential_privacy"
-        # 1. Verify ownership/modify authorization and the dataset status.
-        #    get_dataset is read-only (no ownership check) and would let any
-        #    authenticated user queue worker tasks on someone else's dataset.
-        dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
-        if dataset.status != DatasetStatus.UPLOADED:
-            raise ValidationException("Dataset must be in UPLOADED status to run guided anonymization.")
+        with timing.phase("validation_parsing"):
+            # get_dataset is read-only (no ownership check) and would let any
+            # authenticated user queue worker tasks on someone else's dataset.
+            dataset = await self.dataset_service.get_dataset_for_update(dataset_id, user)
+            if dataset.status != DatasetStatus.UPLOADED:
+                raise ValidationException("Dataset must be in UPLOADED status to run guided anonymization.")
+            if not dataset.canonical_path:
+                raise ValidationException("Dataset has no raw file to anonymize. Upload a file first.")
 
-        # canonical_path is nullable; guard before touching it with os.path.
-        if not dataset.canonical_path:
-            raise ValidationException("Dataset has no raw file to anonymize. Upload a file first.")
+            profile = await self.dataset_service.repository.db.get(PrivacyProfile, request.profile_id)
+            if not profile:
+                raise ValidationException(f"Privacy profile {request.profile_id} not found.")
+            if not profile.is_builtin or not profile.is_active:
+                raise ValidationException(f"Privacy profile {request.profile_id} is not an active built-in profile.")
 
-        # 2. Retrieve the privacy profile (strictly one of the 3 built-in profiles)
-        profile = await self.dataset_service.repository.db.get(PrivacyProfile, request.profile_id)
-        if not profile:
-            raise ValidationException(f"Privacy profile {request.profile_id} not found.")
-        if not profile.is_builtin or not profile.is_active:
-            raise ValidationException(f"Privacy profile {request.profile_id} is not an active built-in profile.")
+            self.validate_config(request.columns, "differential_privacy", profile.strategy_params)
+            timing.data["params"] = profile.strategy_params
+            upload_job = await self.dataset_service.task_repository.get_latest_successful_by_dataset(
+                dataset_id, "upload"
+            )
+            if upload_job:
+                timing.data["source_upload_job_id"] = upload_job.task_id
 
-        # 3. Validate the requested columns and the profile's strategy params
-        #    (e.g. epsilon) before persisting the task or scheduling workers.
-        self.validate_config(request.columns, "differential_privacy", profile.strategy_params)
-        timing.data["params"] = profile.strategy_params
-        upload_job = await self.dataset_service.task_repository.get_latest_successful_by_dataset(dataset_id, "upload")
-        if upload_job:
-            timing.data["source_upload_job_id"] = upload_job.task_id
+            file_size_mb = (
+                os.path.getsize(dataset.canonical_path) / (1024 * 1024) if os.path.exists(dataset.canonical_path) else 0
+            )
+            timing.data["input_size_bytes"] = round(file_size_mb * 1024 * 1024)
 
-        # 4. Create a background task for the frontend to track
-        file_size_mb = (
-            os.path.getsize(dataset.canonical_path) / (1024 * 1024) if os.path.exists(dataset.canonical_path) else 0
-        )
-        timing.data["input_size_bytes"] = round(file_size_mb * 1024 * 1024)
         timing.data["queued_at"] = utc_now()
 
         await self.dataset_service.task_repository.create(
