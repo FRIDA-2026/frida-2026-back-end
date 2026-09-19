@@ -745,13 +745,17 @@ class TestGuidedAnonymizationEndpoint:
             )
 
             assert response.status_code == 200
-            assert "task_id" in response.json()
+            task_id = response.json()["task_id"]
 
             mock_dispatch.assert_called_once()
             kwargs = mock_dispatch.call_args.kwargs
             assert kwargs["method"] == "differential_privacy"
             assert kwargs["params"] == {"epsilon": 1.0}
             assert kwargs["columns"] == ["email", "age"]
+
+            task_response = await client.get(f"/api/v1/tasks/{task_id}", headers=normal_user_token_headers)
+            assert task_response.status_code == 200
+            assert task_response.json()["timing"]["phases"]["validation_parsing"]["outcome"] == "success"
 
     @pytest.mark.asyncio
     async def test_submit_guided_anonymization_invalid_status(

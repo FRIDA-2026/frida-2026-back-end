@@ -209,3 +209,14 @@ def test_failed_timing_keeps_phase_and_correlated_json_logs():
     assert {event["event"] for event in events} == {"phase_finished", "job_finished"}
     assert all(event["job_id"] == "job-123" and event["dataset_id"] == 42 for event in events)
     assert all(event["params"] == {"epsilon": 1.0} for event in events)
+
+
+def test_timing_accumulates_streaming_phase_before_rounding():
+    timing = JobTiming("job-123", 42)
+    start = "2026-09-19T00:00:00+00:00"
+    end = "2026-09-19T00:00:01+00:00"
+
+    for _ in range(3):
+        timing.record("validation_parsing", start, end, 0.0006)
+
+    assert timing.data["phases"]["validation_parsing"]["duration_ms"] == 0.002

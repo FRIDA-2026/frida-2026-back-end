@@ -19,6 +19,7 @@ class JobTiming:
             "start": utc_now(),
             "phases": {},
         }
+        self._phase_durations = {name: phase["duration_ms"] for name, phase in self.data["phases"].items()}
 
     @contextmanager
     def phase(self, name: str):
@@ -38,10 +39,12 @@ class JobTiming:
 
     def record(self, name: str, start: str, end: str, duration_ms: float, outcome: str = "success"):
         previous = self.data["phases"].get(name)
+        accumulated_duration_ms = self._phase_durations.get(name, 0.0) + duration_ms
+        self._phase_durations[name] = accumulated_duration_ms
         phase = {
             "start": previous["start"] if previous else start,
             "end": end,
-            "duration_ms": round(duration_ms + (previous["duration_ms"] if previous else 0), 3),
+            "duration_ms": round(accumulated_duration_ms, 3),
             "outcome": outcome,
         }
         self.data["phases"][name] = phase
