@@ -732,12 +732,12 @@ class TestGuidedAnonymizationEndpoint:
                 "app.services.anonymization.AnonymizationService._dispatch_standalone_anonymization"
             ) as mock_dispatch,
         ):
-            # Força o status correto
+            # Force the correct status
             db_dataset.status = DatasetStatus.UPLOADED
             db_dataset.canonical_path = "/tmp/fake.parquet"
             mock_get_dataset.return_value = db_dataset
 
-            # Usa o ID real do perfil que a fixture db_profile acabou de criar no SQLite
+            # Use the real profile ID created by the db_profile fixture in SQLite
             response = await client.post(
                 f"/api/v1/anonymization/{db_dataset.id}/anonymize-with-profile",
                 headers=normal_user_token_headers,
