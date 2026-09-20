@@ -7,11 +7,13 @@ class HealthStatusResponse(BaseModel):
 
 class DatabaseHealthResponse(BaseModel):
     """Single-component health probe for the database."""
+
     database: str
 
 
 class RedisHealthResponse(BaseModel):
     """Single-component health probe for redis."""
+
     redis: str
 
 
