@@ -6,9 +6,10 @@ from app.api.v1.dependencies.auth import get_current_user
 from app.core.database import get_db
 from app.core.redis import redis_client
 from app.schemas.health import (
-    ComponentHealthResponse,
+    DatabaseHealthResponse,
     HealthStatusResponse,
     ProtectedHealthResponse,
+    RedisHealthResponse,
 )
 
 router = APIRouter()
@@ -19,17 +20,17 @@ async def ping():
     return HealthStatusResponse(status="ok")
 
 
-@router.get("/db", response_model=ComponentHealthResponse)
+@router.get("/db", response_model=DatabaseHealthResponse)
 async def db_health(db: AsyncSession = Depends(get_db)):
     await db.execute(text("SELECT 1"))
-    return ComponentHealthResponse(database="ok")
+    return DatabaseHealthResponse(database="ok")
 
 
-@router.get("/redis", response_model=ComponentHealthResponse)
+@router.get("/redis", response_model=RedisHealthResponse)
 async def redis_health():
     redis = await redis_client.get_client()
     await redis.ping()
-    return ComponentHealthResponse(redis="ok")
+    return RedisHealthResponse(redis="ok")
 
 
 @router.get("/protected-health", response_model=ProtectedHealthResponse)

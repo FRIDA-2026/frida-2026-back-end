@@ -1,5 +1,3 @@
-from typing import Any
-
 from pydantic import BaseModel
 
 
@@ -7,13 +5,16 @@ class HealthStatusResponse(BaseModel):
     status: str
 
 
-class ComponentHealthResponse(BaseModel):
-    """Single-component health probe (database / redis)."""
+class DatabaseHealthResponse(BaseModel):
+    """Single-component health probe for the database."""
+    database: str
 
-    database: str | None = None
-    redis: str | None = None
+
+class RedisHealthResponse(BaseModel):
+    """Single-component health probe for redis."""
+    redis: str
 
 
 class ProtectedHealthResponse(BaseModel):
     status: str
-    user_subject: Any | None = None
+    user_subject: str | None = None

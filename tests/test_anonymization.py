@@ -745,7 +745,7 @@ class TestGuidedAnonymizationEndpoint:
             )
 
             assert response.status_code == 200
-            assert "task_id" in response.json()
+            assert set(response.json()) == {"status", "task_id", "message"}
 
             mock_dispatch.assert_called_once()
             kwargs = mock_dispatch.call_args.kwargs
