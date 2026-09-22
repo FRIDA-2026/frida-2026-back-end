@@ -121,3 +121,49 @@ class AnonymizeWithProfileRequest(BaseModel):
 
 class AnonymizeWithProfileResponse(BaseModel):
     task_id: str
+
+class DFGaussRequest(BaseModel):
+    columns: list[str]
+    epsilon: float = Field(ge=EPSILON_MIN, le=EPSILON_MAX)
+    delta: float = Field(gt=0, lt=1)
+    bounds: dict[str, tuple[float, float]] | None = None
+
+    @classmethod
+    def as_form(
+        cls,
+        columns: list[str] = Form(...),
+        epsilon: float = Form(...),
+        delta: float = Form(1e-5),
+        bounds: str | None = Form(None),
+    ):
+        try:
+            parsed_bounds = json.loads(bounds) if bounds else None
+        except json.JSONDecodeError as e:
+            raise ValidationException(
+                message="Invalid params for Gaussian DP.",
+                details=[
+                    {
+                        "field": "bounds",
+                        "message": 'bounds must be valid JSON, e.g. {"age": [0, 120]}',
+                    }
+                ],
+            ) from e
+
+        try:
+            return cls(
+                columns=parse_form_columns(columns),
+                epsilon=epsilon,
+                delta=delta,
+                bounds=parsed_bounds,
+            )
+        except ValidationError as e:
+            raise ValidationException(
+                message="Invalid params for Gaussian DP.",
+                details=[
+                    {
+                        "field": ".".join(str(part) for part in error["loc"]) if error["loc"] else "unknown",
+                        "message": error["msg"],
+                    }
+                    for error in e.errors()
+                ],
+            ) from e
