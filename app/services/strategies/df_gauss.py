@@ -101,9 +101,7 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
                 "name": "bounds",
                 "type": "object",
                 "required": False,
-                "description": (
-                    "Optional public, data-independent bounds per numeric column."
-                ),
+                "description": ("Optional public, data-independent bounds per numeric column."),
             },
         ],
     }
@@ -234,7 +232,6 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         noise = pl.Series(series.name, noise_vals, dtype=pl.Float64)
 
         result = (clamped + noise).clip(lo, hi)
-
 
         if series.dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
             return result.round(0).cast(series.dtype)

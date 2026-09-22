@@ -11,14 +11,14 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.core.encryption import encrypt_chunk
-from app.schemas.anonymization import EPSILON_MAX, EPSILON_MIN, DFGaussRequest, MaskingConfig
+from app.schemas.anonymization import MaskingConfig
 from app.services.formats.base import Format
 from app.services.strategies.base import MaskingRegistry
 from app.services.strategies.df_gauss import (
     DFGaussMasking,
     DFGaussParams,
 )
-from app.tasks.dataset import _apply_dataset_streaming, _apply_masking_eager
+from app.tasks.dataset import _apply_dataset_streaming
 
 
 @pytest.fixture(autouse=True)

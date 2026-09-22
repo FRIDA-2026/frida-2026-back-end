@@ -1,19 +1,16 @@
-from unittest import result
-
 from fastapi import APIRouter, Depends, File, UploadFile
 
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
-from app.schemas.dataset.response import DatasetUploadedResponse
 from app.schemas.anonymization import (
     AnonymizationAlgorithmResponse,
     AnonymizationConfigRequest,
     AnonymizeWithProfileRequest,
+    DFGaussRequest,
     DifferentialPrivacyRequest,
     KAnonymityRequest,
     ProportionalRequest,
     StructureAwareRequest,
-    DFGaussRequest,
 )
 from app.schemas.common import GenericMessage
 from app.schemas.dataset.response import DatasetUploadedResponse
@@ -229,7 +226,8 @@ async def anonymize_df_gauss(
     """
     Upload a CSV and apply Gaussian Differential Privacy.
     Numerical columns receive N(0, sigma^2) noise; categorical columns are perturbed via randomised response.
-    Small files are masked in memory; files at or above the large-dataset threshold are processed in two streaming passes.
+    Small files are masked in memory; files at or above the large-dataset threshold are processed in two
+    streaming passes.
     """
     result = await service.submit_anonymization(
         dataset_id=dataset_id,
