@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.core.encryption import encrypt_chunk
-from app.schemas.anonymization import MaskingConfig
+from app.schemas.anonymization import EPSILON_MAX, EPSILON_MIN, DifferentialPrivacyRequest, MaskingConfig
 from app.services.formats.base import Format
 from app.services.strategies.base import MaskingRegistry
 from app.services.strategies.differential_privacy import (
@@ -264,6 +264,27 @@ class TestDifferentialPrivacyRegistry:
         for key in ("display_name", "description", "type", "params"):
             assert key in meta
 
+    def test_metadata_exposes_epsilon_range(self):
+        epsilon = next(param for param in DifferentialPrivacyMasking.metadata["params"] if param["name"] == "epsilon")
+        assert epsilon["constraints"] == {"ge": EPSILON_MIN, "le": EPSILON_MAX}
+
+    @pytest.mark.parametrize("schema", [DifferentialPrivacyRequest, DifferentialPrivacyParams])
+    @pytest.mark.parametrize("epsilon", [EPSILON_MIN, EPSILON_MAX])
+    def test_schemas_accept_epsilon_bounds(self, schema, epsilon):
+        kwargs = {"epsilon": epsilon}
+        if schema is DifferentialPrivacyRequest:
+            kwargs["columns"] = ["age"]
+        assert schema(**kwargs).epsilon == epsilon
+
+    @pytest.mark.parametrize("schema", [DifferentialPrivacyRequest, DifferentialPrivacyParams])
+    @pytest.mark.parametrize("epsilon", [0.009, 20.001])
+    def test_schemas_reject_epsilon_outside_range(self, schema, epsilon):
+        kwargs = {"epsilon": epsilon}
+        if schema is DifferentialPrivacyRequest:
+            kwargs["columns"] = ["age"]
+        with pytest.raises(ValidationError):
+            schema(**kwargs)
+
     def test_params_schema_rejects_zero_epsilon(self):
         with pytest.raises(ValidationError):
             DifferentialPrivacyParams(epsilon=0)
@@ -294,6 +315,34 @@ class TestDifferentialPrivacyRegistry:
 
 
 class TestDifferentialPrivacyEndpoint:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("epsilon", ["0.01", "20"])
+    async def test_submit_accepts_epsilon_bounds(self, client, db_dataset, normal_user_token_headers, epsilon):
+        with (
+            patch("app.services.anonymization.AnonymizationService._dispatch_chain") as mock_chain,
+            patch("app.services.anonymization.generate_and_store_key") as mock_key,
+        ):
+            mock_key.return_value = os.urandom(32)
+            response = await client.post(
+                f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
+                headers=normal_user_token_headers,
+                files={"file": ("test.csv", b"age\n30", "text/csv")},
+                data={"columns": "age", "epsilon": epsilon},
+            )
+        assert response.status_code == 200
+        assert mock_chain.call_args.kwargs["params"]["epsilon"] == float(epsilon)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("epsilon", ["0.009", "20.001"])
+    async def test_submit_rejects_epsilon_outside_range(self, client, db_dataset, normal_user_token_headers, epsilon):
+        response = await client.post(
+            f"/api/v1/anonymization/{db_dataset.id}/differential-privacy",
+            headers=normal_user_token_headers,
+            files={"file": ("test.csv", b"age\n30", "text/csv")},
+            data={"columns": "age", "epsilon": epsilon},
+        )
+        assert response.status_code == 400
+
     @pytest.mark.asyncio
     async def test_submit_returns_task_id(self, client, db_dataset, normal_user_token_headers):
         """POST /{id}/differential-privacy must return 200 with a task_id."""
@@ -431,6 +480,16 @@ class TestDifferentialPrivacyEndpoint:
         )
         assert response.status_code == 400
         assert "epsilon" in response.json()["error"]["details"][0]["field"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("epsilon,status", [(0.01, 200), (20, 200), (0.009, 400), (20.001, 400)])
+    async def test_validate_config_epsilon_range(self, client, normal_user_token_headers, epsilon, status):
+        response = await client.post(
+            "/api/v1/anonymization/anon/config",
+            headers=normal_user_token_headers,
+            json={"columns": ["age"], "algorithm": "differential_privacy", "params": {"epsilon": epsilon}},
+        )
+        assert response.status_code == status
 
     @pytest.mark.asyncio
     async def test_list_algorithms_includes_differential_privacy(self, client, normal_user_token_headers):

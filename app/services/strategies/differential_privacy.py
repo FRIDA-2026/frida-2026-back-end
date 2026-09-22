@@ -6,9 +6,8 @@ import polars as pl
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.exceptions import HighCardinalityColumnException
+from app.schemas.anonymization import EPSILON_MAX, EPSILON_MIN
 from app.services.strategies.base import StreamableDatasetMaskingStrategy, register_strategy
-
-EPSILON_MAX = 20.0
 
 NUMERIC_DTYPES = (
     pl.Int8,
@@ -48,7 +47,7 @@ class _ColumnStat:
 
 
 class DifferentialPrivacyParams(BaseModel):
-    epsilon: float = Field(gt=0, le=EPSILON_MAX)
+    epsilon: float = Field(ge=EPSILON_MIN, le=EPSILON_MAX)
     # Optional public, data-independent bounds per numeric column
     bounds: dict[str, tuple[float, float]] | None = None
 
@@ -99,8 +98,11 @@ class DifferentialPrivacyMasking(StreamableDatasetMaskingStrategy):
                 "name": "epsilon",
                 "type": "float",
                 "required": True,
-                "description": "Privacy budget. Lower values mean stronger privacy and more noise.",
-                "constraints": {"gt": 0, "le": EPSILON_MAX},
+                "description": (
+                    f"Privacy budget from {EPSILON_MIN:g} to {EPSILON_MAX:g}, inclusive. "
+                    "Lower values mean stronger privacy and more noise."
+                ),
+                "constraints": {"ge": EPSILON_MIN, "le": EPSILON_MAX},
             },
             {
                 "name": "bounds",
