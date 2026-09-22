@@ -62,10 +62,10 @@ class DFGaussParams(BaseModel):
 class DFGaussMasking(StreamableDatasetMaskingStrategy):
     """
     Gaussian Differential Privacy Mechanism.
-    
+
     Numerical QIs: perturbed with N(0, sigma^2) noise, where
     sigma = sensitivity * sqrt(2 * ln(1.25 / delta)) / epsilon.
-    
+
     Categorical QIs: same randomised response as Laplace.
     """
 
@@ -118,14 +118,34 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         self.epsilon = epsilon
         self.delta = delta
         self.bounds = bounds
-        if rng is not None:
-            self._rng = rng
-        else:
-            seed = np.frombuffer(os.urandom(32), dtype=np.uint32)
-            self._rng = np.random.default_rng(seed)
+        self._rng = rng if rng is not None else self._default_rng()
+
+    @staticmethod
+    def _default_rng() -> np.random.Generator | None:
+        # None routes _uniforms through the cryptographically secure os.urandom
+        # path. Tests monkeypatch this to return a seeded Generator.
+        return None
 
     def _uniforms(self, size: int) -> np.ndarray:
-        return self._rng.random(size)
+        """
+        ``size`` uniform floats in [0, 1). Drawn from the OS CSPRNG by default
+        (cryptographically secure, required for a sound DP guarantee).
+        """
+        if self._rng is not None:
+            return self._rng.random(size)
+
+        ints = np.frombuffer(os.urandom(8 * size), dtype=np.uint64)
+        return (ints >> 11) * (1.0 / 2**53)
+
+    def _gaussian_noise(self, sigma: float, size: int) -> np.ndarray:
+        """Gera ruído Gaussiano usando a Transformada de Box-Muller com CSPRNG."""
+        u1 = self._uniforms(size)
+        u2 = self._uniforms(size)
+
+        u1 = np.maximum(u1, np.finfo(float).eps)
+
+        z0 = np.sqrt(-2.0 * np.log(u1)) * np.cos(2.0 * np.pi * u2)
+        return sigma * z0
 
     def apply_dataframe(self, df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
         missing = [c for c in columns if c not in df.columns]
@@ -196,9 +216,7 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         return df.with_columns(new_columns)
 
     def _gaussian_column(self, series: pl.Series, lo, hi) -> pl.Series:
-        """
-        Perturb a numerical column with Gaussian noise, clamped to ``[lo, hi]``.
-        """
+        """Perturb a numerical column with Gaussian noise, clamped to ``[lo, hi]``."""
         floats = series.cast(pl.Float64)
 
         bound = self.bounds.get(series.name) if self.bounds else None
@@ -211,11 +229,12 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         clamped = floats.clip(lo, hi)
         sensitivity = hi - lo
         sigma = sensitivity * math.sqrt(2.0 * math.log(1.25 / self.delta)) / self.epsilon
-        
-        noise_vals = self._rng.normal(0.0, sigma, size=series.len())
+
+        noise_vals = self._gaussian_noise(sigma, series.len())
         noise = pl.Series(series.name, noise_vals, dtype=pl.Float64)
-        
+
         result = (clamped + noise).clip(lo, hi)
+
 
         if series.dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
             return result.round(0).cast(series.dtype)

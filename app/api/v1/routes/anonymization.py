@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, File, UploadFile
 
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
+from app.schemas.dataset.response import DatasetUploadedResponse
 from app.schemas.anonymization import (
     AnonymizationConfigRequest,
     AnonymizeWithProfileRequest,
