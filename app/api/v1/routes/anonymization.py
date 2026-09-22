@@ -3,19 +3,25 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from app.api.v1.dependencies.auth import CurrentUser
 from app.api.v1.dependencies.services import AnonymizationServiceDep
 from app.schemas.anonymization import (
+    AnonymizationAlgorithmResponse,
     AnonymizationConfigRequest,
     AnonymizeWithProfileRequest,
-    AnonymizeWithProfileResponse,
     DifferentialPrivacyRequest,
     KAnonymityRequest,
     ProportionalRequest,
     StructureAwareRequest,
 )
+from app.schemas.common import GenericMessage
+from app.schemas.dataset.response import DatasetUploadedResponse
 
 router = APIRouter()
 
 
-@router.post("/{dataset_id}/upload", summary="Upload a file for two-phase anonymization")
+@router.post(
+    "/{dataset_id}/upload",
+    response_model=DatasetUploadedResponse,
+    summary="Upload a file for two-phase anonymization",
+)
 async def upload_dataset(
     dataset_id: int,
     current_user: CurrentUser,
@@ -28,22 +34,27 @@ async def upload_dataset(
 
     Call one of the anonymization endpoints afterwards to run anonymization.
     """
-    return await service.upload_dataset(
+    result = await service.upload_dataset(
         dataset_id=dataset_id,
         file=file,
         user=current_user,
     )
+    return DatasetUploadedResponse(**result)
 
 
-@router.get("/algorithms")
+@router.get(
+    "/algorithms",
+    response_model=list[AnonymizationAlgorithmResponse],
+    summary="List available anonymization algorithms",
+)
 async def list_algorithms(current_user: CurrentUser, service: AnonymizationServiceDep):
     """
     Returns the available anon methods along with their required parameters.
     """
-    return service.get_algorithms()
+    return [AnonymizationAlgorithmResponse(**algo) for algo in service.get_algorithms()]
 
 
-@router.post("/anon/config")
+@router.post("/anon/config", response_model=GenericMessage)
 async def anonymization_config(
     request: AnonymizationConfigRequest, current_user: CurrentUser, service: AnonymizationServiceDep
 ):
@@ -51,10 +62,14 @@ async def anonymization_config(
     Validate if the provided columns and parameters are compatible with the selected algorithm.
     """
     service.validate_config(request.columns, request.algorithm, request.params)
-    return {"message": "Configuration is valid."}
+    return GenericMessage(message="Configuration is valid.")
 
 
-@router.post("/{dataset_id}/proportional", summary="Upload a CSV and Anonymize using proportional")
+@router.post(
+    "/{dataset_id}/proportional",
+    response_model=DatasetUploadedResponse,
+    summary="Upload a CSV and Anonymize using proportional",
+)
 async def anonymize_proportional(
     dataset_id: int,
     current_user: CurrentUser,
@@ -66,7 +81,7 @@ async def anonymize_proportional(
     Upload a CSV file and initiate the Proportional anonymization pipeline via Celery.
     Upon completion, the original file is removed, and the dataset's record is updated with the secure file path.
     """
-    return await service.submit_anonymization(
+    result = await service.submit_anonymization(
         dataset_id=dataset_id,
         file=file,
         columns=config.columns,
@@ -74,9 +89,14 @@ async def anonymize_proportional(
         params={"alpha": config.alpha},
         user=current_user,
     )
+    return DatasetUploadedResponse(**result)
 
 
-@router.post("/{dataset_id}/structure-aware", summary="Upload a CSV and Anonymize using Structure-Aware")
+@router.post(
+    "/{dataset_id}/structure-aware",
+    response_model=DatasetUploadedResponse,
+    summary="Upload a CSV and Anonymize using Structure-Aware",
+)
 async def anonymize_structure_aware(
     dataset_id: int,
     current_user: CurrentUser,
@@ -88,7 +108,7 @@ async def anonymize_structure_aware(
     Upload a CSV file and initiate the Structure aware anonymization pipeline via Celery.
     Upon completion, the original file is removed, and the dataset's record is updated with the secure file path.
     """
-    return await service.submit_anonymization(
+    result = await service.submit_anonymization(
         dataset_id=dataset_id,
         file=file,
         columns=config.columns,
@@ -96,9 +116,14 @@ async def anonymize_structure_aware(
         params={"p": config.p, "q": config.q},
         user=current_user,
     )
+    return DatasetUploadedResponse(**result)
 
 
-@router.post("/{dataset_id}/k-anonymity", summary="Upload a CSV and anonymize using k-Anonymity")
+@router.post(
+    "/{dataset_id}/k-anonymity",
+    response_model=DatasetUploadedResponse,
+    summary="Upload a CSV and anonymize using k-Anonymity",
+)
 async def anonymize_k_anonymity(
     dataset_id: int,
     current_user: CurrentUser,
@@ -117,7 +142,7 @@ async def anonymize_k_anonymity(
     memory so that tuple frequencies can be computed globally. Large files are
     automatically routed to the large_datasets Celery queue.
     """
-    return await service.submit_anonymization(
+    result = await service.submit_anonymization(
         dataset_id=dataset_id,
         file=file,
         columns=config.columns,
@@ -125,9 +150,14 @@ async def anonymize_k_anonymity(
         params={"k": config.k},
         user=current_user,
     )
+    return DatasetUploadedResponse(**result)
 
 
-@router.post("/{dataset_id}/differential-privacy", summary="Upload a CSV and anonymize using Differential Privacy")
+@router.post(
+    "/{dataset_id}/differential-privacy",
+    response_model=DatasetUploadedResponse,
+    summary="Upload a CSV and anonymize using Differential Privacy",
+)
 async def anonymize_differential_privacy(
     dataset_id: int,
     current_user: CurrentUser,
@@ -153,7 +183,7 @@ async def anonymize_differential_privacy(
     threshold are processed in two streaming passes (gather global stats, then
     perturb batch by batch) so the whole file never has to be loaded into memory.
     """
-    return await service.submit_anonymization(
+    result = await service.submit_anonymization(
         dataset_id=dataset_id,
         file=file,
         columns=config.columns,
@@ -161,11 +191,12 @@ async def anonymize_differential_privacy(
         params={"epsilon": config.epsilon, "bounds": config.bounds},
         user=current_user,
     )
+    return DatasetUploadedResponse(**result)
 
 
 @router.post(
     "/{dataset_id}/anonymize-with-profile",
-    response_model=AnonymizeWithProfileResponse,
+    response_model=DatasetUploadedResponse,
     summary="Anonymize using a Built-in Profile",
 )
 async def anonymize_with_profile(
@@ -176,4 +207,4 @@ async def anonymize_with_profile(
     The selected profile dictates the strategy (Differential Privacy) applied to all selected columns.
     """
     result = await service.submit_guided_anonymization(dataset_id, request, current_user)
-    return AnonymizeWithProfileResponse(task_id=result["task_id"])
+    return DatasetUploadedResponse(**result)
