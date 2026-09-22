@@ -54,5 +54,8 @@ static/
 # Docker
 .devcontainer/
 
+.agents/
+skills-lock.json
+
 gerar_arvore.py
 arvore_de_diretorios.txt

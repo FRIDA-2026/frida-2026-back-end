@@ -122,6 +122,7 @@ class AnonymizeWithProfileRequest(BaseModel):
 class AnonymizeWithProfileResponse(BaseModel):
     task_id: str
 
+
 class DFGaussRequest(BaseModel):
     columns: list[str]
     epsilon: float = Field(ge=EPSILON_MIN, le=EPSILON_MAX)
@@ -167,3 +168,21 @@ class DFGaussRequest(BaseModel):
                     for error in e.errors()
                 ],
             ) from e
+
+
+class AnonymizationAlgorithmParam(BaseModel):
+    name: str
+    type: str | None = None
+    required: bool | None = None
+    description: str | None = None
+    constraints: dict[str, Any] | None = None
+
+
+class AnonymizationAlgorithmResponse(BaseModel):
+    """A single anonymization algorithm as listed by GET /anonymization/algorithms."""
+
+    name: str
+    display_name: str | None = None
+    description: str | None = None
+    type: str | None = None
+    params: list[AnonymizationAlgorithmParam] = Field(default_factory=list)

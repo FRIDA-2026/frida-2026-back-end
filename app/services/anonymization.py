@@ -536,4 +536,5 @@ class AnonymizationService:
         return {
             "status": TaskStatus.PROCESSING.value,
             "task_id": task_id,
+            "message": f"Guided anonymization queued for UPLOADED dataset ({file_size_mb:.2f}MB).",
         }
