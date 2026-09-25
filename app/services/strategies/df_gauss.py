@@ -244,8 +244,8 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         result = (clamped + noise).clip(lo, hi)
 
         if series.dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
-            lo_int = int(round(lo))
-            hi_int = int(round(hi))
+            lo_int = round(lo)
+            hi_int = round(hi)
             if hi_int < lo_int:
                 hi_int = lo_int
             return result.round(0).cast(series.dtype).clip(lo_int, hi_int)
