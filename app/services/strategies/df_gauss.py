@@ -219,7 +219,7 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
     def _gaussian_column(self, series: pl.Series, lo, hi) -> pl.Series:
         """
         Perturb a numerical column with Gaussian noise, clamped to ``[lo, hi]``.
-        
+
         Note on bounds: If public bounds are supplied, they override the empirical min/max.
         Columns with empirical cardinality < 2 are skipped, *unless* public bounds are
         provided. If public bounds exist, noise is injected to avoid leaking the dataset's
