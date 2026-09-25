@@ -76,7 +76,10 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         "description": (
             "Gaussian differential privacy-style perturbation. Numerical columns receive Gaussian noise "
             "based on the sensitivity, epsilon, and delta; categorical columns are perturbed via randomised "
-            "response."
+            "response. "
+            "Note: The privacy budget (epsilon and delta) is applied independently per column (composed privacy loss). "
+            "If public bounds are omitted, the observed min/max is used as a data-dependent heuristic fallback "
+            "without a formal DP guarantee."
         ),
         "type": "dataset",
         "params": [
@@ -93,15 +96,15 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
             {
                 "name": "delta",
                 "type": "float",
-                "required": True,
-                "description": "Probability of information accidentally leaking (e.g., 1e-5).",
+                "required": False,
+                "description": "Probability of information accidentally leaking (default 1e-5; e.g., 1e-5).",
                 "constraints": {"gt": 0, "lt": 1},
             },
             {
                 "name": "bounds",
                 "type": "object",
                 "required": False,
-                "description": ("Optional public, data-independent bounds per numeric column."),
+                "description": "Optional public, data-independent bounds per numeric column.",
             },
         ],
     }
@@ -214,7 +217,14 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         return df.with_columns(new_columns)
 
     def _gaussian_column(self, series: pl.Series, lo, hi) -> pl.Series:
-        """Perturb a numerical column with Gaussian noise, clamped to ``[lo, hi]``."""
+        """
+        Perturb a numerical column with Gaussian noise, clamped to ``[lo, hi]``.
+        
+        Note on bounds: If public bounds are supplied, they override the empirical min/max.
+        Columns with empirical cardinality < 2 are skipped, *unless* public bounds are
+        provided. If public bounds exist, noise is injected to avoid leaking the dataset's
+        constant nature.
+        """
         floats = series.cast(pl.Float64)
 
         bound = self.bounds.get(series.name) if self.bounds else None
@@ -234,9 +244,14 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         result = (clamped + noise).clip(lo, hi)
 
         if series.dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
-            return result.round(0).cast(series.dtype)
+            lo_int = int(round(lo))
+            hi_int = int(round(hi))
+            if hi_int < lo_int:
+                hi_int = lo_int
+            return result.round(0).cast(series.dtype).clip(lo_int, hi_int)
 
-        return result.round(2)
+        rounded = result.round(2)
+        return rounded.cast(pl.Float32) if series.dtype == pl.Float32 else rounded
 
     def _randomised_response(self, series: pl.Series, vals: list) -> pl.Series:
         """Perturb a categorical column with randomised response over ``vals``."""
