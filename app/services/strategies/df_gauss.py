@@ -78,8 +78,8 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
             "based on the sensitivity, epsilon, and delta; categorical columns are perturbed via randomised "
             "response. "
             "Note: The privacy budget (epsilon and delta) is applied independently per column (composed privacy loss). "
-            "If public bounds are omitted, the observed min/max is used as a data-dependent heuristic fallback "
-            "without a formal DP guarantee."
+            "If public bounds are omitted, the numerical min/max and the categorical distinct values are inferred "
+            "from the private dataset, acting as data-dependent heuristics without a formal DP guarantee."
         ),
         "type": "dataset",
         "params": [
@@ -232,7 +232,7 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
             lo, hi = bound
 
         if lo is None or hi is None or hi <= lo:
-            return floats
+            return series
 
         clamped = floats.clip(lo, hi)
         sensitivity = hi - lo
