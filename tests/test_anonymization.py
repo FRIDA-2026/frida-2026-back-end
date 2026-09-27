@@ -1,6 +1,7 @@
 import glob
 import io
 import os
+import sqlite3
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -19,8 +20,20 @@ from app.tasks.dataset import (
     _apply_masking_columnwise,
     _apply_masking_eager,
     _extract_column_stats,
+    _normalize_empty_string_values,
     _open_decrypted_source,
+    _read_validation_header,
 )
+
+
+def test_normalize_empty_string_values_preserves_numeric_columns():
+    frame = pl.DataFrame({"AGEP": [25.0, None], "workclass": ["", "Private"]})
+
+    normalized = _normalize_empty_string_values(frame, ["AGEP", "workclass"])
+
+    assert normalized.schema["AGEP"] == pl.Float64
+    assert normalized["AGEP"].to_list() == [25.0, None]
+    assert normalized["workclass"].to_list() == [None, "Private"]
 
 
 @pytest.fixture(autouse=True)
@@ -665,6 +678,31 @@ class TestOpenDecryptedSource:
             result = pl.read_parquet(reader)
 
         assert result.to_dicts() == df.to_dicts()
+
+
+class TestValidationHeader:
+    @pytest.mark.parametrize(
+        ("format", "filename"),
+        [(Format.JSON, "input.json"), (Format.XLSX, "input.xlsx"), (Format.SQLITE, "input.sqlite")],
+    )
+    def test_seekable_formats_validate_from_full_source(self, tmp_path, format, filename):
+        """A prefix alone cannot represent JSON arrays, XLSX, or SQLite files."""
+        frame = pl.DataFrame({"name": ["x" * 32] * 300, "value": list(range(300))})
+        path = tmp_path / filename
+        if format == Format.JSON:
+            frame.write_json(path)
+        elif format == Format.XLSX:
+            frame.write_excel(path)
+        else:
+            with sqlite3.connect(path) as connection:
+                connection.execute('CREATE TABLE dataset ("name" TEXT, "value" INTEGER)')
+                connection.executemany("INSERT INTO dataset VALUES (?, ?)", frame.rows())
+
+        sniff_buf = io.BytesIO(path.read_bytes()[:4096])
+        header = _read_validation_header(str(path), None, format, dataset_id=1, encrypted=False, sniff_buf=sniff_buf)
+
+        assert header.columns == ["name", "value"]
+        assert header.height == 1
 
 
 class TestExtractColumnStats:

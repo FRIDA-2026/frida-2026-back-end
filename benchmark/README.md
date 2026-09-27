@@ -8,13 +8,20 @@ pipeline using Adult Census and the one-million-row ACSIncome dataset.
 
 ```powershell
 uv sync --group benchmark
-uv run --group benchmark python benchmark/scripts/main.py
 ```
 
-The preparation scripts create:
+`benchmark/main.py` checks for the required datasets before it starts the
+experiments. If either is missing, it automatically runs the preparation
+scripts. The resulting files are:
 
 - `benchmark/data/adult/adult.csv`
 - `benchmark/data/acsincome/one_million_line/acs_income.csv`
+
+To download and prepare datasets without running benchmarks, use:
+
+```powershell
+uv run --group benchmark python benchmark/scripts/main.py
+```
 
 The runners start Docker Compose, rebuild the image when dependencies change,
 and wait for the API by default. Seeded credentials are `client@client.com` and

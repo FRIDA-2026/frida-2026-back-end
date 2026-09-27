@@ -6,6 +6,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+BENCHMARK_DIR = Path(__file__).resolve().parent
+REQUIRED_DATASETS = (
+    BENCHMARK_DIR / "data" / "adult" / "adult.csv",
+    BENCHMARK_DIR / "data" / "acsincome" / "one_million_line" / "acs_income.csv",
+)
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -31,9 +37,23 @@ def command(script: str, repetitions: int, args: argparse.Namespace) -> list[str
     return result
 
 
+def ensure_datasets() -> None:
+    missing = [path for path in REQUIRED_DATASETS if not path.is_file()]
+    if not missing:
+        return
+
+    logging.info("Benchmark datasets are missing. Preparing them before the experiments.")
+    subprocess.run([sys.executable, str(BENCHMARK_DIR / "scripts" / "main.py")], check=True)
+    still_missing = [path for path in REQUIRED_DATASETS if not path.is_file()]
+    if still_missing:
+        missing_paths = ", ".join(str(path) for path in still_missing)
+        raise RuntimeError(f"Dataset preparation completed without creating: {missing_paths}")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     args = parse_args()
+    ensure_datasets()
     processing = command("run_processing_benchmark.py", args.processing_repetitions, args)
     if args.include_encryption_baseline:
         processing.append("--include-encryption-baseline")

@@ -54,6 +54,24 @@ def _job_timing(task_id: str | None, dataset_id: int) -> JobTiming | None:
     return None
 
 
+def _read_validation_header(
+    temp_path: str,
+    key: bytes | None,
+    fmt: Format,
+    dataset_id: int,
+    encrypted: bool,
+    sniff_buf: io.BytesIO,
+) -> pl.DataFrame:
+    """Read a header without treating a partial format signature as a full file."""
+    format_reader = FormatRegistry.get_reader(fmt)
+    if format_reader.requires_seekable_source:
+        with _open_decrypted_source(temp_path, key, fmt, dataset_id, encrypted) as source:
+            return format_reader.read(source, n_rows=1)
+
+    sniff_buf.seek(0)
+    return format_reader.read(sniff_buf, n_rows=1)
+
+
 @celery_app.task(bind=True, name="app.tasks.dataset.process_csv")
 def process_dataset_task(  # noqa: C901
     self,
@@ -72,9 +90,10 @@ def process_dataset_task(  # noqa: C901
     converted to a raw canonical Parquet, and the dataset status is set to
     UPLOADED. The caller does *not* chain an anonymization task afterwards.
 
-    When ``standalone=False`` (one-shot chain), only the header is decrypted
-    and validated here; the full decryption happens later in
-    anonymize_and_persist_task.
+    When ``standalone=False`` (one-shot chain), CSV validates its header from a
+    small decrypted prefix. Formats requiring random access validate against a
+    full in-memory decrypted source; full data processing still happens later
+    in ``anonymize_and_persist_task``.
     """
     logger.info(f"Started processing dataset {dataset_id} from {temp_path} (standalone={standalone})")
     timing = _job_timing(task_id, dataset_id)
@@ -116,9 +135,7 @@ def process_dataset_task(  # noqa: C901
         # encrypted temp_path ends in .enc, not the original extension.
         with timing.phase("validation_parsing") if timing else contextlib.nullcontext():
             fmt = FormatReader.detect(sniff_buf)
-            sniff_buf.seek(0)
-            format_reader = FormatRegistry.get_reader(fmt)
-            header_df = format_reader.read(sniff_buf, n_rows=1)
+            header_df = _read_validation_header(temp_path, key, fmt, dataset_id, encrypted, sniff_buf)
 
         columns = header_df.columns
         logger.info(f"Dataset {dataset_id}: Validated {fmt.value} with columns {columns}")
@@ -731,6 +748,23 @@ def _timed_batches(batches, timing: JobTiming):
 # concerns).
 
 
+def _normalize_empty_string_values(batch_df: pl.DataFrame, columns: list[str]) -> pl.DataFrame:
+    """Map empty strings to null without coercing typed columns."""
+    string_columns = [column for column in columns if batch_df.schema.get(column) == pl.String]
+    if not string_columns:
+        return batch_df
+
+    return batch_df.with_columns(
+        [
+            pl.when(pl.col(column) == "")
+            .then(pl.lit(None, dtype=pl.String))
+            .otherwise(pl.col(column))
+            .alias(column)
+            for column in string_columns
+        ]
+    )
+
+
 def _iter_decrypted_batches(
     temp_path: str,
     key: bytes | None,
@@ -746,9 +780,9 @@ def _iter_decrypted_batches(
     ``fmt``, yielding (header, batch_df) pairs of at most
     settings.STREAM_BATCH_SIZE rows.
 
-    batch_df is an all-Utf8 DataFrame. When normalize_nulls is true (the
-    default, used by the dataset-level two-pass path), the target columns'
-    empty strings are mapped to null. Column-level masking passes
+    When normalize_nulls is true (the default, used by the dataset-level
+    two-pass path), empty strings in target text columns are mapped to null.
+    Column-level masking passes
     normalize_nulls=False to keep empty fields as "", matching that path's
     behaviour.
 
@@ -769,12 +803,7 @@ def _iter_decrypted_batches(
                 _validate_columns(header, columns)
                 first = False
             if norm_cols:
-                batch_df = batch_df.with_columns(
-                    [
-                        pl.when(pl.col(c) == "").then(pl.lit(None, dtype=pl.Utf8)).otherwise(pl.col(c)).alias(c)
-                        for c in norm_cols
-                    ]
-                )
+                batch_df = _normalize_empty_string_values(batch_df, norm_cols)
             yield header, batch_df
             yielded = True
 
