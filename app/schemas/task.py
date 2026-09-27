@@ -18,6 +18,7 @@ class TaskTimingResponse(BaseModel):
     source_upload_job_id: str | None = None
     input_size_bytes: int | None = None
     bytes_sent: int | None = None
+    encryption_enabled: bool | None = None
     phases: dict[str, dict[str, Any]]
 
 

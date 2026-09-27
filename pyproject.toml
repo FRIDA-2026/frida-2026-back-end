@@ -18,6 +18,7 @@ dependencies = [
     "psycopg[binary]>=3.3.4",
     "pwdlib[argon2]>=0.3.0",
     "pyjwt>=2.11.0",
+    "psutil>=7.0.0",
     "redis>=7.4.0",
     "sqlalchemy>=2.0.46",
     "openpyxl>=3.1.5",

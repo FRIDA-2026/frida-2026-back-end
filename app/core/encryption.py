@@ -92,7 +92,9 @@ async def generate_and_store_key(token: str) -> bytes:
     return key
 
 
-async def destroy_key(token: str) -> None:
+async def destroy_key(token: str | None) -> None:
+    if not token:
+        return
     try:
         redis = await redis_client.get_client()
         await redis.delete(f"{ENCRYPTION_KEY_PREFIX}{token}")
@@ -108,7 +110,9 @@ def get_key_sync(token: str) -> bytes:
     return key
 
 
-def destroy_key_sync(token: str) -> None:
+def destroy_key_sync(token: str | None) -> None:
+    if not token:
+        return
     try:
         r = get_sync_redis()
         r.delete(f"{ENCRYPTION_KEY_PREFIX}{token}")

@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -27,9 +27,12 @@ class Settings(BaseSettings):
     CELERY_BROKER_URL: str = "amqp://guest:guest@localhost:5672//"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
     REDIS_URL: str = "redis://redis:6379/0"
+    CELERY_TASK_ALWAYS_EAGER: bool = False
 
     # Encryption
     ENCRYPTION_KEY_TTL_SECONDS: int = 60 * 15
+    BENCHMARK_MODE: bool = False
+    BENCHMARK_DISABLE_UPLOAD_ENCRYPTION: bool = False
 
     # Dataset processing.
     LARGE_DATASET_THRESHOLD_MB: int = 20
@@ -71,6 +74,16 @@ class Settings(BaseSettings):
     @property
     def DATABASE_URI(self) -> str:  # noqa: N802  # widely referenced as settings.DATABASE_URI
         return f"postgresql+asyncpg://{self.DB_USER}:{self.DB_PASSWORD}@{self.DB_HOST}:{self.DB_PORT}/{self.DB}"
+
+    @property
+    def upload_encryption_enabled(self) -> bool:
+        return not self.BENCHMARK_DISABLE_UPLOAD_ENCRYPTION
+
+    @model_validator(mode="after")
+    def validate_benchmark_settings(self):
+        if self.BENCHMARK_DISABLE_UPLOAD_ENCRYPTION and not self.BENCHMARK_MODE:
+            raise ValueError("BENCHMARK_DISABLE_UPLOAD_ENCRYPTION requires BENCHMARK_MODE=true.")
+        return self
 
     model_config = SettingsConfigDict(case_sensitive=True, env_file=env_file_name, extra="ignore")
 

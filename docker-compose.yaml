@@ -57,6 +57,9 @@ services:
       - frida-network
     environment:
       - APP_ENV=docker
+      - BENCHMARK_MODE=${BENCHMARK_MODE:-false}
+      - BENCHMARK_DISABLE_UPLOAD_ENCRYPTION=${BENCHMARK_DISABLE_UPLOAD_ENCRYPTION:-false}
+      - CELERY_TASK_ALWAYS_EAGER=${CELERY_TASK_ALWAYS_EAGER:-false}
     env_file:
       - .env.docker
     volumes:
@@ -84,13 +87,17 @@ services:
   worker_small:
     container_name: frida-worker-small
     build: .
-    command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q small_datasets --concurrency=4 -l info
+    command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q small_datasets --concurrency=${SMALL_WORKER_CONCURRENCY:-4} -l info
     mem_limit: 1536m
     mem_reservation: 512m
     networks:
       - frida-network
     env_file:
       - .env.docker
+    environment:
+      - BENCHMARK_MODE=${BENCHMARK_MODE:-false}
+      - BENCHMARK_DISABLE_UPLOAD_ENCRYPTION=${BENCHMARK_DISABLE_UPLOAD_ENCRYPTION:-false}
+      - CELERY_TASK_ALWAYS_EAGER=${CELERY_TASK_ALWAYS_EAGER:-false}
     volumes:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp
@@ -105,13 +112,17 @@ services:
   worker_large:
     container_name: frida-worker-large
     build: .
-    command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q large_datasets --concurrency=2 -l info
+    command: /app/.venv/bin/python -m celery -A app.core.celery_app worker -Q large_datasets --concurrency=${LARGE_WORKER_CONCURRENCY:-2} -l info
     mem_limit: 2560m
     mem_reservation: 1024m
     networks:
       - frida-network
     env_file:
       - .env.docker
+    environment:
+      - BENCHMARK_MODE=${BENCHMARK_MODE:-false}
+      - BENCHMARK_DISABLE_UPLOAD_ENCRYPTION=${BENCHMARK_DISABLE_UPLOAD_ENCRYPTION:-false}
+      - CELERY_TASK_ALWAYS_EAGER=${CELERY_TASK_ALWAYS_EAGER:-false}
     volumes:
       - dataset_uploads:/app/static/uploads
       - dataset_temp:/app/.temp

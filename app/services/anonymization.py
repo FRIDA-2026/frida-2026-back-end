@@ -90,11 +90,11 @@ class AnonymizationService:
 
         self._validate_file_extension(file)
 
-        encryption_token = str(uuid.uuid4())
-        key = await generate_and_store_key(encryption_token)
+        encryption_token, key = await self._prepare_upload_security()
         with timing.phase("upload_reception"):
             temp_path, file_size_mb = await self._save_temp_file(file, key)
         timing.data["input_size_bytes"] = round(file_size_mb * 1024 * 1024)
+        timing.data["encryption_enabled"] = key is not None
         timing.data["queued_at"] = utc_now()
 
         try:
@@ -184,12 +184,12 @@ class AnonymizationService:
             )
         self._validate_file_extension(file)
 
-        encryption_token = str(uuid.uuid4())
-        key = await generate_and_store_key(encryption_token)
+        encryption_token, key = await self._prepare_upload_security()
 
         with timing.phase("upload_reception"):
             temp_path, file_size_mb = await self._save_temp_file(file, key)
         timing.data["input_size_bytes"] = round(file_size_mb * 1024 * 1024)
+        timing.data["encryption_enabled"] = key is not None
         timing.data["queued_at"] = utc_now()
 
         # The task_id is our own correlation id (not Celery's). The workers locate
@@ -268,15 +268,23 @@ class AnonymizationService:
         except Exception as e:
             logger.error(f"Failed to mark task {task_id} as failed: {e}", exc_info=True)
 
-    async def _save_temp_file(self, file, key: bytes) -> tuple[str, float]:
+    @staticmethod
+    async def _prepare_upload_security() -> tuple[str | None, bytes | None]:
+        if not settings.upload_encryption_enabled:
+            return None, None
+        encryption_token = str(uuid.uuid4())
+        return encryption_token, await generate_and_store_key(encryption_token)
+
+    async def _save_temp_file(self, file, key: bytes | None) -> tuple[str, float]:
         """
-        Streams file from upload, encrypts chunk by chunk, saves .enc to disk.
+        Streams file from upload and writes an encrypted or plaintext temporary file.
         Returns the temp file path and size in MB.
         """
-        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{file.filename}.enc"
+        suffix = ".enc" if key else ""
+        temp_path = settings.TEMP_DIR / f"{uuid.uuid4()}_{file.filename}{suffix}"
         temp_path.parent.mkdir(parents=True, exist_ok=True)
 
-        aesgcm = AESGCM(key)
+        aesgcm = AESGCM(key) if key else None
         file_size_bytes = 0
 
         try:
@@ -289,10 +297,12 @@ class AnonymizationService:
                     file_size_bytes += len(chunk)
                     if file_size_bytes > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
                         raise DatasetFileTypeException(f"File exceeds maximum size of {settings.MAX_UPLOAD_SIZE_MB}MB.")
-                    await enc_file.write(encrypt_chunk(aesgcm, chunk, seq, is_last=False))
+                    output = encrypt_chunk(aesgcm, chunk, seq, is_last=False) if aesgcm else chunk
+                    await enc_file.write(output)
                     seq += 1
-                # Empty sentinel marks a complete stream so truncation is detectable.
-                await enc_file.write(encrypt_chunk(aesgcm, b"", seq, is_last=True))
+                if aesgcm:
+                    # Empty sentinel marks a complete encrypted stream so truncation is detectable.
+                    await enc_file.write(encrypt_chunk(aesgcm, b"", seq, is_last=True))
         except DatasetFileTypeException:
             await self._remove_file(str(temp_path))
             raise
@@ -329,7 +339,7 @@ class AnonymizationService:
         method: str,
         params: dict,
         file_size_mb: float,
-        encryption_token: str,
+        encryption_token: str | None,
         task_id: str,
     ) -> None:
         """Builds and dispatches the process -> anonymize chain, threading task_id to both steps."""
@@ -338,7 +348,7 @@ class AnonymizationService:
         queue_name, routing_key = self._get_queue_config(file_size_mb)
 
         anonymization_chain = chain(
-            process_dataset_task.s(dataset_id, temp_path, encryption_token, task_id).set(
+            process_dataset_task.s(dataset_id, temp_path, encryption_token, task_id, encryption_token is not None).set(
                 queue=queue_name,
                 routing_key=routing_key,
             ),
@@ -438,7 +448,7 @@ class AnonymizationService:
         self,
         dataset_id: int,
         temp_path: str,
-        encryption_token: str,
+        encryption_token: str | None,
         file_size_mb: float,
         task_id: str,
     ) -> None:
@@ -454,6 +464,7 @@ class AnonymizationService:
                 "encryption_token": encryption_token,
                 "task_id": task_id,
                 "standalone": True,
+                "encrypted": encryption_token is not None,
             },
             queue=queue_name,
             routing_key=routing_key,

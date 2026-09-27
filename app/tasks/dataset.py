@@ -59,8 +59,9 @@ def process_dataset_task(  # noqa: C901
     self,
     dataset_id: int,
     temp_path: str,
-    encryption_token: str,
+    encryption_token: str | None,
     task_id: str | None = None,
+    encrypted: bool = True,
     standalone: bool = False,
 ):
     """
@@ -92,17 +93,17 @@ def process_dataset_task(  # noqa: C901
             meta={"stage": "validating", "dataset_id": dataset_id},
         )
 
-        key = get_key_sync(encryption_token)
+        key = get_key_sync(encryption_token) if encrypted else None
 
-        # Decrypt just enough bytes for format detection + header read.
-        # FormatReader.detect() needs at most 128 bytes; a single decrypt
-        # chunk (1MB) is more than enough, but we cap at 4KB to stay cheap.
         with open(temp_path, "rb") as f:
             sniff_buf = io.BytesIO()
-            for chunk in decrypt_stream(f, key):
-                sniff_buf.write(chunk)
-                if sniff_buf.tell() >= _SNIFF_DECRYPTED_BYTES:
-                    break
+            if encrypted:
+                for chunk in decrypt_stream(f, key):
+                    sniff_buf.write(chunk)
+                    if sniff_buf.tell() >= _SNIFF_DECRYPTED_BYTES:
+                        break
+            else:
+                sniff_buf.write(f.read(_SNIFF_DECRYPTED_BYTES))
 
         if sniff_buf.tell() == 0:
             raise MalformedDatasetException("The file is empty.")
@@ -127,7 +128,7 @@ def process_dataset_task(  # noqa: C901
             _update_task_status(task_id, TaskStatus.PROCESSING.value, progress=40, stage="converting")
             _check_memory_budget(file_size_mb, "upload", dataset_id)
             with timing.phase("output_artifact_generation") if timing else contextlib.nullcontext():
-                canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id, fmt)
+                canonical_path = _decrypt_and_write_raw_parquet(temp_path, key, dataset_id, fmt, encrypted)
             with timing.phase("result_persistence") if timing else contextlib.nullcontext():
                 _set_dataset_uploaded(dataset_id, canonical_path, fmt.value)
             destroy_key_sync(encryption_token)
@@ -173,6 +174,7 @@ def process_dataset_task(  # noqa: C901
             "dataset_id": dataset_id,
             "temp_path": temp_path,
             "encryption_token": encryption_token,
+            "encrypted": encrypted,
             "columns": columns,
             "file_size_mb": file_size_mb,
             "format": fmt.value,
@@ -261,7 +263,8 @@ def anonymize_and_persist_task(  # noqa: C901
 
         is_large = file_size_mb >= settings.LARGE_DATASET_THRESHOLD_MB
 
-        key = get_key_sync(encryption_token)
+        encrypted = process_result.get("encrypted", True)
+        key = get_key_sync(encryption_token) if encrypted else None
 
         estimated_total = max(1, int(file_size_mb * 1024 * 1024 / 200 / settings.STREAM_BATCH_SIZE))
 
@@ -278,17 +281,17 @@ def anonymize_and_persist_task(  # noqa: C901
         if is_large and is_streamable_dataset:
             logger.info(f"Dataset {dataset_id}: Using two-pass streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_dataset_streaming(
-                temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter(), timing=timing
+                temp_path, key, columns, config, dataset_id, fmt, encrypted, reporter=make_reporter(), timing=timing
             )
         elif is_large and not is_dataset_level:
             logger.info(f"Dataset {dataset_id}: Using streaming masking ({file_size_mb:.2f}MB)")
             output_path = _apply_masking_streaming(
-                temp_path, key, columns, config, dataset_id, fmt, reporter=make_reporter(), timing=timing
+                temp_path, key, columns, config, dataset_id, fmt, encrypted, reporter=make_reporter(), timing=timing
             )
         else:
             with (
                 timing.phase("validation_parsing") if timing else contextlib.nullcontext(),
-                _open_decrypted_source(temp_path, key, fmt, dataset_id) as reader,
+                _open_decrypted_source(temp_path, key, fmt, dataset_id, encrypted) as reader,
             ):
                 df = FormatReaderAdapter.read(reader, fmt, dataset_id)
 
@@ -458,9 +461,11 @@ def _run_standalone_anonymization(
         raise
 
 
-def _decrypt_and_write_raw_parquet(temp_path: str, key: bytes, dataset_id: int, fmt: Format) -> str:
-    """Fully decrypt an .enc file, read via FormatReader, write as raw Parquet."""
-    with _open_decrypted_source(temp_path, key, fmt, dataset_id) as reader:
+def _decrypt_and_write_raw_parquet(
+    temp_path: str, key: bytes | None, dataset_id: int, fmt: Format, encrypted: bool
+) -> str:
+    """Read an encrypted or benchmark-plaintext upload and write raw Parquet."""
+    with _open_decrypted_source(temp_path, key, fmt, dataset_id, encrypted) as reader:
         df = FormatReaderAdapter.read(reader, fmt, dataset_id)
 
     canonical_path = _build_output_path("canonical")
@@ -551,7 +556,7 @@ def _check_memory_budget(file_size_mb: float, method: str, dataset_id: int) -> N
 
 
 @contextlib.contextmanager
-def _open_decrypted_source(temp_path: str, key: bytes, fmt: Format, dataset_id: int):
+def _open_decrypted_source(temp_path: str, key: bytes | None, fmt: Format, dataset_id: int, encrypted: bool = True):
     """
     Yields a file-like object over the decrypted plaintext, ready for
     FormatReaderAdapter to consume.
@@ -575,6 +580,11 @@ def _open_decrypted_source(temp_path: str, key: bytes, fmt: Format, dataset_id: 
     _check_memory_budget, rather than an accidental, unguarded buffer
     hidden inside Polars.
     """
+    if not encrypted:
+        with open(temp_path, "rb") as source:
+            yield source
+        return
+
     if not FormatRegistry.get_reader(fmt).requires_seekable_source:
         with open(temp_path, "rb") as f:
             yield io.BufferedReader(DecryptedReader(decrypt_stream(f, key)))
@@ -596,11 +606,12 @@ def _open_decrypted_source(temp_path: str, key: bytes, fmt: Format, dataset_id: 
 
 def _apply_masking_streaming(
     temp_path: str,
-    key: bytes,
+    key: bytes | None,
     columns: list[str],
     config: MaskingConfig,
     dataset_id: int,
     fmt: Format,
+    encrypted: bool = True,
     reporter: "callable | None" = None,
     timing: JobTiming | None = None,
 ) -> str:
@@ -621,7 +632,7 @@ def _apply_masking_streaming(
     strategy_cls = MaskingRegistry.get(config.method)
     strategy: MaskingStrategy = strategy_cls(**config.params)
 
-    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt, normalize_nulls=False)
+    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt, encrypted, normalize_nulls=False)
     return _stream_masked_batches_to_parquet(
         batches,
         lambda batch_df: batch_df.with_columns([strategy.apply_expr(pl.col(col)).alias(col) for col in columns]),
@@ -722,10 +733,11 @@ def _timed_batches(batches, timing: JobTiming):
 
 def _iter_decrypted_batches(
     temp_path: str,
-    key: bytes,
+    key: bytes | None,
     columns: list[str],
     dataset_id: int,
     fmt: Format,
+    encrypted: bool = True,
     *,
     normalize_nulls: bool = True,
 ):
@@ -745,7 +757,7 @@ def _iter_decrypted_batches(
     a seekable source -- it's the whole compressed upload, not one batch.
     """
     norm_cols = columns if normalize_nulls else []
-    with _open_decrypted_source(temp_path, key, fmt, dataset_id) as reader:
+    with _open_decrypted_source(temp_path, key, fmt, dataset_id, encrypted) as reader:
         batches = FormatReaderAdapter.read_batches(reader, fmt, dataset_id)
 
         first = True
@@ -775,11 +787,12 @@ def _iter_decrypted_batches(
 
 def _apply_dataset_streaming(
     temp_path: str,
-    key: bytes,
+    key: bytes | None,
     columns: list[str],
     config: MaskingConfig,
     dataset_id: int,
     fmt: Format,
+    encrypted: bool = True,
     reporter: "callable | None" = None,
     timing: JobTiming | None = None,
 ) -> str:
@@ -803,7 +816,7 @@ def _apply_dataset_streaming(
 
     accumulator = strategy.new_stats_accumulator(columns)
     header = None
-    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt)
+    batches = _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt, encrypted)
     for hdr, batch_df in _timed_batches(batches, timing) if timing else batches:
         header = hdr
         if batch_df is not None:
@@ -817,7 +830,7 @@ def _apply_dataset_streaming(
         stats = strategy.finalize_stats(accumulator)
 
     return _stream_masked_batches_to_parquet(
-        _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt),
+        _iter_decrypted_batches(temp_path, key, columns, dataset_id, fmt, encrypted),
         lambda batch_df: strategy.apply_with_stats(batch_df, columns, stats),
         reporter=reporter,
         timing=timing,

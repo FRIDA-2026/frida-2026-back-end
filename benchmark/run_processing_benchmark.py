@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sqlite3
+import statistics
 import subprocess
 import time
 from dataclasses import asdict, dataclass
@@ -21,6 +22,7 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_COLUMN = "income_label"
+ML_EPSILONS = (0.1, 0.5, 1.0, 5.0)
 PROCESSING_FORMATS = ("csv", "json", "xlsx", "sqlite")
 MECHANISMS = (
     {"name": "laplace", "endpoint": "differential-privacy", "epsilon": 1.0},
@@ -132,8 +134,11 @@ def default_acs_path() -> Path:
     return DATA_DIR / "acsincome" / "one_million_line" / "acs_income.csv"
 
 
-def start_services() -> None:
-    subprocess.run(["docker", "compose", "up", "-d"], cwd=REPO_ROOT, check=True)
+def start_services(environment: dict[str, str], services: tuple[str, ...] | None = None) -> None:
+    command = ["docker", "compose", "up", "-d", "--build"]
+    if services:
+        command.extend(services)
+    subprocess.run(command, cwd=REPO_ROOT, check=True, env=environment)
 
 
 def stop_services() -> None:
@@ -208,15 +213,27 @@ def write_frame(frame: pd.DataFrame, path: Path, output_format: str) -> None:
         raise ValueError(f"Unsupported format: {output_format}")
 
 
-def run_processing(api: BenchmarkApi, spec: DatasetSpec, frame: pd.DataFrame, work_dir: Path) -> list[dict[str, Any]]:
+def run_processing(
+    api: BenchmarkApi,
+    spec: DatasetSpec,
+    frame: pd.DataFrame,
+    work_dir: Path,
+    repetition: int,
+    warmup: bool,
+    encryption_enabled: bool,
+    formats: tuple[str, ...] = PROCESSING_FORMATS,
+    mechanisms: tuple[dict[str, Any], ...] = MECHANISMS,
+) -> list[dict[str, Any]]:
     results = []
-    artifacts_dir = work_dir / "anonymized"
+    artifacts_dir = work_dir / f"repetition_{repetition:02d}" / "anonymized"
     artifacts_dir.mkdir(parents=True, exist_ok=True)
-    for output_format in PROCESSING_FORMATS:
-        path = work_dir / f"{spec.name}.{output_format}"
+    input_dir = work_dir / f"repetition_{repetition:02d}" / "inputs"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    for output_format in formats:
+        path = input_dir / f"{spec.name}.{output_format}"
         logger.info("Preparing %s input as %s.", spec.name, output_format)
         write_frame(frame, path, output_format)
-        for mechanism in MECHANISMS:
+        for mechanism in mechanisms:
             label = f"{spec.name} | {output_format} | {mechanism['name']}"
             record = {
                 "dataset": spec.name,
@@ -226,6 +243,9 @@ def run_processing(api: BenchmarkApi, spec: DatasetSpec, frame: pd.DataFrame, wo
                 "delta": mechanism.get("delta"),
                 "file_size_bytes": path.stat().st_size,
                 "selected_columns": list(frame.columns),
+                "repetition": repetition,
+                "warmup": warmup,
+                "encryption_enabled": encryption_enabled,
             }
             try:
                 logger.info("Submitting %s.", label)
@@ -253,6 +273,89 @@ def run_processing(api: BenchmarkApi, spec: DatasetSpec, frame: pd.DataFrame, wo
     return results
 
 
+def numeric_summary(values: list[float]) -> dict[str, float | int | None]:
+    if not values:
+        return {"count": 0, "mean": None, "stddev": None}
+    return {
+        "count": len(values),
+        "mean": round(statistics.fmean(values), 3),
+        "stddev": round(statistics.stdev(values), 3) if len(values) > 1 else 0.0,
+    }
+
+
+def summarize_processing(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    for record in records:
+        if record["warmup"]:
+            continue
+        key = (
+            record["dataset"],
+            record["format"],
+            record["mechanism"],
+            record["epsilon"],
+            record["delta"],
+            record["encryption_enabled"],
+        )
+        groups.setdefault(key, []).append(record)
+
+    summaries = []
+    for key, grouped_records in groups.items():
+        successful = [record for record in grouped_records if "error" not in record]
+        phase_values: dict[str, dict[str, list[float]]] = {}
+        for record in successful:
+            for phase_name, phase in record["timing"].get("phases", {}).items():
+                measurements = phase_values.setdefault(phase_name, {"duration_ms": [], "rss_delta_bytes": []})
+                measurements["duration_ms"].append(phase["duration_ms"])
+                if phase.get("rss_delta_bytes") is not None:
+                    measurements["rss_delta_bytes"].append(phase["rss_delta_bytes"])
+        summaries.append(
+            {
+                "dataset": key[0],
+                "format": key[1],
+                "mechanism": key[2],
+                "epsilon": key[3],
+                "delta": key[4],
+                "encryption_enabled": key[5],
+                "failures": len(grouped_records) - len(successful),
+                "job_duration_ms": numeric_summary([record["timing"]["duration_ms"] for record in successful]),
+                "download_duration_ms": numeric_summary(
+                    [record["download"]["timing"]["duration_ms"] for record in successful]
+                ),
+                "phases": {
+                    name: {
+                        "duration_ms": numeric_summary(values["duration_ms"]),
+                        "rss_delta_bytes": numeric_summary(values["rss_delta_bytes"]),
+                    }
+                    for name, values in phase_values.items()
+                },
+            }
+        )
+    return summaries
+
+
+def compose_environment(
+    encryption_enabled: bool,
+    eager: bool = False,
+    worker_concurrency: int | None = None,
+) -> dict[str, str]:
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "BENCHMARK_MODE": "true",
+            "BENCHMARK_DISABLE_UPLOAD_ENCRYPTION": str(not encryption_enabled).lower(),
+            "CELERY_TASK_ALWAYS_EAGER": str(eager).lower(),
+        }
+    )
+    if worker_concurrency is not None:
+        environment.update(
+            {
+                "SMALL_WORKER_CONCURRENCY": str(worker_concurrency),
+                "LARGE_WORKER_CONCURRENCY": str(worker_concurrency),
+            }
+        )
+    return environment
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-url", default="http://localhost:8000/api/v1")
@@ -265,12 +368,188 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--timeout", type=float, default=900.0)
     parser.add_argument("--max-rows", type=int)
+    parser.add_argument("--repetitions", type=int, default=5)
+    parser.add_argument("--warmup-runs", type=int, default=1)
+    parser.add_argument("--include-encryption-baseline", action="store_true")
+    parser.add_argument("--prepare-ml-datasets", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--output", type=Path)
     return parser.parse_args()
 
 
+def write_result(result: dict[str, Any], output: Path) -> None:
+    result["summary"] = summarize_processing(result["processing"])
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(result, indent=2, default=str) + "\n", encoding="utf-8")
+
+
+def epsilon_slug(epsilon: float) -> str:
+    return str(epsilon).replace(".", "_")
+
+
+def ml_mechanisms() -> tuple[dict[str, Any], ...]:
+    return tuple(
+        mechanism
+        for epsilon in ML_EPSILONS
+        for mechanism in (
+            {"name": "laplace", "endpoint": "differential-privacy", "epsilon": epsilon},
+            {"name": "gauss", "endpoint": "df-gauss", "epsilon": epsilon, "delta": 1e-5},
+        )
+    )
+
+
+def prepare_ml_datasets(
+    args: argparse.Namespace,
+    specs: list[DatasetSpec],
+    frames: dict[str, pd.DataFrame],
+    run_id: str,
+) -> dict[str, Any]:
+    output_dir = RESULTS_DIR / "ml_datasets" / run_id
+    manifest: dict[str, Any] = {
+        "output_dir": str(output_dir),
+        "target_column": TARGET_COLUMN,
+        "epsilons": list(ML_EPSILONS),
+        "datasets": [],
+    }
+
+    if args.start_services:
+        logger.info("Starting encrypted services to prepare machine-learning datasets.")
+        stop_services()
+        start_services(compose_environment(True))
+    wait_for_api(args.api_url, args.timeout)
+    api = (
+        BenchmarkApi(args.api_url, args.token, args.poll_interval, args.timeout)
+        if args.token
+        else BenchmarkApi.login(args.api_url, args.email, args.password, args.poll_interval, args.timeout)
+    )
+    try:
+        for spec in specs:
+            frame = frames[spec.name]
+            dataset_dir = output_dir / spec.name
+            dataset_dir.mkdir(parents=True, exist_ok=True)
+            original_path = dataset_dir / "original.csv"
+            write_frame(frame, original_path, "csv")
+            feature_columns = [column for column in frame.columns if column != TARGET_COLUMN]
+            dataset_entry: dict[str, Any] = {
+                "name": spec.name,
+                "rows": len(frame),
+                "target_column": TARGET_COLUMN,
+                "feature_columns": feature_columns,
+                "original": {"path": str(original_path), "sha256": file_sha256(original_path)},
+                "anonymized": [],
+            }
+            for mechanism in ml_mechanisms():
+                label = f"ML {spec.name} | {mechanism['name']} | epsilon={mechanism['epsilon']}"
+                artifact_path = dataset_dir / (f"{mechanism['name']}_epsilon_{epsilon_slug(mechanism['epsilon'])}.csv")
+                artifact: dict[str, Any] = {
+                    "mechanism": mechanism["name"],
+                    "epsilon": mechanism["epsilon"],
+                    "delta": mechanism.get("delta"),
+                    "path": str(artifact_path),
+                }
+                try:
+                    logger.info("Preparing %s.", label)
+                    dataset_id = api.create_dataset(label)
+                    task_id = api.anonymize(dataset_id, original_path, feature_columns, mechanism)
+                    task = api.wait_for_task(task_id, label)
+                    content, download = api.download(dataset_id, "csv", f"Download ({label})")
+                    artifact_path.write_bytes(content)
+                    artifact.update(
+                        {
+                            "dataset_id": dataset_id,
+                            "task_id": task_id,
+                            "sha256": file_sha256(artifact_path),
+                            "timing": task.get("timing"),
+                            "download": download,
+                        }
+                    )
+                except (httpx.HTTPError, RuntimeError, TimeoutError) as error:
+                    logger.error("%s failed: %s", label, error)
+                    artifact["error"] = f"{type(error).__name__}: {error}"
+                dataset_entry["anonymized"].append(artifact)
+            manifest["datasets"].append(dataset_entry)
+    finally:
+        api.close()
+
+    successful = not any("error" in artifact for dataset in manifest["datasets"] for artifact in dataset["anonymized"])
+    manifest["successful"] = successful
+    manifest_path = output_dir / "manifest.json"
+    manifest["manifest_path"] = str(manifest_path)
+    manifest_path.write_text(json.dumps(manifest, indent=2, default=str) + "\n", encoding="utf-8")
+    if successful and args.start_services:
+        logger.info("Machine-learning datasets are ready. Stopping Docker Compose services...")
+        stop_services()
+    return manifest
+
+
+def run_scenario(
+    args: argparse.Namespace,
+    specs: list[DatasetSpec],
+    frames: dict[str, pd.DataFrame],
+    work_dir: Path,
+    result: dict[str, Any],
+    output: Path,
+    encryption_enabled: bool,
+    formats: tuple[str, ...],
+    mechanisms: tuple[dict[str, Any], ...],
+) -> bool:
+    if not args.start_services and not encryption_enabled:
+        raise SystemExit("The plaintext baseline requires services started by this script.")
+
+    if args.start_services:
+        logger.info("Starting services with encryption_enabled=%s.", encryption_enabled)
+        stop_services()
+        start_services(compose_environment(encryption_enabled))
+    wait_for_api(args.api_url, args.timeout)
+    api = (
+        BenchmarkApi(args.api_url, args.token, args.poll_interval, args.timeout)
+        if args.token
+        else BenchmarkApi.login(args.api_url, args.email, args.password, args.poll_interval, args.timeout)
+    )
+    try:
+        for trial in range(1, args.warmup_runs + args.repetitions + 1):
+            warmup = trial <= args.warmup_runs
+            repetition = trial - args.warmup_runs if not warmup else -trial
+            logger.info(
+                "Running %s %s for encryption_enabled=%s.",
+                "warm-up" if warmup else "repetition",
+                trial if warmup else repetition,
+                encryption_enabled,
+            )
+            for spec in specs:
+                result["processing"].extend(
+                    run_processing(
+                        api,
+                        spec,
+                        frames[spec.name],
+                        work_dir,
+                        repetition,
+                        warmup,
+                        encryption_enabled,
+                        formats,
+                        mechanisms,
+                    )
+                )
+            write_result(result, output)
+    finally:
+        api.close()
+
+    scenario_records = [
+        record
+        for record in result["processing"]
+        if record["encryption_enabled"] == encryption_enabled and not record["warmup"]
+    ]
+    successful = bool(scenario_records) and not any("error" in record for record in scenario_records)
+    if successful and args.start_services:
+        logger.info("Stopping Docker Compose services...")
+        stop_services()
+    return successful
+
+
 def main() -> None:
     args = parse_args()
+    if args.repetitions < 1 or args.warmup_runs < 0:
+        raise SystemExit("--repetitions must be at least 1 and --warmup-runs cannot be negative.")
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     specs = [DatasetSpec("adult", args.adult_path), DatasetSpec("acs_income", args.acs_path)]
     for spec in specs:
@@ -285,6 +564,7 @@ def main() -> None:
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     work_dir = RESULTS_DIR / "work" / run_id
     work_dir.mkdir(parents=True, exist_ok=True)
+    output = args.output or RESULTS_DIR / f"processing_benchmark_{run_id}.json"
     result: dict[str, Any] = {
         "run_id": run_id,
         "started_at": datetime.now(UTC).isoformat(),
@@ -293,6 +573,10 @@ def main() -> None:
             "mechanisms": MECHANISMS,
             "formats": list(PROCESSING_FORMATS),
             "max_rows": args.max_rows,
+            "repetitions": args.repetitions,
+            "warmup_runs": args.warmup_runs,
+            "encryption_baseline": args.include_encryption_baseline,
+            "prepare_ml_datasets": args.prepare_ml_datasets,
             "services_started_by_script": args.start_services,
         },
         "datasets": [
@@ -301,37 +585,21 @@ def main() -> None:
         ],
         "processing": [],
     }
-    if args.start_services:
-        logger.info("Starting Docker Compose services...")
-        start_services()
-    wait_for_api(args.api_url, args.timeout)
-    api = (
-        BenchmarkApi(args.api_url, args.token, args.poll_interval, args.timeout)
-        if args.token
-        else BenchmarkApi.login(args.api_url, args.email, args.password, args.poll_interval, args.timeout)
-    )
-    try:
-        for spec in specs:
-            result["processing"].extend(run_processing(api, spec, frames[spec.name], work_dir))
-    finally:
-        api.close()
+    normal_success = run_scenario(args, specs, frames, work_dir, result, output, True, PROCESSING_FORMATS, MECHANISMS)
+    if args.include_encryption_baseline and normal_success:
+        run_scenario(args, specs, frames, work_dir, result, output, False, ("csv",), (MECHANISMS[0],))
+
+    if args.prepare_ml_datasets:
+        result["ml_datasets"] = prepare_ml_datasets(args, specs, frames, run_id)
+
     result["finished_at"] = datetime.now(UTC).isoformat()
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    output = args.output or RESULTS_DIR / f"processing_benchmark_{run_id}.json"
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(result, indent=2, default=str) + "\n", encoding="utf-8")
-    logger.info("Processing benchmark results: %s", output)
-    expected_records = len(specs) * len(PROCESSING_FORMATS) * len(MECHANISMS)
-    completed_successfully = len(result["processing"]) == expected_records and not any(
-        "error" in record for record in result["processing"]
-    )
-    if completed_successfully:
-        if args.start_services:
-            logger.info("Stopping Docker Compose services...")
-            stop_services()
-        logger.info("Processing benchmark completed successfully: %d artifacts generated.", expected_records)
+    write_result(result, output)
+    processing_succeeded = all("error" not in record for record in result["processing"] if not record["warmup"])
+    ml_succeeded = not args.prepare_ml_datasets or result["ml_datasets"]["successful"]
+    if processing_succeeded and ml_succeeded:
+        logger.info("Processing benchmark completed successfully. Results: %s", output)
     else:
-        logger.error("Processing benchmark finished with failures. Docker Compose services remain available.")
+        logger.error("Processing benchmark finished with failures. Results: %s", output)
 
 
 if __name__ == "__main__":

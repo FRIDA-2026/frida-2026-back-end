@@ -55,7 +55,15 @@ Download timing measures application work. Client backpressure and waiting betwe
       "start": "...",
       "end": "...",
       "duration_ms": 120.0,
-      "outcome": "success"
+      "outcome": "success",
+      "rss_measurements": [
+        {
+          "process_id": 123,
+          "rss_start_bytes": 100000000,
+          "rss_end_bytes": 125000000,
+          "rss_delta_bytes": 25000000
+        }
+      ]
     }
   }
 }
@@ -69,6 +77,11 @@ Job and phase fields have the following meaning:
 - `overhead_ms` covers work not assigned to a named phase, including scheduling, cleanup, and framework work.
 - `bytes_sent` is present for download jobs.
 - `source_job_id` and `source_upload_job_id` link related jobs when applicable.
+- `encryption_enabled` identifies whether the upload used the normal encrypted
+  temporary-file path. It is included for benchmark comparisons when present.
+- `rss_measurements` records resident-set-size samples for each invocation of a
+  phase. Each sample is scoped to its `process_id`; this avoids comparing RSS
+  values from the API process with values from a Celery worker process.
 
 At the job level, the expected relationship is:
 

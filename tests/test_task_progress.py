@@ -5,6 +5,7 @@ through the task status and active-task endpoints.
 """
 
 import json
+import os
 from unittest.mock import patch
 
 import pytest
@@ -220,3 +221,15 @@ def test_timing_accumulates_streaming_phase_before_rounding():
         timing.record("validation_parsing", start, end, 0.0006)
 
     assert timing.data["phases"]["validation_parsing"]["duration_ms"] == 0.002
+
+
+def test_timing_records_rss_for_each_phase():
+    timing = JobTiming("job-123", 42)
+
+    with patch("app.services.timing.current_rss_bytes", side_effect=[1_000, 1_256]), timing.phase("anonymization"):
+        pass
+
+    phase = timing.data["phases"]["anonymization"]
+    assert phase["rss_measurements"] == [
+        {"process_id": os.getpid(), "rss_start_bytes": 1_000, "rss_end_bytes": 1_256, "rss_delta_bytes": 256}
+    ]
