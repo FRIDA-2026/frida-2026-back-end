@@ -1,56 +1,44 @@
-# Benchmark runner
+# Processing benchmark
 
-`run_benchmark.py` runs machine learning and platform-processing experiments
-against the real application API. It writes one JSON file with the raw results.
+`run_processing_benchmark.py` measures the platform pipeline for Adult Census
+and ACSIncome. It writes a JSON file containing the task timings returned by
+the API.
 
 ## Setup
 
-Install the benchmark dependency group and download the source datasets:
+Install the benchmark dependency group and prepare the datasets:
 
 ```powershell
 uv sync --group benchmark
 uv run --group benchmark python benchmark/scripts/main.py
 ```
 
-The dataset scripts store Adult Census Income at `benchmark/data/adult/adult.csv`.
-They obtain ACSIncome through Folktables from the 2018 1-Year survey for the
-configured states, join the feature and label files for each state, then write the
-consolidated dataset to `benchmark/data/acsincome/one_million_line/acs_income.csv`.
-Adult is downloaded through KaggleHub.
+The preparation scripts write Adult Census to `benchmark/data/adult/adult.csv`
+and the consolidated one-million-row ACSIncome dataset to
+`benchmark/data/acsincome/one_million_line/acs_income.csv`.
 
 `benchmark/data/` and `benchmark/results/` are ignored by Git.
 
-## Running the benchmark
+## Run
 
-The script starts Docker Compose services and waits for `/api/v1/health/ping`
-by default. It logs in with the seeded user unless different credentials or a
-token are supplied:
+The script starts Docker Compose and waits for `/api/v1/health/ping` by default.
+It logs in with the seeded user unless another token or credentials are supplied:
 
 ```text
 email: client@client.com
 password: client
 ```
 
-Use a small sample to verify the environment:
+Use a small sample first:
 
 ```powershell
-uv run --group benchmark python benchmark/run_benchmark.py --max-rows 500
+uv run --group benchmark python benchmark/run_processing_benchmark.py --max-rows 500
 ```
 
-Remove `--max-rows` for a full run. The default is one repetition. Use
-`--repetitions N` to repeat each machine learning configuration with different,
-deterministic train/test splits.
-
-Override the seeded credentials with environment variables:
-
-```powershell
-$env:BENCHMARK_API_EMAIL = "user@example.com"
-$env:BENCHMARK_API_PASSWORD = "<password>"
-uv run --group benchmark python benchmark/run_benchmark.py
-```
-
-An existing `BENCHMARK_API_TOKEN` or `--token` can be used instead. The script
-does not stop Docker Compose services after completion.
+Remove `--max-rows` for the complete datasets. When all 16 configurations
+succeed, the script stops the Docker Compose services that it started and prints
+a success message. Services remain running after failures or when
+`--no-start-services` is used.
 
 | Option | Purpose |
 | --- | --- |
@@ -59,70 +47,45 @@ does not stop Docker Compose services after completion.
 | `--token TOKEN` | Use an existing access token. |
 | `--email EMAIL --password PASSWORD` | Log in with another user. |
 | `--adult-path PATH` / `--acs-path PATH` | Use alternative dataset files. |
-| `--skip-ml` | Run only the processing experiment. |
-| `--skip-processing` | Run only the machine learning experiment. |
+| `--max-rows N` | Use a deterministic sample of each dataset. |
 | `--output PATH` | Set the JSON output path. |
 
-## Machine learning experiment
+## Experiment design
 
-For every dataset and repetition, the runner creates one stratified 80/20
-train/test split using the configured seed. The test split remains original for
-each comparison.
+For each dataset, the script writes equivalent CSV, JSON, XLSX, and SQLite
+files. Each file is uploaded and anonymized once by each mechanism:
 
-The baseline trains on the original training split. For each Laplace privacy
-budget (`0.1`, `0.5`, `1.0`, and `5.0`), the runner uploads the training split,
-anonymizes every feature column, downloads the anonymized CSV, and trains the
-same models on it. The target (`income_label`) and `benchmark_row_id` are never
-selected for anonymization. The row identifier lets the runner restore the
-original target after download.
+| Mechanism | Epsilon | Delta |
+| --- | ---: | ---: |
+| Laplace | 1.0 | — |
+| Gaussian | 1.0 | `1e-5` |
 
-Models follow the research specification:
+This creates 16 processing records: two datasets × four formats × two
+mechanisms. Every input includes the complete dataset schema, including its
+income label, and every column is selected for anonymization.
 
-- KNN
-- Gaussian Naive Bayes
-- Random Forest
-- Linear Regression, converted to binary classes with threshold `0.5`
-- Multilayer Perceptron
-- AdaBoost
+After the anonymization task succeeds, the script downloads the anonymized
+artifact in the same format and saves it under
+`benchmark/results/work/<run_id>/anonymized/`. These files are available for
+the machine-learning benchmark implementation.
 
-For every model, the runner stores accuracy, F1-score, Cohen's kappa, MCC,
-precision, and recall. A model-specific error does not discard results from
-other models.
+Each successful record includes the dataset ID, anonymization task ID, selected
+columns, uploaded size, mechanism parameters, saved artifact path, and the
+complete timing objects persisted by the API. The anonymization timing includes
+the job total, overhead, and each pipeline phase: `upload_reception`,
+`validation_parsing`, `queue_wait`, `anonymization`,
+`output_artifact_generation`, `result_persistence`, and
+`availability_for_download`. The `download` field stores the download task ID,
+duration data, and number of bytes retrieved.
 
-## Processing experiment
+## Results
 
-For every dataset, the runner writes equivalent CSV, JSON, XLSX, and SQLite
-files. Each is uploaded through the Differential Privacy endpoint with epsilon
-`1.0`, then downloaded in the same format.
-
-Each format contains two timing records:
-
-1. Anonymization: `upload_reception`, `validation_parsing`, `queue_wait`,
-   `anonymization`, `output_artifact_generation`, `result_persistence`, and
-   `availability_for_download`.
-2. Download: `download_preparation` and `format_generation`.
-
-The local conversion that creates the input files is outside the measured
-platform timings. The result records uploaded file size, task IDs, all phases,
-job totals, and overhead.
-
-## Result file
-
-The output is written to `benchmark/results/benchmark_<UTC timestamp>.json`.
-It contains:
+Results are written to:
 
 ```text
-configuration
-datasets
-machine_learning[]
-processing[]
+benchmark/results/processing_benchmark_<UTC timestamp>.json
 ```
 
-`datasets` records source path, hash, number of rows, and number of columns.
-`machine_learning` contains baseline and Laplace metric records, with the jobs
-used to obtain each anonymized training split. `processing` contains timing
-records for each input/output format.
-
-All phase and job timings follow
-[`docs/pipeline-timings.md`](../docs/pipeline-timings.md). `duration_ms` is the
-job duration and `overhead_ms` accounts for time not assigned to a named phase.
+The file contains `configuration`, `datasets`, and `processing`. Failed runs
+produce a record with the experiment parameters and an `error` field, allowing
+the remaining configurations to continue.

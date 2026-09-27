@@ -28,3 +28,11 @@ class TaskStatusResponse(BaseModel):
     result: dict[str, Any] | str | None
     meta_data: dict[str, Any] | None
     timing: TaskTimingResponse | None = None
+
+
+class ActiveTaskResponse(BaseModel):
+    """Active or most recent processing task for a dataset."""
+
+    task_id: str | None = None
+    status: str | None = None
+    meta_data: dict[str, Any] | None = None
