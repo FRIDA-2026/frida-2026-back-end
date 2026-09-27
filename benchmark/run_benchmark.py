@@ -190,7 +190,7 @@ def load_adult(path: Path) -> pd.DataFrame:
 def load_acs_income(path: Path) -> pd.DataFrame:
     frame = pd.read_csv(path)
     if TARGET_COLUMN not in frame:
-        raise ValueError(f"ACSIncome dataset must contain '{TARGET_COLUMN}'. Run download_datasets.py first.")
+        raise ValueError(f"ACSIncome dataset must contain '{TARGET_COLUMN}'. Run benchmark/scripts/main.py first.")
     for column in ACS_CATEGORICAL_COLUMNS.intersection(frame.columns):
         frame[column] = frame[column].astype("string")
     return frame
@@ -397,7 +397,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--password", default=os.getenv("BENCHMARK_API_PASSWORD", "client"))
     parser.add_argument("--start-services", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--adult-path", type=Path, default=default_adult_path())
-    parser.add_argument("--acs-path", type=Path, default=DATA_DIR / "acs_income_2018_AL.csv")
+    parser.add_argument("--acs-path", type=Path, default=DATA_DIR / "acsincome" / "one_million_line" / "acs_income.csv")
     parser.add_argument("--repetitions", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--poll-interval", type=float, default=1.0)
@@ -416,7 +416,7 @@ def main() -> None:
     specs = [DatasetSpec("adult", args.adult_path), DatasetSpec("acs_income", args.acs_path)]
     for spec in specs:
         if not spec.path.exists():
-            raise SystemExit(f"Dataset not found: {spec.path}. Run benchmark/download_datasets.py first.")
+            raise SystemExit(f"Dataset not found: {spec.path}. Run benchmark/scripts/main.py first.")
 
     frames = {
         "adult": limit_rows(load_adult(args.adult_path), args.max_rows),
