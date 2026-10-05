@@ -1,7 +1,9 @@
 # Benchmark suite
 
 This directory contains reproducible experiments for the FRIDA processing
-pipeline using Adult Census and the one-million-row ACSIncome dataset.
+pipeline using Adult Census and ACSIncome. Processing and concurrency use the
+one-million-row ACSIncome dataset; machine-learning inputs use only ACSIncome
+California.
 `benchmark/data/` and `benchmark/results/` are ignored by Git.
 
 ## Setup
@@ -16,6 +18,7 @@ scripts. The resulting files are:
 
 - `benchmark/data/adult/adult.csv`
 - `benchmark/data/acsincome/one_million_line/acs_income.csv`
+- `benchmark/data/acsincome/joined/California.csv`
 
 To download and prepare datasets without running benchmarks, use:
 
@@ -101,13 +104,15 @@ API dispatch and worker execution.
 | `--warmup-runs N` | Warm-up runs; default `1`. |
 | `--include-encryption-baseline` | Add encrypted versus plaintext comparison. |
 | `--no-prepare-ml-datasets` | Skip ML input preparation. |
+| `--ml-acs-path PATH` | ACSIncome input for ML preparation; defaults to California. |
 | `--no-start-services` | Use existing services. It cannot be used for the plaintext baseline. |
 | `--output PATH` | Set the result JSON path. |
 
 ## Machine-learning input preparation
 
-Processing creates an ML package by default. For each dataset it produces one
-original CSV and eight anonymized CSVs:
+Processing creates an ML package by default. It uses Adult Census and the
+California ACSIncome dataset (not the one-million-row consolidated ACSIncome
+file). For each dataset it produces one original CSV and eight anonymized CSVs:
 
 | Mechanism | Epsilon values |
 | --- | --- |

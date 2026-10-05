@@ -10,6 +10,7 @@ BENCHMARK_DIR = Path(__file__).resolve().parent
 REQUIRED_DATASETS = (
     BENCHMARK_DIR / "data" / "adult" / "adult.csv",
     BENCHMARK_DIR / "data" / "acsincome" / "one_million_line" / "acs_income.csv",
+    BENCHMARK_DIR / "data" / "acsincome" / "joined" / "California.csv",
 )
 
 

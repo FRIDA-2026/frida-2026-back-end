@@ -134,6 +134,10 @@ def default_acs_path() -> Path:
     return DATA_DIR / "acsincome" / "one_million_line" / "acs_income.csv"
 
 
+def default_ml_acs_path() -> Path:
+    return DATA_DIR / "acsincome" / "joined" / "California.csv"
+
+
 def start_services(environment: dict[str, str], services: tuple[str, ...] | None = None) -> None:
     command = ["docker", "compose", "up", "-d", "--build"]
     if services:
@@ -365,6 +369,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--start-services", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--adult-path", type=Path, default=default_adult_path())
     parser.add_argument("--acs-path", type=Path, default=default_acs_path())
+    parser.add_argument(
+        "--ml-acs-path",
+        type=Path,
+        default=default_ml_acs_path(),
+        help="ACSIncome source used only when preparing ML datasets (default: California).",
+    )
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--timeout", type=float, default=900.0)
     parser.add_argument("--max-rows", type=int)
@@ -551,8 +561,8 @@ def main() -> None:
         raise SystemExit("--repetitions must be at least 1 and --warmup-runs cannot be negative.")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    specs = [DatasetSpec("adult", args.adult_path), DatasetSpec("acs_income", args.acs_path)]
-    for spec in specs:
+    processing_specs = [DatasetSpec("adult", args.adult_path), DatasetSpec("acs_income", args.acs_path)]
+    for spec in processing_specs:
         if not spec.path.exists():
             raise SystemExit(f"Dataset not found: {spec.path}. Run benchmark/scripts/main.py first.")
 
@@ -561,6 +571,16 @@ def main() -> None:
         "adult": limit_rows(load_adult(args.adult_path), args.max_rows),
         "acs_income": limit_rows(load_acs_income(args.acs_path), args.max_rows),
     }
+    if args.prepare_ml_datasets:
+        if not args.ml_acs_path.exists():
+            raise SystemExit(
+                f"ML ACSIncome dataset not found: {args.ml_acs_path}. Run benchmark/scripts/main.py first."
+            )
+        ml_specs = [DatasetSpec("adult", args.adult_path), DatasetSpec("acs_income", args.ml_acs_path)]
+        ml_frames = {
+            "adult": frames["adult"],
+            "acs_income": limit_rows(load_acs_income(args.ml_acs_path), args.max_rows),
+        }
     run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     work_dir = RESULTS_DIR / "work" / run_id
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -577,20 +597,23 @@ def main() -> None:
             "warmup_runs": args.warmup_runs,
             "encryption_baseline": args.include_encryption_baseline,
             "prepare_ml_datasets": args.prepare_ml_datasets,
+            "ml_acs_path": str(args.ml_acs_path),
             "services_started_by_script": args.start_services,
         },
         "datasets": [
             {**asdict(spec), "path": str(spec.path), "sha256": file_sha256(spec.path), "rows": len(frames[spec.name])}
-            for spec in specs
+            for spec in processing_specs
         ],
         "processing": [],
     }
-    normal_success = run_scenario(args, specs, frames, work_dir, result, output, True, PROCESSING_FORMATS, MECHANISMS)
+    normal_success = run_scenario(
+        args, processing_specs, frames, work_dir, result, output, True, PROCESSING_FORMATS, MECHANISMS
+    )
     if args.include_encryption_baseline and normal_success:
-        run_scenario(args, specs, frames, work_dir, result, output, False, ("csv",), (MECHANISMS[0],))
+        run_scenario(args, processing_specs, frames, work_dir, result, output, False, ("csv",), (MECHANISMS[0],))
 
     if args.prepare_ml_datasets:
-        result["ml_datasets"] = prepare_ml_datasets(args, specs, frames, run_id)
+        result["ml_datasets"] = prepare_ml_datasets(args, ml_specs, ml_frames, run_id)
 
     result["finished_at"] = datetime.now(UTC).isoformat()
     write_result(result, output)
