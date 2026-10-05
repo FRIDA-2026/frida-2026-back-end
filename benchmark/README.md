@@ -114,6 +114,13 @@ Processing creates an ML package by default. It uses Adult Census and the
 California ACSIncome dataset (not the one-million-row consolidated ACSIncome
 file). For each dataset it produces one original CSV and eight anonymized CSVs:
 
+To prepare only the ML datasets, without running processing or concurrency
+benchmarks, use:
+
+```powershell
+uv run --group benchmark python benchmark/prepare_ml_datasets.py
+```
+
 | Mechanism | Epsilon values |
 | --- | --- |
 | Laplace | `0.1`, `0.5`, `1.0`, `5.0` |
