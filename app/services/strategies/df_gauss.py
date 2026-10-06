@@ -6,7 +6,7 @@ import polars as pl
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.exceptions import HighCardinalityColumnException
-from app.schemas.anonymization import EPSILON_MAX, EPSILON_MIN
+from app.schemas.anonymization import EPSILON_MIN
 from app.services.strategies.base import StreamableDatasetMaskingStrategy, register_strategy
 
 NUMERIC_DTYPES = (
@@ -44,8 +44,8 @@ class _ColumnStat:
 
 
 class DFGaussParams(BaseModel):
-    epsilon: float = Field(ge=EPSILON_MIN, le=EPSILON_MAX)
-    delta: float = Field(gt=0, lt=1)
+    epsilon: float = Field(ge=EPSILON_MIN, lt=1.0)
+    delta: float = Field(default=1e-5, gt=0, lt=1)
     bounds: dict[str, tuple[float, float]] | None = None
 
     @field_validator("bounds")
@@ -88,10 +88,10 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
                 "type": "float",
                 "required": True,
                 "description": (
-                    f"Privacy budget from {EPSILON_MIN:g} to {EPSILON_MAX:g}, inclusive. "
+                    f"Privacy budget from {EPSILON_MIN:g} up to (but not including) 1.0. "
                     "Lower values mean stronger privacy and more noise."
                 ),
-                "constraints": {"ge": EPSILON_MIN, "le": EPSILON_MAX},
+                "constraints": {"ge": EPSILON_MIN, "lt": 1.0},
             },
             {
                 "name": "delta",
@@ -222,8 +222,10 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
 
         Note on bounds: If public bounds are supplied, they override the empirical min/max.
         Columns with empirical cardinality < 2 are skipped, *unless* public bounds are
-        provided. If public bounds exist, noise is injected to avoid leaking the dataset's
-        constant nature.
+        provided. 
+        
+        Known DP gap: If no public bounds are provided and the column is empirically constant
+        (hi <= lo), it is returned completely unperturbed (zero noise, zero privacy).
         """
         floats = series.cast(pl.Float64)
 
@@ -246,8 +248,8 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
         if series.dtype in (pl.Int8, pl.Int16, pl.Int32, pl.Int64, pl.UInt8, pl.UInt16, pl.UInt32, pl.UInt64):
             lo_int = round(lo)
             hi_int = round(hi)
-            if hi_int < lo_int:
-                hi_int = lo_int
+            if hi_int <= lo_int:
+                return pl.Series(series.name, [lo_int] * series.len(), dtype=series.dtype)
             return result.round(0).cast(series.dtype).clip(lo_int, hi_int)
 
         rounded = result.round(2)

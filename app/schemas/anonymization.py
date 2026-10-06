@@ -125,7 +125,7 @@ class AnonymizeWithProfileResponse(BaseModel):
 
 class DFGaussRequest(BaseModel):
     columns: list[str]
-    epsilon: float = Field(ge=EPSILON_MIN, le=EPSILON_MAX)
+    epsilon: float = Field(ge=EPSILON_MIN, lt=1.0)
     delta: float = Field(gt=0, lt=1)
     bounds: dict[str, tuple[float, float]] | None = None
 
