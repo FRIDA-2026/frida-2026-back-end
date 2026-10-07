@@ -65,17 +65,17 @@ class TestDFGaussCalibration:
         with standard deviation strictly calibrated to the theoretical sigma formula.
         """
         # Undo the deterministic seed to test true Box-Muller logic
-        monkeypatch.undo() 
+        monkeypatch.undo()
         epsilon = 0.5
         delta = 1e-5
         sensitivity = 1.0
-        
+
         strategy = DFGaussMasking(epsilon=epsilon, delta=delta)
         theoretical_sigma = sensitivity * math.sqrt(2.0 * math.log(1.25 / delta)) / epsilon
-        
+
         # Draw a very large sample to converge on theoretical moments
         noise = strategy._gaussian_noise(theoretical_sigma, 100_000)
-        
+
         # Empirical mean should be near 0
         assert abs(np.mean(noise)) < 0.1
         # Empirical std deviation should be tightly bounded to the calculated sigma
@@ -234,11 +234,11 @@ class TestDFGaussRegistry:
     def test_params_schema_rejects_delta_above_one(self):
         with pytest.raises(ValidationError):
             DFGaussParams(epsilon=0.5, delta=1.5)
-            
+
     def test_params_schema_rejects_epsilon_geq_1(self):
         with pytest.raises(ValidationError):
             DFGaussParams(epsilon=1.0)
-            
+
     def test_params_schema_accepts_valid_delta_default(self):
         params = DFGaussParams(epsilon=0.5)
         assert params.delta == 1e-5

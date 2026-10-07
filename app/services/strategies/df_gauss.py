@@ -222,8 +222,7 @@ class DFGaussMasking(StreamableDatasetMaskingStrategy):
 
         Note on bounds: If public bounds are supplied, they override the empirical min/max.
         Columns with empirical cardinality < 2 are skipped, *unless* public bounds are
-        provided. 
-        
+        provided.
         Known DP gap: If no public bounds are provided and the column is empirically constant
         (hi <= lo), it is returned completely unperturbed (zero noise, zero privacy).
         """
