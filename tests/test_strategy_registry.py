@@ -7,7 +7,7 @@ import pytest
 from app.services.anonymization import AnonymizationService
 from app.tasks.dataset import MaskingRegistry as WorkerMaskingRegistry
 
-EXPECTED_ALGORITHMS = {"proportional", "structure_aware", "k_anonymity", "differential_privacy"}
+EXPECTED_ALGORITHMS = {"proportional", "structure_aware", "k_anonymity", "differential_privacy", "df_gauss"}
 
 
 def test_anonymization_service_lists_all_algorithms():

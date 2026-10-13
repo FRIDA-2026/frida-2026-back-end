@@ -6,6 +6,7 @@ from app.schemas.anonymization import (
     AnonymizationAlgorithmResponse,
     AnonymizationConfigRequest,
     AnonymizeWithProfileRequest,
+    DFGaussRequest,
     DifferentialPrivacyRequest,
     KAnonymityRequest,
     ProportionalRequest,
@@ -207,4 +208,33 @@ async def anonymize_with_profile(
     The selected profile dictates the strategy (Differential Privacy) applied to all selected columns.
     """
     result = await service.submit_guided_anonymization(dataset_id, request, current_user)
+    return DatasetUploadedResponse(**result)
+
+
+@router.post(
+    "/{dataset_id}/df-gauss",
+    response_model=DatasetUploadedResponse,
+    summary="Upload a CSV and anonymize using Gaussian Differential Privacy",
+)
+async def anonymize_df_gauss(
+    dataset_id: int,
+    current_user: CurrentUser,
+    service: AnonymizationServiceDep,
+    file: UploadFile | None = File(None),
+    config: DFGaussRequest = Depends(DFGaussRequest.as_form),
+):
+    """
+    Upload a CSV and apply Gaussian Differential Privacy.
+    Numerical columns receive N(0, sigma^2) noise; categorical columns are perturbed via randomised response.
+    Small files are masked in memory; files at or above the large-dataset threshold are processed in two
+    streaming passes.
+    """
+    result = await service.submit_anonymization(
+        dataset_id=dataset_id,
+        file=file,
+        columns=config.columns,
+        method="df_gauss",
+        params={"epsilon": config.epsilon, "delta": config.delta, "bounds": config.bounds},
+        user=current_user,
+    )
     return DatasetUploadedResponse(**result)
