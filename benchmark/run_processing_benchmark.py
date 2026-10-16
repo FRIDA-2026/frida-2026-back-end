@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import logging
 import os
@@ -407,6 +408,62 @@ def ml_mechanisms() -> tuple[dict[str, Any], ...]:
     )
 
 
+def ml_column_types(spec: DatasetSpec, frame: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """Return the categorical and numerical feature columns used by the ML package."""
+    feature_columns = [column for column in frame.columns if column != TARGET_COLUMN]
+    if spec.name == "acs_income":
+        categorical = sorted(ACS_CATEGORICAL_COLUMNS.intersection(feature_columns))
+    else:
+        categorical = [
+            column
+            for column in feature_columns
+            if pd.api.types.is_object_dtype(frame[column].dtype) or pd.api.types.is_string_dtype(frame[column].dtype)
+        ]
+    numerical = [column for column in feature_columns if column not in categorical]
+    return categorical, numerical
+
+
+def encode_ml_categories(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Give numeric category codes an explicit, ML-friendly representation.
+
+    CSV has no type metadata and the anonymization strategies intentionally
+    parse numeric-looking strings as numbers. Prefixing each code with its
+    column name makes the category semantic explicit, forces randomised
+    response in the unchanged API, and prevents downstream CSV readers from
+    inferring the feature as continuous. The representation is deliberately
+    retained in both original and anonymized ML artifacts.
+    """
+    encoded = frame.copy()
+    for column in columns:
+        values = encoded[column].astype("string")
+        encoded[column] = column + "_" + values
+    return encoded
+
+
+def validate_ml_artifact(
+    original: pd.DataFrame,
+    anonymized: pd.DataFrame,
+    categorical_columns: list[str],
+) -> None:
+    """Validate the invariants required by the downstream ML benchmark."""
+    if list(anonymized.columns) != list(original.columns):
+        raise ValueError("Anonymized ML artifact changed the dataset columns or their order.")
+    if len(anonymized) != len(original):
+        raise ValueError("Anonymized ML artifact changed the number of rows.")
+
+    original_target = original[TARGET_COLUMN].astype("string").reset_index(drop=True)
+    anonymized_target = anonymized[TARGET_COLUMN].astype("string").reset_index(drop=True)
+    if not original_target.equals(anonymized_target):
+        raise ValueError(f"Anonymized ML artifact changed the target column '{TARGET_COLUMN}'.")
+
+    for column in categorical_columns:
+        original_domain = set(original[column].dropna().astype("string"))
+        anonymized_domain = set(anonymized[column].dropna().astype("string"))
+        if not anonymized_domain.issubset(original_domain):
+            unexpected = sorted(anonymized_domain.difference(original_domain))[:5]
+            raise ValueError(f"Column '{column}' contains categories outside its original domain: {unexpected}")
+
+
 def prepare_ml_datasets(
     args: argparse.Namespace,
     specs: list[DatasetSpec],
@@ -436,14 +493,24 @@ def prepare_ml_datasets(
             frame = frames[spec.name]
             dataset_dir = output_dir / spec.name
             dataset_dir.mkdir(parents=True, exist_ok=True)
-            original_path = dataset_dir / "original.csv"
-            write_frame(frame, original_path, "csv")
             feature_columns = [column for column in frame.columns if column != TARGET_COLUMN]
+            categorical_columns, numerical_columns = ml_column_types(spec, frame)
+
+            # ACSIncome represents categories as numeric codes. Keep explicit
+            # textual identifiers in every ML artifact so both the unchanged
+            # API and downstream CSV readers treat them as categorical.
+            ml_frame = encode_ml_categories(frame, categorical_columns) if spec.name == "acs_income" else frame
+
+            original_path = dataset_dir / "original.csv"
+            write_frame(ml_frame, original_path, "csv")
+
             dataset_entry: dict[str, Any] = {
                 "name": spec.name,
                 "rows": len(frame),
                 "target_column": TARGET_COLUMN,
                 "feature_columns": feature_columns,
+                "categorical_columns": categorical_columns,
+                "numerical_columns": numerical_columns,
                 "original": {"path": str(original_path), "sha256": file_sha256(original_path)},
                 "anonymized": [],
             }
@@ -462,7 +529,11 @@ def prepare_ml_datasets(
                     task_id = api.anonymize(dataset_id, original_path, feature_columns, mechanism)
                     task = api.wait_for_task(task_id, label)
                     content, download = api.download(dataset_id, "csv", f"Download ({label})")
-                    artifact_path.write_bytes(content)
+                    anonymized_frame = pd.read_csv(
+                        io.BytesIO(content), dtype=dict.fromkeys(categorical_columns, "string")
+                    )
+                    validate_ml_artifact(ml_frame, anonymized_frame, categorical_columns)
+                    write_frame(anonymized_frame, artifact_path, "csv")
                     artifact.update(
                         {
                             "dataset_id": dataset_id,
@@ -472,7 +543,7 @@ def prepare_ml_datasets(
                             "download": download,
                         }
                     )
-                except (httpx.HTTPError, RuntimeError, TimeoutError) as error:
+                except (httpx.HTTPError, RuntimeError, TimeoutError, ValueError) as error:
                     logger.error("%s failed: %s", label, error)
                     artifact["error"] = f"{type(error).__name__}: {error}"
                 dataset_entry["anonymized"].append(artifact)

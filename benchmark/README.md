@@ -141,6 +141,14 @@ anonymized. This lets the ML benchmark evaluate original and anonymized feature
 sets against the same labels. Feature engineering, train/test splits, model
 training, inference, and predictive metrics are handled by the ML benchmark.
 
+ACSIncome categorical features are numeric codes. The ML preparation script
+stores them as explicit textual identifiers (for example, `SEX_1.0` and
+`MAR_5.0`) in both the original and anonymized CSVs. This makes the unchanged
+API apply randomised response instead of numerical noise and prevents
+downstream CSV readers from inferring those features as continuous. The
+manifest records the categorical and numerical column lists; one-hot encoding
+remains the responsibility of the downstream ML pipeline.
+
 ## Concurrency benchmark
 
 ```powershell
