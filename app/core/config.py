@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     CERTIFICATES_DIR: Path = BASE_DIR / ".certificates"
 
     # Certificates
-    PLATFORM_NAME: str = "FRIDA"
+    PLATFORM_NAME: str = "PACSD"
 
     # Celery
     CELERY_BROKER_URL: str = "amqp://guest:guest@localhost:5672//"
@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     MAIL_FROM: str | None = None
     MAIL_PORT: int = 587
     MAIL_SERVER: str | None = None
-    MAIL_FROM_NAME: str = "FRIDA"
+    MAIL_FROM_NAME: str = "PACSD"
     MAIL_STARTTLS: bool = True
     MAIL_SSL_TLS: bool = False
     USE_CREDENTIALS: bool = True

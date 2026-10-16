@@ -56,7 +56,7 @@ def test_pdf_states_what_the_certificate_attests(tmp_path):
     text = _pdf_text(output_path)
 
     assert "Anonymization Certificate" in text  # title
-    assert "FRIDA" in text  # platform name
+    assert "PACSD" in text  # platform name
     assert "Census 2026" in text  # dataset name
     assert "k-Anonymity" in text  # algorithm shown by its human label, not the raw key
     assert HASH in text  # SHA-256 of the anonymized file

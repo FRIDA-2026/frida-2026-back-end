@@ -106,7 +106,7 @@ async def test_pdf_states_what_the_deletion_certificate_attests(db_session, test
 
     text = _pdf_text(cert.pdf_path)
     assert "Deletion Certificate" in text
-    assert "FRIDA" in text
+    assert "PACSD" in text
     assert "Censo Demografico 2026" in text
     assert "42" in text  # the deleted dataset's id, needed to verify the hash
     assert cert.hash_sha256 in text
