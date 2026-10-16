@@ -5,7 +5,8 @@ import pytest
 
 from benchmark.run_processing_benchmark import (
     DatasetSpec,
-    encode_ml_categories,
+    decode_anonymized_categories,
+    encode_categories_for_anonymization,
     ml_column_types,
     validate_ml_artifact,
 )
@@ -24,29 +25,29 @@ def _acs_frame() -> pd.DataFrame:
     )
 
 
-def test_acs_categories_are_explicit_strings_in_ml_artifact() -> None:
+def test_acs_category_tokens_round_trip_without_changing_ml_artifact() -> None:
     original = _acs_frame()
     spec = DatasetSpec("acs_income", Path("California.csv"))
     categorical, numerical = ml_column_types(spec, original)
 
-    encoded = encode_ml_categories(original, categorical)
+    encoded, reverse_maps = encode_categories_for_anonymization(original, categorical)
+    decoded = decode_anonymized_categories(encoded.to_csv(index=False).encode(), reverse_maps)
 
     assert categorical == ["COW", "MAR", "SEX"]
     assert numerical == ["AGEP", "WKHP"]
-    assert encoded["SEX"].tolist() == ["SEX_1.0", "SEX_2.0"]
-    assert encoded["MAR"].tolist() == ["MAR_5.0", "MAR_1.0"]
-    assert encoded["AGEP"].equals(original["AGEP"])
-    validate_ml_artifact(encoded, encoded.copy(), categorical)
+    assert encoded["SEX"].str.startswith("__BENCHMARK_CATEGORY__SEX__").all()
+    assert decoded["SEX"].tolist() == original["SEX"].tolist()
+    assert decoded["MAR"].tolist() == original["MAR"].tolist()
+    validate_ml_artifact(original, decoded, categorical)
 
 
-def test_validation_rejects_category_not_present_in_original_domain() -> None:
+def test_decode_rejects_category_not_present_in_uploaded_domain() -> None:
     original = _acs_frame()
-    encoded = encode_ml_categories(original, ["COW", "MAR", "SEX"])
-    anonymized = encoded.copy()
-    anonymized.loc[0, "SEX"] = "SEX_999"
+    encoded, reverse_maps = encode_categories_for_anonymization(original, ["SEX"])
+    encoded.loc[0, "SEX"] = "unexpected"
 
-    with pytest.raises(ValueError, match="outside its original domain"):
-        validate_ml_artifact(encoded, anonymized, ["COW", "MAR", "SEX"])
+    with pytest.raises(ValueError, match="Unexpected anonymized categories"):
+        decode_anonymized_categories(encoded.to_csv(index=False).encode(), reverse_maps)
 
 
 def test_validation_rejects_changed_target() -> None:

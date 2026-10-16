@@ -30,6 +30,7 @@ MECHANISMS = (
     {"name": "gauss", "endpoint": "df-gauss", "epsilon": 1.0, "delta": 1e-5},
 )
 ACS_CATEGORICAL_COLUMNS = {"COW", "SCHL", "MAR", "OCCP", "POBP", "RELP", "RAC1P", "SEX"}
+ML_CATEGORY_TOKEN_PREFIX = "__BENCHMARK_CATEGORY__"
 logger = logging.getLogger(__name__)
 
 
@@ -423,21 +424,41 @@ def ml_column_types(spec: DatasetSpec, frame: pd.DataFrame) -> tuple[list[str], 
     return categorical, numerical
 
 
-def encode_ml_categories(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
-    """Give numeric category codes an explicit, ML-friendly representation.
+def encode_categories_for_anonymization(
+    frame: pd.DataFrame, columns: list[str]
+) -> tuple[pd.DataFrame, dict[str, dict[str, Any]]]:
+    """Make numeric category codes unambiguously categorical for the API.
 
     CSV has no type metadata and the anonymization strategies intentionally
-    parse numeric-looking strings as numbers. Prefixing each code with its
-    column name makes the category semantic explicit, forces randomised
-    response in the unchanged API, and prevents downstream CSV readers from
-    inferring the feature as continuous. The representation is deliberately
-    retained in both original and anonymized ML artifacts.
+    parse numeric-looking strings as numbers. Tokens force randomised response
+    without changing the API contract. The returned maps restore the original
+    category values after the anonymized CSV is downloaded.
     """
     encoded = frame.copy()
+    reverse_maps: dict[str, dict[str, Any]] = {}
     for column in columns:
-        values = encoded[column].astype("string")
-        encoded[column] = column + "_" + values
-    return encoded
+        values = encoded[column].dropna().unique().tolist()
+        forward = {
+            value: f"{ML_CATEGORY_TOKEN_PREFIX}{column}__{index}"
+            for index, value in enumerate(values)
+        }
+        reverse_maps[column] = {token: value for value, token in forward.items()}
+        encoded[column] = encoded[column].map(forward).astype("string")
+    return encoded, reverse_maps
+
+
+def decode_anonymized_categories(content: bytes, reverse_maps: dict[str, dict[str, Any]]) -> pd.DataFrame:
+    """Decode API output and reject categories outside the uploaded domain."""
+    categorical_columns = list(reverse_maps)
+    frame = pd.read_csv(io.BytesIO(content), dtype=dict.fromkeys(categorical_columns, "string"))
+    for column, reverse in reverse_maps.items():
+        observed = set(frame[column].dropna().tolist())
+        unknown = observed.difference(reverse)
+        if unknown:
+            sample = sorted(str(value) for value in unknown)[:5]
+            raise ValueError(f"Unexpected anonymized categories in '{column}': {sample}")
+        frame[column] = frame[column].map(reverse).astype("string")
+    return frame
 
 
 def validate_ml_artifact(
@@ -493,16 +514,21 @@ def prepare_ml_datasets(
             frame = frames[spec.name]
             dataset_dir = output_dir / spec.name
             dataset_dir.mkdir(parents=True, exist_ok=True)
+            original_path = dataset_dir / "original.csv"
+            write_frame(frame, original_path, "csv")
             feature_columns = [column for column in frame.columns if column != TARGET_COLUMN]
             categorical_columns, numerical_columns = ml_column_types(spec, frame)
 
-            # ACSIncome represents categories as numeric codes. Keep explicit
-            # textual identifiers in every ML artifact so both the unchanged
-            # API and downstream CSV readers treat them as categorical.
-            ml_frame = encode_ml_categories(frame, categorical_columns) if spec.name == "acs_income" else frame
-
-            original_path = dataset_dir / "original.csv"
-            write_frame(ml_frame, original_path, "csv")
+            # ACSIncome represents categories as numeric codes. The temporary
+            # upload tokens make those codes categorical to the unchanged API;
+            # downloaded artifacts are decoded before they enter the ML package.
+            if spec.name == "acs_income":
+                upload_frame, reverse_maps = encode_categories_for_anonymization(frame, categorical_columns)
+                upload_path = dataset_dir / "_anonymization_input.csv"
+                write_frame(upload_frame, upload_path, "csv")
+            else:
+                reverse_maps = {}
+                upload_path = original_path
 
             dataset_entry: dict[str, Any] = {
                 "name": spec.name,
@@ -526,13 +552,14 @@ def prepare_ml_datasets(
                 try:
                     logger.info("Preparing %s.", label)
                     dataset_id = api.create_dataset(label)
-                    task_id = api.anonymize(dataset_id, original_path, feature_columns, mechanism)
+                    task_id = api.anonymize(dataset_id, upload_path, feature_columns, mechanism)
                     task = api.wait_for_task(task_id, label)
                     content, download = api.download(dataset_id, "csv", f"Download ({label})")
-                    anonymized_frame = pd.read_csv(
-                        io.BytesIO(content), dtype=dict.fromkeys(categorical_columns, "string")
-                    )
-                    validate_ml_artifact(ml_frame, anonymized_frame, categorical_columns)
+                    if reverse_maps:
+                        anonymized_frame = decode_anonymized_categories(content, reverse_maps)
+                    else:
+                        anonymized_frame = pd.read_csv(io.BytesIO(content))
+                    validate_ml_artifact(frame, anonymized_frame, categorical_columns)
                     write_frame(anonymized_frame, artifact_path, "csv")
                     artifact.update(
                         {
@@ -547,6 +574,8 @@ def prepare_ml_datasets(
                     logger.error("%s failed: %s", label, error)
                     artifact["error"] = f"{type(error).__name__}: {error}"
                 dataset_entry["anonymized"].append(artifact)
+            if upload_path != original_path:
+                upload_path.unlink(missing_ok=True)
             manifest["datasets"].append(dataset_entry)
     finally:
         api.close()
