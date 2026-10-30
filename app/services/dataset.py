@@ -15,9 +15,11 @@ import polars as pl
 from app.core.config import settings
 from app.core.exceptions import (
     AuthenticationException,
+    ConflictException,
     DatasetValidationException,
     EntityNotFoundException,
     InternalServerException,
+    PermissionDeniedException,
 )
 from app.core.orcid import validate_orcid_exists
 from app.core.security import verify_password
@@ -27,8 +29,9 @@ from app.models.user import User, UserRole
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
 from app.schemas.common import GenericMessage
-from app.schemas.dataset.response import DatasetGetResponse
+from app.schemas.dataset.response import ColumnSuggestionResponse, DatasetGetResponse
 from app.schemas.pagination import PaginatedResponse, QueryOptions
+from app.services.column_suggestion import ColumnSuggestionPredictor
 from app.services.formats.base import ExportFormat, Format, FormatRegistry
 from app.tasks.certificate import issue_deletion_certificate
 
@@ -517,3 +520,29 @@ class DatasetService:
             "preview_rows": preview_rows,
             "columns": columns_stats,
         }
+
+    async def get_column_suggestions(self, dataset_id: int, user: User) -> list[ColumnSuggestionResponse]:
+        """
+        Suggests which columns of the dataset should be anonymized.
+        Only the dataset creator can request suggestions, and only while the
+        dataset holds a raw (not yet anonymized) file.
+        """
+        dataset = await self.get_dataset(dataset_id, user)
+
+        if dataset.uploaded_by_user_id != user.id:
+            raise PermissionDeniedException("Only the dataset creator can get column suggestions.")
+
+        if dataset.status == DatasetStatus.PROCESSING:
+            raise ConflictException("The dataset file is still being processed.")
+        if dataset.status == DatasetStatus.PROCESSED:
+            raise ConflictException("The dataset has already been anonymized.")
+
+        if not dataset.canonical_path:
+            raise DatasetValidationException("This dataset has no file assigned yet.")
+
+        canonical_path = Path(dataset.canonical_path)
+        if not canonical_path.exists():
+            raise DatasetValidationException("The dataset file is no longer available.")
+
+        columns = pl.read_parquet_schema(canonical_path).names()
+        return ColumnSuggestionPredictor().predict(columns)
