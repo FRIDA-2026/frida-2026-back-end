@@ -4,7 +4,7 @@ services:
     container_name: frida-db
     environment:
       - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set}
       - POSTGRES_DB=frida
     ports:
       - "5432:5432"
