@@ -7,7 +7,7 @@ services:
       - POSTGRES_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set}
       - POSTGRES_DB=frida
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
     - postgres_data:/var/lib/postgresql/data
     networks:
@@ -25,7 +25,7 @@ services:
     networks:
       - frida-network
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -36,8 +36,8 @@ services:
     image: rabbitmq:3-management-alpine
     container_name: frida-rabbitmq
     ports:
-      - "5672:5672" # AMQP port
-      - "15672:15672" # Management UI port
+      - "127.0.0.1:5672:5672" # AMQP port
+      - "127.0.0.1:15672:15672" # Management UI port
     networks:
       - frida-network
     healthcheck:
@@ -52,7 +52,7 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     networks:
       - frida-network
     environment:
