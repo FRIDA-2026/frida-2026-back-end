@@ -8,7 +8,7 @@ from app.api.v1.dependencies.services import DatasetServiceDep
 from app.core.config import settings
 from app.core.exceptions import DatasetValidationException
 from app.schemas.common import GenericMessage
-from app.schemas.dataset.request import DatasetCreate, DatasetDeleteRequest, DatasetUpdateJson
+from app.schemas.dataset.request import ColumnSuggestionRequest, DatasetCreate, DatasetDeleteRequest, DatasetUpdateJson
 from app.schemas.dataset.response import (
     ColumnSuggestionResponse,
     DatasetFormatsResponse,
@@ -171,18 +171,24 @@ async def preview_dataset(current_user: CurrentUser, dataset_id: int, dataset_se
     return await dataset_service.preview_dataset(dataset_id, current_user)
 
 
-@router.get(
+@router.post(
     "/{dataset_id}/column-suggestions",
     response_model=list[ColumnSuggestionResponse],
     summary="Get suggested columns to anonymize",
 )
-async def get_column_suggestions(current_user: CurrentUser, dataset_id: int, dataset_service: DatasetServiceDep):
+async def get_column_suggestions(
+    current_user: CurrentUser,
+    dataset_id: int,
+    payload: ColumnSuggestionRequest,
+    dataset_service: DatasetServiceDep,
+):
     """
-    Suggests which columns of the dataset should be anonymized.
-    Only the dataset creator can use this endpoint, and the dataset must hold
-    a raw file that has not been anonymized yet.
+    Suggests which columns of the dataset should be anonymized, based on the
+    columns sent in the request body.
+
+    Only the dataset creator can use this endpoint, and the dataset must not have been processed/anonymized yet.
     """
-    return await dataset_service.get_column_suggestions(dataset_id, current_user)
+    return await dataset_service.get_column_suggestions(dataset_id, current_user, payload.columns)
 
 
 @router.get(

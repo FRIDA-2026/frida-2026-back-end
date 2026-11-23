@@ -29,6 +29,7 @@ from app.models.user import User, UserRole
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
 from app.schemas.common import GenericMessage
+from app.schemas.dataset.request import ColumnSuggestionInput
 from app.schemas.dataset.response import ColumnSuggestionResponse, DatasetGetResponse
 from app.schemas.pagination import PaginatedResponse, QueryOptions
 from app.services.column_suggestion import ColumnSuggestionPredictor
@@ -521,11 +522,15 @@ class DatasetService:
             "columns": columns_stats,
         }
 
-    async def get_column_suggestions(self, dataset_id: int, user: User) -> list[ColumnSuggestionResponse]:
+    async def get_column_suggestions(
+        self,
+        dataset_id: int,
+        user: User,
+        columns: list[ColumnSuggestionInput],
+    ) -> list[ColumnSuggestionResponse]:
         """
-        Suggests which columns of the dataset should be anonymized.
-        Only the dataset creator can request suggestions, and only while the
-        dataset holds a raw (not yet anonymized) file.
+        Suggests which columns of the dataset should be anonymized, based on the
+        columns sent by the client. Only the dataset creator can request suggestions.
         """
         dataset = await self.get_dataset(dataset_id, user)
 
@@ -537,12 +542,5 @@ class DatasetService:
         if dataset.status == DatasetStatus.PROCESSED:
             raise ConflictException("The dataset has already been anonymized.")
 
-        if not dataset.canonical_path:
-            raise DatasetValidationException("This dataset has no file assigned yet.")
-
-        canonical_path = Path(dataset.canonical_path)
-        if not canonical_path.exists():
-            raise DatasetValidationException("The dataset file is no longer available.")
-
-        columns = pl.read_parquet_schema(canonical_path).names()
-        return ColumnSuggestionPredictor().predict(columns)
+        column_names = [col.column_name for col in columns]
+        return ColumnSuggestionPredictor().predict(column_names)
