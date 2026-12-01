@@ -76,13 +76,13 @@ def perform_grouped_split(
     seed: int = 42,
 ) -> tuple[set[str], set[str]]:
     """Splits dataset_ids into train and test sets deterministically."""
-    sorted_ids = sorted(list(set(all_dataset_ids)))
+    sorted_ids = sorted(set(all_dataset_ids))
     rng = random.Random(seed)
     shuffled_ids = list(sorted_ids)
     rng.shuffle(shuffled_ids)
 
     n_total = len(shuffled_ids)
-    n_test = max(1, int(round(n_total * test_size)))
+    n_test = max(1, round(n_total * test_size))
     n_train = n_total - n_test
 
     train_ids = set(shuffled_ids[:n_train])
@@ -139,7 +139,7 @@ def prepare_data(
 
     # Collect unique dataset_ids from all loaded datasets
     all_dataset_ids: set[str] = set()
-    for l_key, dsets in datasets_by_lang.items():
+    for dsets in datasets_by_lang.values():
         for d in dsets:
             all_dataset_ids.add(d["dataset_id"])
 
@@ -191,8 +191,8 @@ def prepare_data(
         "lang": lang,
         "drop_semantic_type": drop_semantic_type,
         "min_rows_required": min_required,
-        "train_dataset_ids": sorted(list(train_ids)),
-        "test_dataset_ids": sorted(list(test_ids)),
+        "train_dataset_ids": sorted(train_ids),
+        "test_dataset_ids": sorted(test_ids),
         "train_stats": train_stats,
         "test_stats": test_stats,
         "total_rows": len(train_rows) + len(test_rows),

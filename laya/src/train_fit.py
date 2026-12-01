@@ -19,15 +19,15 @@ from src.schema import QUESTIONS
 
 def compute_roc_auc(scores: list[float], labels: list[bool]) -> float:
     """Computes exact ROC-AUC using Wilcoxon-Mann-Whitney rank sum."""
-    pos_scores = [s for s, y in zip(scores, labels) if y]
-    neg_scores = [s for s, y in zip(scores, labels) if not y]
+    pos_scores = [s for s, y in zip(scores, labels, strict=False) if y]
+    neg_scores = [s for s, y in zip(scores, labels, strict=False) if not y]
     n_pos = len(pos_scores)
     n_neg = len(neg_scores)
     if n_pos == 0 or n_neg == 0:
         return 0.5
 
     # Pair with indices and sort
-    paired = sorted([(s, y) for s, y in zip(scores, labels)], key=lambda x: x[0])
+    paired = sorted([(s, y) for s, y in zip(scores, labels, strict=False)], key=lambda x: x[0])
 
     # Calculate ranks with ties handled by average rank
     ranks = [0.0] * len(paired)
@@ -41,7 +41,7 @@ def compute_roc_auc(scores: list[float], labels: list[bool]) -> float:
             ranks[k] = avg_rank
         i = j
 
-    sum_pos_ranks = sum(r for r, (_, y) in zip(ranks, paired) if y)
+    sum_pos_ranks = sum(r for r, (_, y) in zip(ranks, paired, strict=False) if y)
     u_stat = sum_pos_ranks - (n_pos * (n_pos + 1)) / 2.0
     return float(u_stat / (n_pos * n_neg))
 
@@ -80,16 +80,16 @@ def evaluate_model(
         unbounds.append(bool(ans.get("unbound", False)))
 
     n_total = len(gold_labels)
-    tp = sum(1 for p, y in zip(preds, gold_labels) if p and y)
-    fp = sum(1 for p, y in zip(preds, gold_labels) if p and not y)
-    tn = sum(1 for p, y in zip(preds, gold_labels) if not p and not y)
-    fn = sum(1 for p, y in zip(preds, gold_labels) if not p and y)
+    tp = sum(1 for p, y in zip(preds, gold_labels, strict=False) if p and y)
+    fp = sum(1 for p, y in zip(preds, gold_labels, strict=False) if p and not y)
+    tn = sum(1 for p, y in zip(preds, gold_labels, strict=False) if not p and not y)
+    fn = sum(1 for p, y in zip(preds, gold_labels, strict=False) if not p and y)
 
     acc = (tp + tn) / n_total if n_total > 0 else 0.0
     prec = tp / (tp + fp) if (tp + fp) > 0 else 0.0
     rec = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     f1 = 2 * (prec * rec) / (prec + rec) if (prec + rec) > 0 else 0.0
-    brier = sum((s - (1.0 if y else 0.0)) ** 2 for s, y in zip(scores, gold_labels)) / n_total
+    brier = sum((s - (1.0 if y else 0.0)) ** 2 for s, y in zip(scores, gold_labels, strict=False)) / n_total
     roc_auc = compute_roc_auc(scores, gold_labels)
 
     # Routing metrics
@@ -137,10 +137,12 @@ def print_metrics_summary(title: str, m: dict[str, Any]) -> None:
     print(f"ROC-AUC:        {m['roc_auc']:.4f}")
     r = m["routing"]
     print(
-        f"Route 'auto':   {r['auto_count']} ({r['auto_rate'] * 100:.1f}%) | Auto Precision: {r['auto_precision']:.4f} | Auto Acc: {r['auto_accuracy']:.4f}"
+        f"Route 'auto':   {r['auto_count']} ({r['auto_rate'] * 100:.1f}%)"
+        f" | Auto Precision: {r['auto_precision']:.4f} | Auto Acc: {r['auto_accuracy']:.4f}"
     )
     print(
-        f"Route 'review': {r['review_count']} ({r['review_rate'] * 100:.1f}%) | Abstains: {r['abstain_count']} | Unbound: {r['unbound_count']}"
+        f"Route 'review': {r['review_count']} ({r['review_rate'] * 100:.1f}%)"
+        f" | Abstains: {r['abstain_count']} | Unbound: {r['unbound_count']}"
     )
     print("=" * (len(title) + 42))
 
@@ -217,7 +219,8 @@ def train_and_calibrate(
         print("\n[STEP 1/3] Skipping Zero-Shot Evaluation as requested.")
 
     print(
-        f"\n[STEP 2/3] Fitting VegaAgent on {len(train_rows)} rows (folds={folds}, target_precision={target_precision})..."
+        f"\n[STEP 2/3] Fitting VegaAgent on {len(train_rows)} rows "
+        f"(folds={folds}, target_precision={target_precision})..."
     )
     fit_report = agent.fit(
         train_rows,
@@ -240,7 +243,8 @@ def train_and_calibrate(
     calib_file = calib_path / "calibration.json"
     if heads_file.exists() and calib_file.exists():
         print(
-            f" Verified artifacts: {heads_file} ({heads_file.stat().st_size} bytes), {calib_file} ({calib_file.stat().st_size} bytes)"
+            f" Verified artifacts: {heads_file} ({heads_file.stat().st_size} bytes), "
+            f"{calib_file} ({calib_file.stat().st_size} bytes)"
         )
     else:
         print(f"⚠️ Warning: Expected artifact files not both found in {calib_path}")

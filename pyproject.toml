@@ -60,6 +60,8 @@ ignore = ["B008", "RUF012"]  # B008: FastAPI File/Form; RUF012: mutable class at
 [tool.ruff.lint.per-file-ignores]
 "migrations/**/*.py" = ["E501"]
 "scripts/**/*.py" = ["E501"]
+# These command-line tools print training progress and reports to stdout.
+"laya/src/{prepare_data,train_fit,train_rlcd}.py" = ["T201"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10

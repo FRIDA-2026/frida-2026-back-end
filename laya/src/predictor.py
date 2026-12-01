@@ -2,12 +2,15 @@
 Predictor wrapper for column and dataset level anonymization decisions.
 """
 
+import logging
 import math
 from pathlib import Path
 from typing import Any
 
 import laya
 from src.schema import QUESTIONS, build_column_state
+
+logger = logging.getLogger(__name__)
 
 
 class AnonymizationDecider:
@@ -48,13 +51,11 @@ class AnonymizationDecider:
             try:
                 self.agent.load_calibration(str(calib_path))
                 self.calibration_loaded = True
-                print(f"[AnonymizationDecider] Calibration successfully loaded from: {calib_path}")
-            except Exception as e:
-                print(f"[AnonymizationDecider] Warning: Could not load calibration: {e}")
+                logger.info("Laya calibration loaded from %s", calib_path)
+            except Exception as exc:
+                logger.warning("Could not load Laya calibration (%s)", type(exc).__name__)
         else:
-            print(
-                f"[AnonymizationDecider] Operating in zero-shot mode (calibration artifacts not found at {calib_path})."
-            )
+            logger.warning("Laya calibration artifacts not found at %s", calib_path)
 
     def predict_column(
         self,
