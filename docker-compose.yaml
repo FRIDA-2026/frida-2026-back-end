@@ -81,6 +81,28 @@ services:
       retries: 3
       start_period: 30s
 
+  laya:
+    container_name: frida-laya
+    build:
+      context: ./laya
+      dockerfile: Dockerfile
+    ports:
+      - "8001:8000"
+    networks:
+      - frida-network
+    environment:
+      - PORT=8000
+      - HOST=0.0.0.0
+      - CALIBRATION_DIR=/app/models/vega_anonymizer_calibration
+    volumes:
+      - ./laya/models:/app/models:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
   worker_small:
     container_name: frida-worker-small
     build: .

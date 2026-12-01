@@ -183,10 +183,12 @@ async def get_column_suggestions(
     dataset_service: DatasetServiceDep,
 ):
     """
-    Suggests which columns of the dataset should be anonymized, based on the
-    columns sent in the request body.
+    Suggests which columns of the dataset should be anonymized. The client sends
+    only the columns it wants evaluated (those with a description); the backend
+    computes the statistical features and PII detectors from the upload file,
+    then asks Laya for the decision.
 
-    Only the dataset creator can use this endpoint, and the dataset must not have been processed/anonymized yet.
+    Requires the dataset to be in UPLOADED status (raw file available).
     """
     return await dataset_service.get_column_suggestions(dataset_id, current_user, payload.columns)
 

@@ -530,7 +530,11 @@ class DatasetService:
     ) -> list[ColumnSuggestionResponse]:
         """
         Suggests which columns of the dataset should be anonymized, based on the
-        columns sent by the client. Only the dataset creator can request suggestions.
+        columns sent by the client. The backend computes the real features from
+        the raw parquet file
+
+        Only the dataset creator can request suggetions, and the dataset must
+        not be processing nor already anonymized.
         """
         dataset = await self.get_dataset(dataset_id, user)
 
@@ -542,5 +546,19 @@ class DatasetService:
         if dataset.status == DatasetStatus.PROCESSED:
             raise ConflictException("The dataset has already been anonymized.")
 
-        column_names = [col.column_name for col in columns]
-        return ColumnSuggestionPredictor().predict(column_names)
+        if not dataset.canonical_path:
+            raise DatasetValidationException(
+                "Column suggestions require the dataset file. Please upload the file first."
+            )
+
+        canonical_path = Path(dataset.canonical_path)
+        if not canonical_path.exists():
+            raise DatasetValidationException("The dataset file is no longer available.")
+
+        pairs = [(c.column_name, c.column_description) for c in columns]
+        return await ColumnSuggestionPredictor().predict(
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
+            columns=pairs,
+            canonical_path=str(canonical_path),
+        )
