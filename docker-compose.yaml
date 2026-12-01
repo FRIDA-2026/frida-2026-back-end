@@ -57,6 +57,8 @@ services:
       - frida-network
     environment:
       - APP_ENV=docker
+      - LAYA_API_URL=http://laya:8000
+      - LAYA_API_KEY=${LAYA_API_KEY:?Set LAYA_API_KEY in the Compose environment}
     env_file:
       - .env.docker
     volumes:
@@ -86,14 +88,13 @@ services:
     build:
       context: ./laya
       dockerfile: Dockerfile
-    ports:
-      - "8001:8000"
     networks:
       - frida-network
     environment:
       - PORT=8000
       - HOST=0.0.0.0
       - CALIBRATION_DIR=/app/models/vega_anonymizer_calibration
+      - LAYA_API_KEY=${LAYA_API_KEY:?Set LAYA_API_KEY in the Compose environment}
     volumes:
       - ./laya/models:/app/models:ro
     healthcheck:

@@ -13,6 +13,10 @@ from starlette.testclient import TestClient
 
 class TestServerAPI(unittest.TestCase):
     def setUp(self):
+        key = patch.dict(os.environ, {"LAYA_API_KEY": "test-secret-key"})
+        key.start()
+        self.addCleanup(key.stop)
+        self.headers = {"X-API-Key": "test-secret-key"}
         self.decider = Mock(calibration_loaded=True, calibration_dir="models/test")
         patcher = patch("server.get_decider", return_value=self.decider)
         patcher.start()
@@ -26,8 +30,7 @@ class TestServerAPI(unittest.TestCase):
             data = response.json()
             self.assertEqual(data["status"], "healthy")
             self.assertEqual(data["service"], "laya-anonymization-decider")
-            self.assertIn("laya_version", data)
-            self.assertIn("vegaml_version", data)
+            self.assertNotIn("calibration_dir", data)
             self.assertIs(data["calibration_loaded"], True)
 
     def test_unavailable_calibration(self):
@@ -36,24 +39,37 @@ class TestServerAPI(unittest.TestCase):
             health = client.get("/health")
             self.assertEqual(health.status_code, 503)
             self.assertEqual(health.json()["status"], "degraded")
-            with patch.dict(os.environ, {"LAYA_API_KEY": ""}):
-                decision = client.post("/v1/anonymization/decide-column", json={"dataset": {}, "column": {}})
-                self.assertEqual(decision.status_code, 503)
-                dataset = client.post("/v1/anonymization/evaluate-dataset", json={"columns": [{"name": "cpf"}]})
-                self.assertEqual(dataset.status_code, 503)
+            for endpoint, payload in self.inference_requests():
+                response = client.post(endpoint, headers=self.headers, json=payload)
+                self.assertEqual(response.status_code, 503)
+
+    @staticmethod
+    def inference_requests():
+        return [
+            ("/v1/anonymization/decide-column", {"dataset": {}, "column": {}}),
+            ("/v1/anonymization/evaluate-dataset", {"columns": [{"name": "cpf"}]}),
+        ]
 
     def test_api_key_auth(self):
-        """Verifies 401 Unauthorized when LAYA_API_KEY is configured and missing."""
-        with patch.dict(os.environ, {"LAYA_API_KEY": "test-secret-key"}), TestClient(app) as client:
-            for headers in ({}, {"X-API-Key": "wrong-key"}):
-                response = client.post(
-                    "/v1/anonymization/decide-column",
-                    headers=headers,
-                    json={"dataset": {}, "column": {}},
-                )
-                self.assertEqual(response.status_code, 401)
+        with TestClient(app) as client:
+            for endpoint, payload in self.inference_requests():
+                for headers in ({}, {"X-API-Key": "wrong-key"}):
+                    with self.subTest(endpoint=endpoint, headers=headers):
+                        response = client.post(endpoint, headers=headers, json=payload)
+                        self.assertEqual(response.status_code, 401)
 
         self.decider.predict_column.assert_not_called()
+        self.decider.predict_dataset.assert_not_called()
+
+    def test_missing_server_key_fails_closed(self):
+        with patch.dict(os.environ, {"LAYA_API_KEY": ""}), TestClient(app) as client:
+            self.assertEqual(client.get("/health").status_code, 503)
+            for endpoint, payload in self.inference_requests():
+                response = client.post(endpoint, headers=self.headers, json=payload)
+                self.assertEqual(response.status_code, 503)
+
+        self.decider.predict_column.assert_not_called()
+        self.decider.predict_dataset.assert_not_called()
 
     def test_evaluate_dataset_forwards_request_and_returns_decisions(self):
         decision = {"column_name": "cpf", "should_anonymize": True, "route": "auto"}
@@ -84,10 +100,24 @@ class TestServerAPI(unittest.TestCase):
         )
 
     def test_predictor_failure_returns_http_error(self):
-        self.decider.predict_dataset.side_effect = ValueError("Invalid prediction")
-        with patch.dict(os.environ, {"LAYA_API_KEY": ""}), TestClient(app) as client:
-            response = client.post("/v1/anonymization/evaluate-dataset", json={"columns": [{"name": "cpf"}]})
-        self.assertEqual(response.status_code, 500)
+        self.decider.predict_dataset.side_effect = ValueError("sensitive example")
+        self.decider.predict_column.side_effect = ValueError("sensitive example")
+        with TestClient(app) as client, self.assertLogs("server", level="ERROR") as logs:
+            for endpoint, payload in self.inference_requests():
+                response = client.post(endpoint, headers=self.headers, json=payload)
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.json(), {"detail": "Inference failed."})
+        self.assertNotIn("sensitive example", "\n".join(logs.output))
+
+    def test_invalid_request_does_not_echo_input(self):
+        with TestClient(app) as client:
+            response = client.post(
+                "/v1/anonymization/evaluate-dataset",
+                headers=self.headers,
+                json={"columns": "sensitive example"},
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json(), {"detail": "Invalid request body."})
 
 
 if __name__ == "__main__":

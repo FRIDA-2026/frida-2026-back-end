@@ -7,19 +7,20 @@ Provides endpoints:
   - POST /v1/anonymization/evaluate-dataset
 """
 
+import logging
 import os
 from contextlib import asynccontextmanager
+from secrets import compare_digest
 from typing import Any
 
 import uvicorn
-import vegaml
-from fastapi import Depends, FastAPI, Header, HTTPException, status
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from src.predictor import AnonymizationDecider
 
-import laya
+logger = logging.getLogger(__name__)
 
 # Global decider instance
 decider: AnonymizationDecider | None = None
@@ -29,7 +30,6 @@ def get_decider() -> AnonymizationDecider:
     global decider
     if decider is None:
         calib_dir = os.getenv("CALIBRATION_DIR", "models/vega_anonymizer_calibration")
-        print(f"[get_decider] Initializing AnonymizationDecider (calib_dir={calib_dir})...")
         decider = AnonymizationDecider(calibration_dir=calib_dir)
     return decider
 
@@ -54,26 +54,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:
+    return JSONResponse({"detail": "Invalid request body."}, status_code=422)
 
 
-def verify_api_key(x_api_key: str | None = Header(None)) -> str | None:
-    """Validates X-API-Key if LAYA_API_KEY is configured in the environment."""
-    required_key = os.getenv("LAYA_API_KEY")
-    if not required_key:
-        return x_api_key
-    if not x_api_key or x_api_key != required_key:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing X-API-Key header.",
-        )
-    return x_api_key
+def verify_api_key(x_api_key: str | None = Header(None)) -> None:
+    required_key = os.getenv("LAYA_API_KEY", "")
+    if not required_key.strip():
+        raise HTTPException(status_code=503, detail="Inference service is unavailable.")
+    if x_api_key is None or not compare_digest(x_api_key.encode(), required_key.encode()):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or missing X-API-Key header.")
 
 
 class ColumnDecideRequest(BaseModel):
@@ -100,16 +92,13 @@ class DatasetEvaluateRequest(BaseModel):
 @app.get("/health", tags=["Monitoring"])
 def health_check() -> JSONResponse:
     current_decider = get_decider()
+    ready = current_decider.calibration_loaded and bool(os.getenv("LAYA_API_KEY", "").strip())
     payload = {
-        "status": "healthy" if current_decider.calibration_loaded else "degraded",
+        "status": "healthy" if ready else "degraded",
         "service": "laya-anonymization-decider",
-        "laya_version": getattr(laya, "__version__", "unknown"),
-        "vegaml_version": getattr(vegaml, "__version__", "unknown"),
         "calibration_loaded": current_decider.calibration_loaded,
-        "calibration_dir": current_decider.calibration_dir,
     }
-
-    return JSONResponse(payload, status_code=200 if current_decider.calibration_loaded else 503)
+    return JSONResponse(payload, status_code=200 if ready else 503)
 
 
 @app.post("/v1/anonymization/decide-column", tags=["Anonymization"], dependencies=[Depends(verify_api_key)])
@@ -122,8 +111,9 @@ def decide_column(request: ColumnDecideRequest) -> dict[str, Any]:
             threshold=request.threshold,
             drop_semantic_type=request.drop_semantic_type or False,
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Inference error: {e!s}")
+    except Exception as exc:
+        logger.error("Laya inference failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Inference failed.") from None
 
 
 @app.post("/v1/anonymization/evaluate-dataset", tags=["Anonymization"], dependencies=[Depends(verify_api_key)])
@@ -136,12 +126,12 @@ def evaluate_dataset(request: DatasetEvaluateRequest) -> dict[str, Any]:
             threshold=request.threshold,
             drop_semantic_type=request.drop_semantic_type or False,
         )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Inference error: {e!s}")
+    except Exception as exc:
+        logger.error("Laya inference failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Inference failed.") from None
 
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "8000"))
     host = os.getenv("HOST", "0.0.0.0")
-    print(f"Starting Laya Anonymization Server on {host}:{port}...")
     uvicorn.run("server:app", host=host, port=port, reload=False)
