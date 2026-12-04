@@ -81,3 +81,8 @@ class DatasetFormatsResponse(BaseModel):
     upload: list[str]
     download: list[str]
     max_file_size_bytes: int
+
+
+class ColumnSuggestionResponse(BaseModel):
+    column_name: str
+    should_anonymize: bool

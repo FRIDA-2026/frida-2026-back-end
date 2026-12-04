@@ -15,9 +15,11 @@ import polars as pl
 from app.core.config import settings
 from app.core.exceptions import (
     AuthenticationException,
+    ConflictException,
     DatasetValidationException,
     EntityNotFoundException,
     InternalServerException,
+    PermissionDeniedException,
 )
 from app.core.orcid import validate_orcid_exists
 from app.core.security import verify_password
@@ -27,8 +29,10 @@ from app.models.user import User, UserRole
 from app.repositories.background_task import BackgroundTaskRepository
 from app.repositories.dataset import DatasetRepository
 from app.schemas.common import GenericMessage
-from app.schemas.dataset.response import DatasetGetResponse
+from app.schemas.dataset.request import ColumnSuggestionInput
+from app.schemas.dataset.response import ColumnSuggestionResponse, DatasetGetResponse
 from app.schemas.pagination import PaginatedResponse, QueryOptions
+from app.services.column_suggestion import ColumnSuggestionPredictor
 from app.services.formats.base import ExportFormat, Format, FormatRegistry
 from app.tasks.certificate import issue_deletion_certificate
 
@@ -517,3 +521,44 @@ class DatasetService:
             "preview_rows": preview_rows,
             "columns": columns_stats,
         }
+
+    async def get_column_suggestions(
+        self,
+        dataset_id: int,
+        user: User,
+        columns: list[ColumnSuggestionInput],
+    ) -> list[ColumnSuggestionResponse]:
+        """
+        Suggests which columns of the dataset should be anonymized, based on the
+        columns sent by the client. The backend computes the real features from
+        the raw parquet file
+
+        Only the dataset creator can request suggetions, and the dataset must
+        not be processing nor already anonymized.
+        """
+        dataset = await self.get_dataset(dataset_id, user)
+
+        if dataset.uploaded_by_user_id != user.id:
+            raise PermissionDeniedException("Only the dataset creator can get column suggestions.")
+
+        if dataset.status == DatasetStatus.PROCESSING:
+            raise ConflictException("The dataset file is still being processed.")
+        if dataset.status == DatasetStatus.PROCESSED:
+            raise ConflictException("The dataset has already been anonymized.")
+
+        if not dataset.canonical_path:
+            raise DatasetValidationException(
+                "Column suggestions require the dataset file. Please upload the file first."
+            )
+
+        canonical_path = Path(dataset.canonical_path)
+        if not canonical_path.exists():
+            raise DatasetValidationException("The dataset file is no longer available.")
+
+        pairs = [(c.column_name, c.column_description) for c in columns]
+        return await ColumnSuggestionPredictor().predict(
+            dataset_id=dataset.id,
+            dataset_name=dataset.title,
+            columns=pairs,
+            canonical_path=str(canonical_path),
+        )

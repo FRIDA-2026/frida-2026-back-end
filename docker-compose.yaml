@@ -57,6 +57,8 @@ services:
       - frida-network
     environment:
       - APP_ENV=docker
+      - LAYA_API_URL=http://laya:8000
+      - LAYA_API_KEY=${LAYA_API_KEY:?Set LAYA_API_KEY in the Compose environment}
     env_file:
       - .env.docker
     volumes:
@@ -80,6 +82,27 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+
+  laya:
+    container_name: frida-laya
+    build:
+      context: ./laya
+      dockerfile: Dockerfile
+    networks:
+      - frida-network
+    environment:
+      - PORT=8000
+      - HOST=0.0.0.0
+      - CALIBRATION_DIR=/app/models/vega_anonymizer_calibration
+      - LAYA_API_KEY=${LAYA_API_KEY:?Set LAYA_API_KEY in the Compose environment}
+    volumes:
+      - ./laya/models:/app/models:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
   worker_small:
     container_name: frida-worker-small

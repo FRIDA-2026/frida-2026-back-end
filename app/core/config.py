@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     USE_CREDENTIALS: bool = True
     VALIDATE_CERTS: bool = True
 
+    # Laya (Anonymization Decision Engine)
+    LAYA_API_URL: str = "http://localhost:8001"
+    LAYA_API_KEY: str | None = None
+    LAYA_TIMEOUT_SECONDS: float = 30.0
+
     FRONTEND_URL: str = "http://localhost:3000"
     RELOAD: bool = False
 

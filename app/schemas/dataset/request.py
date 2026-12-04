@@ -66,3 +66,12 @@ class DatasetUpdateJson(BaseModel):
 
 class DatasetDeleteRequest(BaseModel):
     password: str
+
+
+class ColumnSuggestionInput(BaseModel):
+    column_name: str
+    column_description: str
+
+
+class ColumnSuggestionRequest(BaseModel):
+    columns: list[ColumnSuggestionInput]

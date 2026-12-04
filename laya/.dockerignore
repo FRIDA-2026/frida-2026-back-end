@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+env/
+
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.coverage.*
+
+.env
+.env.*
+!.env.example
+
+# Git / IDE / OS
+.git/
+.gitignore
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+data/
+AGENTS/
+*.jsonl
+README_PIPELINE.md
+estrutura_resumo.txt
+teste_laya.py
+json_config.py
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose*.yml

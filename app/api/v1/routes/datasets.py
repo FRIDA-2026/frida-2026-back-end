@@ -8,8 +8,9 @@ from app.api.v1.dependencies.services import DatasetServiceDep
 from app.core.config import settings
 from app.core.exceptions import DatasetValidationException
 from app.schemas.common import GenericMessage
-from app.schemas.dataset.request import DatasetCreate, DatasetDeleteRequest, DatasetUpdateJson
+from app.schemas.dataset.request import ColumnSuggestionRequest, DatasetCreate, DatasetDeleteRequest, DatasetUpdateJson
 from app.schemas.dataset.response import (
+    ColumnSuggestionResponse,
     DatasetFormatsResponse,
     DatasetGetResponse,
     DatasetPreviewResponse,
@@ -168,6 +169,28 @@ async def preview_dataset(current_user: CurrentUser, dataset_id: int, dataset_se
     per-column statistics (count, unique, dtype, top values, etc.).
     """
     return await dataset_service.preview_dataset(dataset_id, current_user)
+
+
+@router.post(
+    "/{dataset_id}/column-suggestions",
+    response_model=list[ColumnSuggestionResponse],
+    summary="Get suggested columns to anonymize",
+)
+async def get_column_suggestions(
+    current_user: CurrentUser,
+    dataset_id: int,
+    payload: ColumnSuggestionRequest,
+    dataset_service: DatasetServiceDep,
+):
+    """
+    Suggests which columns of the dataset should be anonymized. The client sends
+    only the columns it wants evaluated (those with a description); the backend
+    computes the statistical features and PII detectors from the upload file,
+    then asks Laya for the decision.
+
+    Requires the dataset to be in UPLOADED status (raw file available).
+    """
+    return await dataset_service.get_column_suggestions(dataset_id, current_user, payload.columns)
 
 
 @router.get(

@@ -17,6 +17,13 @@ alembic upgrade head
 
 ## Run
 
+For Docker Compose, set `LAYA_API_KEY` in the local `.env` file or inject it through
+the deployment environment. Use a generated secret, for example from
+`openssl rand -hex 32`. Compose passes that key to the Frida API and Laya and
+routes inference over the Docker network. Laya has no published host port.
+For a standalone local Laya process, set the same key in the environments of
+both services and configure `LAYA_API_URL` for the address used locally.
+
 ```bash
 # Docker (recommended)
 docker compose up -d
