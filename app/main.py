@@ -27,6 +27,9 @@ app = FastAPI(
     description="FRIDA API Swagger",
     version="1.0.0",
     debug=settings.DEBUG,
+    docs_url="/docs" if settings.DEBUG else None,
+    redoc_url="/redoc" if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,
     swagger_ui_parameters={
         "persistAuthorization": True,
     },
