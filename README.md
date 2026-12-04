@@ -147,6 +147,4 @@ reach its dependencies before trying the flow above.
 
 Copyright 2026 Universidade Estadual do Ceará (UECE).
 
-Source code is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE): free for research, teaching and other noncommercial use. Documentation in `docs/` is licensed under [CC BY-NC 4.0](docs/LICENSE). See [NOTICE](NOTICE).
-
-Commercial use requires a separate license from UECE.
+Source code is licensed under the [Apache License 2.0](LICENSE). Documentation in `docs/` is licensed under [CC BY 4.0](docs/LICENSE). See [NOTICE](NOTICE).
