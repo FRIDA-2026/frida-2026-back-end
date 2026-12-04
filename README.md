@@ -142,3 +142,9 @@ curl -s "http://localhost:8000/api/v1/datasets/$DATASET_ID/download" \
 
 `GET /api/v1/health/ping`, `/health/db`, and `/health/redis` are useful to sanity-check that the API can
 reach its dependencies before trying the flow above.
+
+## License
+
+Copyright 2026 Universidade Estadual do Ceará (UECE).
+
+Source code is licensed under the [Apache License 2.0](LICENSE). Documentation in `docs/` is licensed under [CC BY 4.0](docs/LICENSE). See [NOTICE](NOTICE).
